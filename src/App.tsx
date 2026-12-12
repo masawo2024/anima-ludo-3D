@@ -817,7 +817,7 @@ export default function App() {
   };
 
   return (
-    <div style={{ position: 'relative', width: '100vw', height: '100vh', overflow: 'hidden' }}>
+    <div className="app-viewport">
       {/* Fullscreen 3D Wooden Ludo Canvas (touchAction: none for crisp 1-finger orbit & 2-finger pinch zoom) */}
       <div ref={mountRef} style={{ width: '100%', height: '100%', touchAction: 'none' }} />
 
@@ -850,31 +850,10 @@ export default function App() {
       {/* LOBBY / SETTINGS OVERLAY (Supports both Resume & New Game!)       */}
       {/* ================================================================= */}
       {assetsLoaded && screen === 'lobby' && (
-        <div
-          style={{
-            position: 'absolute',
-            inset: 0,
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            padding: 16,
-            pointerEvents: 'none',
-            zIndex: 25,
-          }}
-        >
-          <div
-            className="wood-panel animate-pop-in"
-            style={{
-              pointerEvents: 'auto',
-              width: '100%',
-              maxWidth: 820,
-              maxHeight: '94vh',
-              overflowY: 'auto',
-              borderRadius: 28,
-              padding: '22px 24px',
-            }}
-          >
-            {/* Header */}
+        <div className="lobby-backdrop">
+          <div className="wood-panel lobby-modal animate-pop-in">
+            <div className="lobby-scroll">
+              {/* Header */}
             <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 12, marginBottom: 12 }}>
               <div>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
@@ -1106,9 +1085,8 @@ export default function App() {
             <div
               style={{
                 display: 'grid',
-                gridTemplateColumns: 'repeat(auto-fit, minmax(340px, 1fr))',
-                gap: 12,
-                marginBottom: 16,
+                gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 290px), 1fr))',
+                gap: 10,
               }}
             >
               {players.map((p) => {
@@ -1246,9 +1224,12 @@ export default function App() {
               })}
             </div>
 
-            {/* Speech preview + Resume / Start Buttons */}
-            <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
+            </div>
+
+            {/* Always-visible Sticky Footer: Speech preview + Resume / Start Buttons */}
+            <div className="lobby-footer">
               <div
+                className="lobby-speech-preview"
                 style={{
                   display: 'flex',
                   alignItems: 'center',
@@ -1269,7 +1250,7 @@ export default function App() {
                 </div>
               </div>
 
-              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+              <div className="lobby-actions">
                 {canResume ? (
                   <>
                     <button
@@ -1480,15 +1461,18 @@ export default function App() {
               onClick={() => setShowAnglePopover((v) => !v)}
               className={`pill-btn touch-pill ${showAnglePopover ? 'active' : ''}`}
               title="見下ろし角度をリアルタイム調整（0°真上〜55°ななめ）"
+              aria-label="見下ろし角度調整"
             >
               <Camera size={14} />
-              角度 {cameraTiltDeg}°
+              <span className="hide-xs">角度</span>
+              <span>{cameraTiltDeg}°</span>
             </button>
 
             <button
               onClick={cycleSpeed}
               className="pill-btn touch-pill"
               title="テンポ切替"
+              aria-label="速度切替"
             >
               <FastForward size={14} />
               <span className="hide-xs">{SPEED_LABEL[speedMode]}</span>
@@ -1497,6 +1481,7 @@ export default function App() {
               onClick={() => setAutoMoveSingle((v) => !v)}
               className={`pill-btn touch-pill ${autoMoveSingle ? 'active' : ''}`}
               title="選べるコマが1つのとき自動で動かす"
+              aria-label="1択自動"
             >
               <Zap size={13} />
               <span className="hide-xs">1択自動</span>
@@ -1505,6 +1490,7 @@ export default function App() {
               onClick={toggleMute}
               className="pill-btn touch-pill"
               title="音声ミュート切替"
+              aria-label="音声ミュート切替"
             >
               {muted ? <VolumeX size={15} /> : <Volume2 size={15} />}
             </button>
@@ -1512,6 +1498,7 @@ export default function App() {
               onClick={openSettings}
               className="pill-btn touch-pill"
               title="設定を開く（つづきから再開可能）"
+              aria-label="設定を開く"
             >
               <Settings size={14} />
               <span className="hide-xs">設定</span>
