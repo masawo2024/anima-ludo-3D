@@ -43,7 +43,7 @@ export const CHARACTERS: CharacterDef[] = [
     name: 'ぽち',
     species: 'しば犬',
     emoji: '🐶',
-    modelUrl: '/models/dog.glb',
+    modelUrl: './models/dog.glb',
     accentHex: '#E89F55',
     softHex: '#FFF0DF',
     lines: {
@@ -60,7 +60,7 @@ export const CHARACTERS: CharacterDef[] = [
     name: 'またろう',
     species: 'スコティッシュフォールド',
     emoji: '🐱',
-    modelUrl: '/models/cat.glb',
+    modelUrl: './models/cat.glb',
     accentHex: '#C9A482',
     softHex: '#F7EFE5',
     lines: {
@@ -77,7 +77,7 @@ export const CHARACTERS: CharacterDef[] = [
     name: 'もち',
     species: 'うさぎ',
     emoji: '🐰',
-    modelUrl: '/models/rabbit.glb',
+    modelUrl: './models/rabbit.glb',
     accentHex: '#FF99B8',
     softHex: '#FFEBF2',
     lines: {
@@ -94,7 +94,7 @@ export const CHARACTERS: CharacterDef[] = [
     name: 'けろ',
     species: 'カエル',
     emoji: '🐸',
-    modelUrl: '/models/frog.glb',
+    modelUrl: './models/frog.glb',
     accentHex: '#64C98B',
     softHex: '#E2F7EA',
     lines: {
@@ -111,7 +111,7 @@ export const CHARACTERS: CharacterDef[] = [
     name: 'ふわり',
     species: 'ユーレイ',
     emoji: '👻',
-    modelUrl: '/models/ghost.glb',
+    modelUrl: './models/ghost.glb',
     accentHex: '#A78BFA',
     softHex: '#F0EBFF',
     lines: {
@@ -128,7 +128,7 @@ export const CHARACTERS: CharacterDef[] = [
     name: 'くまお',
     species: 'くま',
     emoji: '🐻',
-    modelUrl: '/models/bear.glb',
+    modelUrl: './models/bear.glb',
     accentHex: '#C98C56',
     softHex: '#F8EBE0',
     lines: {
@@ -145,7 +145,7 @@ export const CHARACTERS: CharacterDef[] = [
     name: 'ぴよ',
     species: 'ひよこ',
     emoji: '🐥',
-    modelUrl: '/models/chick.glb',
+    modelUrl: './models/chick.glb',
     accentHex: '#F5C43D',
     softHex: '#FFF6D6',
     lines: {
@@ -162,7 +162,7 @@ export const CHARACTERS: CharacterDef[] = [
     name: 'ぱんだ',
     species: 'パンダ',
     emoji: '🐼',
-    modelUrl: '/models/panda.glb',
+    modelUrl: './models/panda.glb',
     accentHex: '#5A5350',
     softHex: '#EFECE9',
     lines: {

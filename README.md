@@ -1,5 +1,7 @@
 # 🎲 PokoPoko Ludo 3D
 
+👉 **今すぐブラウザで遊ぶ（GitHub Pages）**: https://masawo2024.github.io/pokopoko-ludo-3d/
+
 Blender制作のかわいい3Dキャラピンと木製ボードで、テンポよく遊べるブラウザSPA版 **3Dルドー（Ludo）** です。  
 PC・スマホ・タブレット（4人で机を囲むテーブルトップ対戦）に対応しています。
 

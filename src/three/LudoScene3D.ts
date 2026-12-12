@@ -778,7 +778,7 @@ export class LudoScene3D {
   public async preloadAssets(): Promise<void> {
     const urls: [string, string][] = [
       ...CHARACTERS.map((c) => [c.id, c.modelUrl] as [string, string]),
-      ['die', '/models/die.glb'],
+      ['die', './models/die.glb'],
     ];
 
     await Promise.all(
