@@ -41,7 +41,7 @@ type ScreenMode = 'lobby' | 'playing' | 'finished';
 type TurnPhase = 'waiting_roll' | 'rolling' | 'choosing_move' | 'animating';
 type SpeedMode = 'normal' | 'fast' | 'turbo';
 
-const TILT_STORAGE_KEY = 'pokopoko_ludo_tilt_deg';
+const TILT_STORAGE_KEY = 'animaludo_tilt_deg';
 const TILT_PRESETS: { deg: number; label: string }[] = [
   { deg: 0, label: '真上 0°' },
   { deg: 18, label: 'ゆるめ 18°' },
@@ -880,7 +880,7 @@ export default function App() {
                 <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                   <span style={{ fontSize: 26 }}>🎲</span>
                   <h1 style={{ margin: 0, fontSize: 24, fontWeight: 900, letterSpacing: '-0.02em' }}>
-                    PokoPoko Ludo 3D
+                    あにまるどう(Animaludo)
                   </h1>
                   <span
                     style={{
