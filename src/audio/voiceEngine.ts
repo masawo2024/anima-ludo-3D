@@ -1,0 +1,532 @@
+import { CharacterId, VoiceScene } from '../data/characters';
+
+type Vowel = 'a' | 'i' | 'u' | 'e' | 'o';
+
+const VOWELS: Record<Vowel, [number, number]> = {
+  a: [1080, 1920],
+  i: [490, 3100],
+  u: [520, 1250],
+  e: [740, 2650],
+  o: [690, 1380],
+};
+
+interface FormantCfg {
+  delay?: number;
+  dur?: number;
+  wave?: OscillatorType;
+  fStart: number;
+  fMid?: number;
+  fEnd: number;
+  vStart?: Vowel;
+  vEnd?: Vowel;
+  formantShift?: number;
+  vibRate?: number;
+  vibDepth?: number;
+  echo?: boolean;
+  vol?: number;
+}
+
+class CuteVoiceEngine {
+  private ctx: AudioContext | null = null;
+  private masterGain: GainNode | null = null;
+  private noiseBuf: AudioBuffer | null = null;
+  public muted = false;
+  public volume = 1.0;
+
+  /** Kept for compatibility (formant character voices are 100% real-time, zero network delay!) */
+  public preloadCountVoices() {
+    // No external audio files needed: every character speaks in their own unique synth voice!
+  }
+
+  private ensureContext(): { ctx: AudioContext; out: AudioNode } | null {
+    if (this.muted) return null;
+    if (!this.ctx) {
+      const Ctx =
+        window.AudioContext ||
+        (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+      if (!Ctx) return null;
+      this.ctx = new Ctx();
+      const comp = this.ctx.createDynamicsCompressor();
+      comp.threshold.value = -16;
+      comp.knee.value = 18;
+      comp.ratio.value = 4;
+      comp.attack.value = 0.004;
+      comp.release.value = 0.12;
+
+      this.masterGain = this.ctx.createGain();
+      this.masterGain.gain.value = 1.2;
+      this.masterGain.connect(comp);
+      comp.connect(this.ctx.destination);
+
+      // Ultra-crisp short noise transient for hard wooden piece clacks & tiny consonant breaths
+      const len = Math.floor(this.ctx.sampleRate * 0.06);
+      this.noiseBuf = this.ctx.createBuffer(1, len, this.ctx.sampleRate);
+      const data = this.noiseBuf.getChannelData(0);
+      for (let i = 0; i < len; i++) {
+        data[i] = (Math.random() * 2 - 1) * Math.exp(-i / (len * 0.22));
+      }
+    }
+    return { ctx: this.ctx, out: this.masterGain! };
+  }
+
+  private playConsonantPuff(delay: number, freq: number, dur = 0.025, vol = 0.18) {
+    this.withReadyAudio((ctx, out) => {
+      if (!this.noiseBuf) return;
+      const t0 = ctx.currentTime + delay;
+      const src = ctx.createBufferSource();
+      src.buffer = this.noiseBuf;
+      const bp = ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.setValueAtTime(freq, t0);
+      bp.Q.value = 3.2;
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0.001, t0);
+      g.gain.linearRampToValueAtTime(vol * this.volume, t0 + 0.004);
+      g.gain.exponentialRampToValueAtTime(0.001, t0 + dur);
+      src.connect(bp);
+      bp.connect(g);
+      g.connect(out);
+      src.start(t0);
+      src.stop(t0 + dur + 0.01);
+    });
+  }
+
+  /** Call on any user gesture (pointerdown / keydown) to unlock browser audio */
+  public unlock() {
+    const pair = this.ensureContext();
+    if (!pair) return;
+    if (pair.ctx.state === 'suspended') {
+      pair.ctx.resume().catch(() => {});
+    }
+  }
+
+  private withReadyAudio(fn: (ctx: AudioContext, out: AudioNode) => void) {
+    const pair = this.ensureContext();
+    if (!pair) return;
+    const { ctx, out } = pair;
+    if (ctx.state === 'suspended') {
+      ctx
+        .resume()
+        .then(() => {
+          if (!this.muted) fn(ctx, out);
+        })
+        .catch(() => {});
+    } else {
+      fn(ctx, out);
+    }
+  }
+
+  private playFormant(cfg: FormantCfg) {
+    this.withReadyAudio((ctx, out) => {
+      const t0 = ctx.currentTime + (cfg.delay ?? 0);
+      const dur = cfg.dur ?? 0.14;
+
+      const osc1 = ctx.createOscillator();
+      const osc2 = ctx.createOscillator();
+      osc1.type = cfg.wave ?? 'sawtooth';
+      osc2.type = 'triangle';
+
+      osc1.frequency.setValueAtTime(cfg.fStart, t0);
+      osc2.frequency.setValueAtTime(cfg.fStart * 1.005, t0);
+
+      if (cfg.fMid) {
+        osc1.frequency.exponentialRampToValueAtTime(cfg.fMid, t0 + dur * 0.45);
+        osc1.frequency.exponentialRampToValueAtTime(cfg.fEnd, t0 + dur);
+        osc2.frequency.exponentialRampToValueAtTime(cfg.fMid, t0 + dur * 0.45);
+        osc2.frequency.exponentialRampToValueAtTime(cfg.fEnd, t0 + dur);
+      } else {
+        osc1.frequency.exponentialRampToValueAtTime(cfg.fEnd, t0 + dur);
+        osc2.frequency.exponentialRampToValueAtTime(cfg.fEnd, t0 + dur);
+      }
+
+      if (cfg.vibRate && cfg.vibDepth) {
+        const lfo = ctx.createOscillator();
+        const lfoGain = ctx.createGain();
+        lfo.frequency.setValueAtTime(cfg.vibRate, t0);
+        lfoGain.gain.setValueAtTime(cfg.vibDepth, t0);
+        lfo.connect(lfoGain);
+        lfoGain.connect(osc1.frequency);
+        lfoGain.connect(osc2.frequency);
+        lfo.start(t0);
+        lfo.stop(t0 + dur + 0.05);
+      }
+
+      const mix = ctx.createGain();
+      mix.gain.value = 0.65;
+      osc1.connect(mix);
+      osc2.connect(mix);
+
+      const [f1s, f2s] = VOWELS[cfg.vStart ?? 'a'];
+      const [f1e, f2e] = VOWELS[cfg.vEnd ?? cfg.vStart ?? 'a'];
+      const shift = cfg.formantShift ?? 1.15;
+
+      const bp1 = ctx.createBiquadFilter();
+      bp1.type = 'bandpass';
+      bp1.Q.value = 3.8;
+      bp1.frequency.setValueAtTime(f1s * shift, t0);
+      bp1.frequency.exponentialRampToValueAtTime(f1e * shift, t0 + dur);
+
+      const bp2 = ctx.createBiquadFilter();
+      bp2.type = 'bandpass';
+      bp2.Q.value = 4.6;
+      bp2.frequency.setValueAtTime(f2s * shift, t0);
+      bp2.frequency.exponentialRampToValueAtTime(f2e * shift, t0 + dur);
+
+      const env = ctx.createGain();
+      const peak = (cfg.vol ?? 0.62) * this.volume;
+      env.gain.setValueAtTime(0.001, t0);
+      env.gain.linearRampToValueAtTime(peak, t0 + Math.min(0.025, dur * 0.2));
+      env.gain.exponentialRampToValueAtTime(peak * 0.72, t0 + dur * 0.65);
+      env.gain.exponentialRampToValueAtTime(0.001, t0 + dur + 0.03);
+
+      mix.connect(bp1);
+      mix.connect(bp2);
+      bp1.connect(env);
+      bp2.connect(env);
+      env.connect(out);
+
+      if (cfg.echo) {
+        const delay = ctx.createDelay();
+        delay.delayTime.value = 0.13;
+        const fb = ctx.createGain();
+        fb.gain.value = 0.34;
+        env.connect(delay);
+        delay.connect(fb);
+        fb.connect(out);
+      }
+
+      osc1.start(t0);
+      osc2.start(t0);
+      osc1.stop(t0 + dur + 0.05);
+      osc2.stop(t0 + dur + 0.05);
+    });
+  }
+
+  public playTone(
+    freq: number,
+    delay: number,
+    dur: number,
+    type: OscillatorType = 'triangle',
+    vol = 0.22,
+    freqEnd?: number
+  ) {
+    this.withReadyAudio((ctx, out) => {
+      const t0 = ctx.currentTime + delay;
+      const osc = ctx.createOscillator();
+      const g = ctx.createGain();
+      osc.type = type;
+      osc.frequency.setValueAtTime(freq, t0);
+      if (freqEnd) osc.frequency.exponentialRampToValueAtTime(freqEnd, t0 + dur);
+      g.gain.setValueAtTime(0.001, t0);
+      g.gain.linearRampToValueAtTime(vol * this.volume, t0 + 0.01);
+      g.gain.exponentialRampToValueAtTime(0.001, t0 + dur);
+      osc.connect(g);
+      g.connect(out);
+      osc.start(t0);
+      osc.stop(t0 + dur + 0.02);
+    });
+  }
+
+  public playVoice(charId: CharacterId, scene: VoiceScene) {
+    const profiles: Record<
+      CharacterId,
+      { base: number; shift: number; wave: OscillatorType; vibRate?: number; vibDepth?: number; echo?: boolean }
+    > = {
+      dog: { base: 520, shift: 1.15, wave: 'sawtooth' },
+      cat: { base: 680, shift: 1.3, wave: 'sawtooth', vibRate: 6.5, vibDepth: 12 },
+      rabbit: { base: 860, shift: 1.45, wave: 'triangle' },
+      frog: { base: 430, shift: 1.05, wave: 'sawtooth', vibRate: 28, vibDepth: 34 },
+      ghost: { base: 640, shift: 1.22, wave: 'sine', vibRate: 7.5, vibDepth: 28, echo: true },
+      bear: { base: 340, shift: 0.92, wave: 'triangle' },
+      chick: { base: 980, shift: 1.5, wave: 'triangle' },
+      panda: { base: 480, shift: 1.08, wave: 'triangle', vibRate: 5, vibDepth: 8 },
+    };
+
+    const P = profiles[charId];
+    const b = P.base;
+    const common = {
+      formantShift: P.shift,
+      wave: P.wave,
+      vibRate: P.vibRate,
+      vibDepth: P.vibDepth,
+      echo: P.echo,
+    };
+
+    if (scene === 'roll') {
+      if (charId === 'cat') {
+        this.playFormant({ ...common, fStart: b * 0.92, fMid: b * 1.28, fEnd: b * 1.05, dur: 0.24, vStart: 'i', vEnd: 'a' });
+      } else if (charId === 'ghost') {
+        this.playFormant({ ...common, fStart: b * 0.85, fMid: b * 1.15, fEnd: b * 0.95, dur: 0.34, vStart: 'u', vEnd: 'a' });
+      } else if (charId === 'frog') {
+        this.playFormant({ ...common, fStart: b * 0.95, fEnd: b * 1.25, dur: 0.13, vStart: 'e', vEnd: 'o' });
+        this.playFormant({ ...common, delay: 0.14, fStart: b * 1.1, fEnd: b * 1.35, dur: 0.13, vStart: 'o', vEnd: 'o' });
+      } else if (charId === 'chick') {
+        this.playFormant({ ...common, fStart: b * 0.9, fMid: b * 1.35, fEnd: b * 1.0, dur: 0.11, vStart: 'i', vEnd: 'o' });
+        this.playFormant({ ...common, delay: 0.13, fStart: b * 1.0, fMid: b * 1.4, fEnd: b * 1.1, dur: 0.11, vStart: 'i', vEnd: 'o' });
+      } else {
+        this.playFormant({ ...common, fStart: b * 0.92, fMid: b * 1.28, fEnd: b * 1.05, dur: 0.15, vStart: 'u', vEnd: 'a' });
+      }
+    } else if (scene === 'deploy') {
+      this.playTone(523.25, 0.0, 0.12, 'triangle', 0.13);
+      this.playTone(659.25, 0.08, 0.12, 'triangle', 0.13);
+      this.playTone(783.99, 0.16, 0.18, 'triangle', 0.15);
+      this.playFormant({ ...common, delay: 0.04, fStart: b, fEnd: b * 1.28, dur: 0.12, vStart: charId === 'cat' ? 'i' : 'a', vEnd: 'a' });
+      this.playFormant({ ...common, delay: 0.18, fStart: b * 1.18, fMid: b * 1.48, fEnd: b * 1.35, dur: 0.22, vStart: 'a', vEnd: 'i' });
+    } else if (scene === 'extra') {
+      this.playTone(880, 0.0, 0.09, 'sine', 0.13);
+      this.playTone(1174.6, 0.09, 0.14, 'sine', 0.14);
+      this.playFormant({ ...common, delay: 0.02, fStart: b * 1.05, fEnd: b * 1.35, dur: 0.11, vStart: 'i', vEnd: 'a' });
+      this.playFormant({ ...common, delay: 0.15, fStart: b * 1.2, fMid: b * 1.58, fEnd: b * 1.42, dur: 0.24, vStart: 'a', vEnd: 'e' });
+    } else if (scene === 'capture') {
+      this.playTone(320, 0.0, 0.18, 'sine', 0.18, 860);
+      this.playFormant({ ...common, delay: 0.04, fStart: b * 1.2, fEnd: b * 1.5, dur: 0.14, vStart: 'e', vEnd: 'i' });
+      this.playFormant({ ...common, delay: 0.18, fStart: b * 1.35, fEnd: b * 1.05, dur: 0.14, vStart: 'a', vEnd: 'o' });
+    } else if (scene === 'captured') {
+      this.playFormant({ ...common, fStart: b * 1.12, fMid: b * 0.92, fEnd: b * 0.62, dur: 0.34, vStart: 'i', vEnd: 'u' });
+      this.playTone(540, 0.02, 0.36, 'sine', 0.12, 180);
+    } else if (scene === 'goal') {
+      const notes = [523.25, 659.25, 783.99, 1046.5];
+      notes.forEach((n, i) => this.playTone(n, i * 0.09, i === 3 ? 0.35 : 0.12, 'triangle', 0.15));
+      this.playFormant({ ...common, delay: 0.05, fStart: b * 1.0, fEnd: b * 1.25, dur: 0.11, vStart: 'a', vEnd: 'i' });
+      this.playFormant({ ...common, delay: 0.18, fStart: b * 1.15, fEnd: b * 1.42, dur: 0.12, vStart: 'a', vEnd: 'i' });
+      this.playFormant({ ...common, delay: 0.32, fStart: b * 1.25, fMid: b * 1.62, fEnd: b * 1.48, dur: 0.28, vStart: 'i', vEnd: 'a' });
+    }
+  }
+
+  public playDiceRattle() {
+    // Initial wooden shake in hand before toss
+    this.playWoodTap(0.0, 0.72, 1.15);
+    this.playWoodTap(0.065, 0.85, 1.32);
+  }
+
+  /**
+   * Bright, crisp, high-pitched hard wood-on-wood clack ("ka!" / "kotsu!")
+   * like a small polished maple/boxwood Ludo pin tapping a hardwood board.
+   */
+  public playWoodTap(delay = 0, intensity = 1.0, pitchMult = 1.0) {
+    this.withReadyAudio((ctx, out) => {
+      const t0 = ctx.currentTime + delay;
+      const vol = Math.min(1.4, intensity) * this.volume;
+
+      // 1. Sharp high-frequency hard-wood impact click (4.2kHz bandpass transient)
+      if (this.noiseBuf) {
+        const src = ctx.createBufferSource();
+        src.buffer = this.noiseBuf;
+        const bp = ctx.createBiquadFilter();
+        bp.type = 'bandpass';
+        bp.frequency.setValueAtTime(4200 * pitchMult, t0);
+        bp.Q.value = 2.8;
+        const ng = ctx.createGain();
+        ng.gain.setValueAtTime(0.75 * vol, t0);
+        ng.gain.exponentialRampToValueAtTime(0.001, t0 + 0.016);
+        src.connect(bp);
+        bp.connect(ng);
+        ng.connect(out);
+        src.start(t0);
+        src.stop(t0 + 0.022);
+      }
+
+      // 2. Crisp high hardwood primary knock resonance ("kotsu!")
+      const osc1 = ctx.createOscillator();
+      const g1 = ctx.createGain();
+      osc1.type = 'triangle';
+      osc1.frequency.setValueAtTime(1320 * pitchMult, t0);
+      osc1.frequency.exponentialRampToValueAtTime(920 * pitchMult, t0 + 0.028);
+      g1.gain.setValueAtTime(0.42 * vol, t0);
+      g1.gain.exponentialRampToValueAtTime(0.001, t0 + 0.036);
+      osc1.connect(g1);
+      g1.connect(out);
+      osc1.start(t0);
+      osc1.stop(t0 + 0.042);
+
+      // 3. Sparkling high wooden overtone ("ka!" / boxwood snap)
+      const osc2 = ctx.createOscillator();
+      const g2 = ctx.createGain();
+      osc2.type = 'sine';
+      osc2.frequency.setValueAtTime(2850 * pitchMult, t0);
+      osc2.frequency.exponentialRampToValueAtTime(2200 * pitchMult, t0 + 0.018);
+      g2.gain.setValueAtTime(0.32 * vol, t0);
+      g2.gain.exponentialRampToValueAtTime(0.001, t0 + 0.024);
+      osc2.connect(g2);
+      g2.connect(out);
+      osc2.start(t0);
+      osc2.stop(t0 + 0.03);
+    });
+  }
+
+  /** Pin lands on a board tile: bright high-pitched wooden clack rising subtly with each step */
+  public playPinLand(stepIdx: number) {
+    const pitchBoost = 1.04 + Math.min(stepIdx, 6) * 0.045;
+    this.playWoodTap(0, 1.1, pitchBoost);
+  }
+
+  /**
+   * Speaks "いち, に, さん, ..., じゅうに" (1..12) in each character's own adorable Animal-Crossing-style
+   * formant voice! Supports up to 12 steps for 2-dice accelerated mode.
+   */
+  public speakStepCount(charId: CharacterId, count: number, _speedMult = 1.0, delaySec = 0) {
+    if (this.muted) return;
+    const idx = Math.max(1, Math.min(12, count));
+
+    const profiles: Record<
+      CharacterId,
+      { base: number; shift: number; wave: OscillatorType; vibRate?: number; vibDepth?: number; echo?: boolean }
+    > = {
+      dog: { base: 540, shift: 1.18, wave: 'sawtooth' },
+      cat: { base: 700, shift: 1.34, wave: 'sawtooth', vibRate: 6.5, vibDepth: 14 },
+      rabbit: { base: 880, shift: 1.48, wave: 'triangle' },
+      frog: { base: 440, shift: 1.06, wave: 'sawtooth', vibRate: 28, vibDepth: 34 },
+      ghost: { base: 650, shift: 1.24, wave: 'sine', vibRate: 7.5, vibDepth: 26, echo: true },
+      bear: { base: 360, shift: 0.94, wave: 'triangle' },
+      chick: { base: 980, shift: 1.52, wave: 'triangle' },
+      panda: { base: 500, shift: 1.10, wave: 'triangle', vibRate: 5, vibDepth: 8 },
+    };
+
+    const P = profiles[charId];
+    // Cheerful gentle scale up across 1..12 (wraps gracefully on upper octave)
+    const stepRatios = [1.0, 1.05, 1.10, 1.16, 1.22, 1.28, 1.04, 1.10, 1.16, 1.22, 1.29, 1.36];
+    const b = P.base * stepRatios[idx - 1];
+    const common = {
+      formantShift: P.shift,
+      wave: P.wave,
+      vibRate: P.vibRate,
+      vibDepth: P.vibDepth,
+      echo: P.echo,
+      vol: 0.68,
+    };
+
+    const d = delaySec;
+    if (idx === 1) {
+      // "い・ち"
+      this.playFormant({ ...common, delay: d, dur: 0.068, fStart: b * 0.96, fEnd: b * 1.06, vStart: 'i', vEnd: 'i' });
+      this.playConsonantPuff(d + 0.064, 4600, 0.022, 0.22);
+      this.playFormant({ ...common, delay: d + 0.076, dur: 0.078, fStart: b * 1.08, fMid: b * 1.22, fEnd: b * 1.12, vStart: 'i', vEnd: 'i' });
+    } else if (idx === 2) {
+      // "にぃ"
+      this.playTone(b * 0.88, d, 0.036, 'sine', 0.22, b * 0.96);
+      this.playFormant({ ...common, delay: d, dur: 0.034, fStart: b * 0.90, fEnd: b * 1.0, vStart: 'i', vEnd: 'i', formantShift: P.shift * 0.72, vol: 0.34 });
+      this.playFormant({ ...common, delay: d + 0.028, dur: 0.115, fStart: b * 1.02, fMid: b * 1.20, fEnd: b * 1.12, vStart: 'i', vEnd: 'i', formantShift: P.shift * 1.08, vol: 0.74 });
+    } else if (idx === 3) {
+      // "さ・ん"
+      this.playConsonantPuff(d, 5800, 0.032, 0.24);
+      this.playFormant({ ...common, delay: d + 0.022, dur: 0.082, fStart: b * 1.0, fMid: b * 1.16, fEnd: b * 1.08, vStart: 'a', vEnd: 'a' });
+      this.playFormant({ ...common, delay: d + 0.095, dur: 0.065, fStart: b * 1.06, fEnd: b * 0.96, vStart: 'o', vEnd: 'u', vol: 0.52 });
+    } else if (idx === 4) {
+      // "しぃ"
+      this.playConsonantPuff(d, 4200, 0.034, 0.24);
+      this.playFormant({ ...common, delay: d + 0.024, dur: 0.125, fStart: b * 0.98, fMid: b * 1.20, fEnd: b * 1.10, vStart: 'i', vEnd: 'i' });
+    } else if (idx === 5) {
+      // "ごぉ"
+      this.playFormant({ ...common, delay: d, dur: 0.135, fStart: b * 0.90, fMid: b * 1.16, fEnd: b * 1.05, vStart: 'o', vEnd: 'o' });
+    } else if (idx === 6) {
+      // "ろ・く"
+      this.playFormant({ ...common, delay: d, dur: 0.072, fStart: b * 0.95, fEnd: b * 1.06, vStart: 'o', vEnd: 'o' });
+      this.playConsonantPuff(d + 0.068, 3200, 0.018, 0.2);
+      this.playFormant({ ...common, delay: d + 0.080, dur: 0.085, fStart: b * 1.08, fMid: b * 1.26, fEnd: b * 1.14, vStart: 'u', vEnd: 'u' });
+    } else if (idx === 7) {
+      // "な・な"
+      this.playFormant({ ...common, delay: d, dur: 0.068, fStart: b * 0.96, fEnd: b * 1.08, vStart: 'a', vEnd: 'a' });
+      this.playFormant({ ...common, delay: d + 0.074, dur: 0.078, fStart: b * 1.06, fMid: b * 1.20, fEnd: b * 1.10, vStart: 'a', vEnd: 'a' });
+    } else if (idx === 8) {
+      // "は・ち"
+      this.playConsonantPuff(d, 2800, 0.024, 0.2);
+      this.playFormant({ ...common, delay: d + 0.014, dur: 0.064, fStart: b * 0.98, fEnd: b * 1.08, vStart: 'a', vEnd: 'a' });
+      this.playConsonantPuff(d + 0.074, 4600, 0.022, 0.22);
+      this.playFormant({ ...common, delay: d + 0.086, dur: 0.072, fStart: b * 1.10, fMid: b * 1.24, fEnd: b * 1.12, vStart: 'i', vEnd: 'i' });
+    } else if (idx === 9) {
+      // "きゅぅ"
+      this.playConsonantPuff(d, 3600, 0.02, 0.18);
+      this.playFormant({ ...common, delay: d + 0.012, dur: 0.135, fStart: b * 1.12, fMid: b * 1.24, fEnd: b * 1.04, vStart: 'i', vEnd: 'u' });
+    } else if (idx === 10) {
+      // "じゅぅ"
+      this.playConsonantPuff(d, 4000, 0.026, 0.2);
+      this.playFormant({ ...common, delay: d + 0.018, dur: 0.135, fStart: b * 0.98, fMid: b * 1.18, fEnd: b * 1.06, vStart: 'i', vEnd: 'u' });
+    } else if (idx === 11) {
+      // "じゅ・いち" (snappy!)
+      this.playFormant({ ...common, delay: d, dur: 0.06, fStart: b * 0.96, fEnd: b * 1.06, vStart: 'u', vEnd: 'i' });
+      this.playConsonantPuff(d + 0.062, 4600, 0.02, 0.22);
+      this.playFormant({ ...common, delay: d + 0.072, dur: 0.078, fStart: b * 1.10, fMid: b * 1.26, fEnd: b * 1.14, vStart: 'i', vEnd: 'i' });
+    } else {
+      // "じゅ・にぃ"
+      this.playFormant({ ...common, delay: d, dur: 0.06, fStart: b * 0.98, fEnd: b * 1.08, vStart: 'u', vEnd: 'i' });
+      this.playFormant({ ...common, delay: d + 0.068, dur: 0.09, fStart: b * 1.08, fMid: b * 1.30, fEnd: b * 1.18, vStart: 'i', vEnd: 'i' });
+    }
+  }
+
+  public playAccelFanfare() {
+    const notes = [523.25, 659.25, 783.99, 1046.5, 1318.5];
+    notes.forEach((f, i) => this.playTone(f, i * 0.065, i === 4 ? 0.32 : 0.11, 'triangle', 0.19));
+  }
+
+  public playStepHop(stepIdx: number) {
+    const scale = [523.25, 587.33, 659.25, 698.46, 783.99, 880.0, 987.77];
+    const f = scale[stepIdx % scale.length];
+    this.playTone(f, 0, 0.09, 'sine', 0.17, f * 1.12);
+  }
+
+  public playKnockBounce() {
+    // Hard wooden clack + cartoonish boing!
+    this.playWoodTap(0, 1.3, 0.9);
+    this.playTone(240, 0.02, 0.14, 'sine', 0.24, 680);
+    this.playTone(720, 0.15, 0.26, 'triangle', 0.15, 290);
+  }
+
+  public playHomeLand() {
+    this.playWoodTap(0, 0.95, 1.05);
+    this.playTone(320, 0.02, 0.09, 'sine', 0.14, 420);
+  }
+
+  /** Crisp wood-on-wood bounce + tiny playful boing when a pin deflects a rolling die! */
+  public playPinDeflect(charId?: CharacterId) {
+    this.playWoodTap(0, 1.25, 1.22);
+    this.playTone(460, 0.01, 0.11, 'sine', 0.16, 780);
+    if (charId) {
+      // Short surprised cute squeak from the pin that bounced the die!
+      const baseMap: Record<CharacterId, number> = {
+        dog: 560, cat: 720, rabbit: 900, frog: 460,
+        ghost: 660, bear: 380, chick: 990, panda: 520,
+      };
+      const b = baseMap[charId];
+      this.playFormant({
+        delay: 0.015,
+        dur: 0.095,
+        fStart: b * 1.05,
+        fMid: b * 1.38,
+        fEnd: b * 1.15,
+        vStart: 'a',
+        vEnd: 'i',
+        vol: 0.45,
+      });
+    }
+  }
+
+  /** Subtle nimble hop sound when a pin quickly sidesteps an incoming die */
+  public playPinDodge() {
+    this.playTone(620, 0, 0.065, 'sine', 0.09, 920);
+  }
+
+  /** Playful wooden kick sound when a moving pin kicks a blocking die out of its way! */
+  public playDieKick() {
+    this.playWoodTap(0, 1.25, 1.18);
+    this.playTone(340, 0.01, 0.13, 'sine', 0.17, 740);
+    // Light settle tap as the kicked die lands back on the board
+    this.playWoodTap(0.32, 0.65, 1.08);
+  }
+
+  /** Crisp high-pitched hardwood-on-hardwood clack ("kachi!") when two wooden dice collide mid-roll! */
+  public playDiceCollide(strength = 1.0) {
+    const s = Math.max(0.5, Math.min(1.4, strength));
+    this.playWoodTap(0, 1.3 * s, 1.48);
+    this.playTone(2350, 0, 0.028, 'triangle', 0.24 * s, 1820);
+    this.playTone(3950, 0.004, 0.018, 'sine', 0.16 * s, 3200);
+  }
+
+  public playWinFanfare() {
+    const melody = [523.25, 659.25, 783.99, 1046.5, 783.99, 1046.5];
+    const times = [0, 0.1, 0.2, 0.32, 0.48, 0.6];
+    const durs = [0.1, 0.1, 0.12, 0.16, 0.12, 0.45];
+    melody.forEach((f, i) => this.playTone(f, times[i], durs[i], 'triangle', 0.18));
+  }
+}
+
+export const voiceEngine = new CuteVoiceEngine();

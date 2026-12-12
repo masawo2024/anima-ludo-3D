@@ -1,0 +1,533 @@
+* {
+  box-sizing: border-box;
+  -webkit-tap-highlight-color: transparent;
+}
+
+html,
+body,
+#root {
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  font-family: 'Hiragino Maru Gothic ProN', 'Yu Gothic UI', 'Meiryo', system-ui, -apple-system, sans-serif;
+  color: #3E2A1B;
+  background: #EFE3D0;
+  user-select: none;
+  touch-action: manipulation;
+  overscroll-behavior: none;
+}
+
+button {
+  touch-action: manipulation;
+}
+
+.wood-panel {
+  background: rgba(255, 250, 240, 0.92);
+  backdrop-filter: blur(10px);
+  border: 2px solid #DEC8A6;
+  box-shadow: 0 10px 28px rgba(74, 46, 20, 0.18), 0 3px 0 #CEB38B;
+}
+
+.wood-btn {
+  background: linear-gradient(180deg, #F5A742 0%, #DF7E22 100%);
+  color: #FFFDF8;
+  border: 2px solid #B96114;
+  box-shadow: 0 4px 0 #9D4F0C, 0 8px 18px rgba(130, 65, 10, 0.25);
+  transition: transform 0.1s ease, box-shadow 0.1s ease, filter 0.15s ease;
+  cursor: pointer;
+}
+.wood-btn:hover:not(:disabled) {
+  filter: brightness(1.06);
+  transform: translateY(-1px);
+}
+.wood-btn:active:not(:disabled) {
+  transform: translateY(3px);
+  box-shadow: 0 1px 0 #9D4F0C;
+}
+.wood-btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.pill-btn {
+  background: rgba(255, 252, 246, 0.9);
+  border: 1.5px solid #D9C3A2;
+  color: #4A3321;
+  box-shadow: 0 2px 0 #CBB18B;
+  transition: all 0.12s ease;
+  cursor: pointer;
+}
+.pill-btn:hover {
+  background: #FFF6E5;
+  transform: translateY(-1px);
+}
+.pill-btn:active {
+  transform: translateY(1px);
+}
+.pill-btn.active {
+  background: #7A4F2B;
+  border-color: #5C3A1D;
+  color: #FFF8EC;
+  box-shadow: 0 2px 0 #462A13;
+}
+
+@keyframes popIn {
+  0% {
+    opacity: 0;
+    transform: scale(0.92) translateY(8px);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+  }
+}
+
+.animate-pop-in {
+  animation: popIn 0.24s cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+
+@keyframes pulseSoft {
+  0%, 100% {
+    transform: scale(1);
+  }
+  50% {
+    transform: scale(1.03);
+  }
+}
+
+.animate-pulse-soft {
+  animation: pulseSoft 1.5s ease-in-out infinite;
+}
+
+/* Character dice-throwing animation: energetic shake -> wind-up -> BIG "Ei!!" toss toward board center! */
+@keyframes throwTowardRight {
+  0% { transform: translate(0, 0) rotate(0deg) scale(1); }
+  12% { transform: translate(-6px, -6px) rotate(-8deg) scale(1.05); }
+  24% { transform: translate(8px, -10px) rotate(10deg) scale(1.07); }
+  36% { transform: translate(-10px, -4px) rotate(-12deg) scale(0.96, 1.08); }
+  50% { transform: translate(22px, -18px) rotate(22deg) scale(1.16, 0.94); }
+  68% { transform: translate(8px, 2px) rotate(7deg) scale(0.97, 1.04); }
+  84% { transform: translate(0, -4px) rotate(-2deg) scale(1.03); }
+  100% { transform: translate(0, 0) rotate(0deg) scale(1); }
+}
+
+@keyframes throwTowardLeft {
+  0% { transform: translate(0, 0) rotate(0deg) scale(1); }
+  12% { transform: translate(6px, -6px) rotate(8deg) scale(1.05); }
+  24% { transform: translate(-8px, -10px) rotate(-10deg) scale(1.07); }
+  36% { transform: translate(10px, -4px) rotate(12deg) scale(0.96, 1.08); }
+  50% { transform: translate(-22px, -18px) rotate(-22deg) scale(1.16, 0.94); }
+  68% { transform: translate(-8px, 2px) rotate(-7deg) scale(0.97, 1.04); }
+  84% { transform: translate(0, -4px) rotate(2deg) scale(1.03); }
+  100% { transform: translate(0, 0) rotate(0deg) scale(1); }
+}
+
+@keyframes miniDiceTossRight {
+  0% { opacity: 1; transform: translate(0, 0) rotate(0deg) scale(0.95); }
+  14% { opacity: 1; transform: translate(-8px, -10px) rotate(-40deg) scale(1.1); }
+  28% { opacity: 1; transform: translate(10px, -14px) rotate(45deg) scale(1.12); }
+  40% { opacity: 1; transform: translate(-12px, -8px) rotate(-65deg) scale(1.05); }
+  64% { opacity: 1; transform: translate(96px, -64px) rotate(320deg) scale(1.4); }
+  88% { opacity: 0; transform: translate(155px, -28px) rotate(520deg) scale(0.75); }
+  100% { opacity: 0; transform: translate(155px, -28px) rotate(520deg) scale(0.75); }
+}
+
+@keyframes miniDiceTossLeft {
+  0% { opacity: 1; transform: translate(0, 0) rotate(0deg) scale(0.95); }
+  14% { opacity: 1; transform: translate(8px, -10px) rotate(40deg) scale(1.1); }
+  28% { opacity: 1; transform: translate(-10px, -14px) rotate(-45deg) scale(1.12); }
+  40% { opacity: 1; transform: translate(12px, -8px) rotate(65deg) scale(1.05); }
+  64% { opacity: 1; transform: translate(-96px, -64px) rotate(-320deg) scale(1.4); }
+  88% { opacity: 0; transform: translate(-155px, -28px) rotate(-520deg) scale(0.75); }
+  100% { opacity: 0; transform: translate(-155px, -28px) rotate(-520deg) scale(0.75); }
+}
+
+.animate-throw-right {
+  animation: throwTowardRight 0.82s cubic-bezier(0.25, 0.9, 0.35, 1) forwards;
+}
+
+.animate-throw-left {
+  animation: throwTowardLeft 0.82s cubic-bezier(0.25, 0.9, 0.35, 1) forwards;
+}
+
+.mini-dice-badge {
+  position: absolute;
+  bottom: 14px;
+  font-size: 46px;
+  line-height: 1;
+  filter: drop-shadow(0 5px 7px rgba(60, 35, 10, 0.34));
+  pointer-events: none;
+  z-index: 4;
+}
+
+.mini-dice-right {
+  right: 10px;
+  animation: miniDiceTossRight 0.86s cubic-bezier(0.22, 0.85, 0.35, 1) forwards;
+}
+
+.mini-dice-left {
+  left: 10px;
+  animation: miniDiceTossLeft 0.86s cubic-bezier(0.22, 0.85, 0.35, 1) forwards;
+}
+
+@keyframes countPop {
+  0% {
+    transform: scale(0.65);
+    opacity: 0.4;
+  }
+  60% {
+    transform: scale(1.18);
+    opacity: 1;
+  }
+  100% {
+    transform: scale(1);
+    opacity: 1;
+  }
+}
+
+.animate-count-pop {
+  animation: countPop 0.22s cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+
+/* Active roller 3D portrait card positioned cleanly beside EACH player's own corner home base! */
+.roller-spotlight {
+  position: absolute;
+  width: 178px;
+  z-index: 16;
+  pointer-events: none;
+  transition: width 0.28s cubic-bezier(0.34, 1.56, 0.64, 1), transform 0.28s cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+
+/* During dice rolling, enlarge ~4x in area; only the card backdrop is translucent while character & speech stay 100% opaque! */
+.roller-spotlight.is-rolling {
+  width: 264px;
+  z-index: 22;
+}
+
+/* Seat 0 (Red, Top-Left home) -> Left margin, upper */
+.roller-spotlight.seat-0 {
+  left: 14px;
+  top: 82px;
+}
+
+/* Seat 1 (Green, Top-Right home) -> Right margin, upper (clears 2-row toolbar cleanly) */
+.roller-spotlight.seat-1 {
+  right: 14px;
+  top: 104px;
+}
+
+/* Seat 2 (Yellow, Bottom-Right home) -> Right margin, lower */
+.roller-spotlight.seat-2 {
+  right: 14px;
+  bottom: 20px;
+}
+
+/* Seat 3 (Blue, Bottom-Left home) -> Left margin, lower */
+.roller-spotlight.seat-3 {
+  left: 14px;
+  bottom: 20px;
+}
+
+.roller-spotlight-inner {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 8px;
+  padding: 12px 12px 14px;
+  border-radius: 26px;
+  transition: padding 0.26s ease, box-shadow 0.26s ease;
+}
+
+.roller-spotlight.is-rolling .roller-spotlight-inner {
+  padding: 14px 14px 16px;
+  border-radius: 30px;
+}
+
+.roller-portrait-box {
+  position: relative;
+  width: 118px;
+  height: 118px;
+  border-radius: 24px;
+  transition: width 0.28s cubic-bezier(0.34, 1.56, 0.64, 1), height 0.28s cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+
+/* ~4x larger portrait area (232x232 vs 118x118) while throwing dice! */
+.roller-spotlight.is-rolling .roller-portrait-box {
+  width: 232px;
+  height: 232px;
+  border-radius: 30px;
+}
+
+/* Mobile & Tablet Responsive Touch Layout */
+.top-player-strip {
+  position: absolute;
+  top: max(10px, env(safe-area-inset-top));
+  left: max(10px, env(safe-area-inset-left));
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  max-width: calc(100vw - 410px);
+  z-index: 15;
+  pointer-events: none;
+}
+
+.top-toolbar {
+  position: absolute;
+  top: max(10px, env(safe-area-inset-top));
+  right: max(10px, env(safe-area-inset-right));
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 6px;
+  max-width: 400px;
+  z-index: 16;
+}
+
+.touch-pill {
+  min-height: 36px;
+  padding: 6px 10px;
+  border-radius: 12px;
+  font-size: 11px;
+  font-weight: 800;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+}
+
+/* Tabletop rotated card helper: preserves exact edge-flush geometry with zero clipping! */
+.spotlight-orient-wrap {
+  transition: transform 0.32s cubic-bezier(0.34, 1.35, 0.64, 1);
+  transform-origin: center center;
+}
+
+.roller-spotlight.orient-180 .spotlight-orient-wrap {
+  transform: rotate(180deg);
+  transform-origin: center center;
+}
+
+/* Sideways tabletop cards (90° = Left edge player, 270° = Right edge player):
+   Use a horizontal compact card BEFORE rotation so AFTER ±90° rotation it becomes a sleek
+   vertical strip tucked flush along the left/right screen edge with zero clipping & zero board overlap! */
+.roller-spotlight.orient-90,
+.roller-spotlight.orient-270 {
+  width: 276px;
+  bottom: auto;
+}
+
+.roller-spotlight.orient-90.is-rolling,
+.roller-spotlight.orient-270.is-rolling {
+  width: 304px;
+}
+
+.roller-spotlight.orient-90 {
+  left: 12px;
+  right: auto;
+  top: 84px;
+}
+
+.roller-spotlight.orient-90.seat-2,
+.roller-spotlight.orient-90.seat-3 {
+  top: max(84px, calc(100vh - 332px));
+}
+
+.roller-spotlight.orient-270 {
+  right: 12px;
+  left: auto;
+  top: 106px;
+}
+
+.roller-spotlight.orient-270.seat-2,
+.roller-spotlight.orient-270.seat-3 {
+  top: max(106px, calc(100vh - 332px));
+}
+
+.roller-spotlight.orient-90 .spotlight-orient-wrap {
+  transform-origin: bottom left;
+  transform: translateY(-100%) rotate(90deg);
+}
+
+.roller-spotlight.orient-270 .spotlight-orient-wrap {
+  transform-origin: bottom right;
+  transform: translateY(-100%) rotate(-90deg);
+}
+
+.roller-spotlight.orient-90 .roller-spotlight-inner,
+.roller-spotlight.orient-270 .roller-spotlight-inner {
+  flex-direction: row;
+  text-align: left;
+  gap: 10px;
+  padding: 10px 12px 10px 10px;
+  border-radius: 22px;
+}
+
+.roller-spotlight.orient-90 .roller-portrait-box,
+.roller-spotlight.orient-270 .roller-portrait-box {
+  width: 92px;
+  height: 92px;
+  border-radius: 18px;
+}
+
+.roller-spotlight.orient-90.is-rolling .roller-portrait-box,
+.roller-spotlight.orient-270.is-rolling .roller-portrait-box {
+  width: 124px;
+  height: 124px;
+  border-radius: 22px;
+}
+
+@media (max-width: 1020px) {
+  .top-player-strip {
+    max-width: calc(100vw - 16px);
+    top: max(8px, env(safe-area-inset-top));
+    left: max(8px, env(safe-area-inset-left));
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    scrollbar-width: none;
+    -ms-overflow-style: none;
+    padding-bottom: 2px;
+    pointer-events: auto;
+  }
+  .top-player-strip::-webkit-scrollbar {
+    display: none;
+  }
+  .top-toolbar {
+    top: auto;
+    bottom: max(10px, env(safe-area-inset-bottom));
+    right: max(10px, env(safe-area-inset-right));
+    left: max(10px, env(safe-area-inset-left));
+    max-width: none;
+    justify-content: center;
+  }
+  .roller-spotlight {
+    width: auto;
+    max-width: 240px;
+  }
+  .roller-spotlight.is-rolling {
+    width: auto;
+    max-width: 280px;
+  }
+  .roller-spotlight.seat-0 { left: 10px; top: 72px; }
+  .roller-spotlight.seat-1 { right: 10px; top: 72px; }
+  .roller-spotlight.seat-2 { right: 10px; bottom: 68px; }
+  .roller-spotlight.seat-3 { left: 10px; bottom: 68px; }
+  .roller-spotlight.orient-90 {
+    width: 242px;
+    max-width: none;
+    left: 8px;
+    right: auto;
+    top: 70px;
+    bottom: auto;
+  }
+  .roller-spotlight.orient-90.seat-2,
+  .roller-spotlight.orient-90.seat-3 {
+    top: max(70px, calc(100vh - 332px));
+  }
+  .roller-spotlight.orient-270 {
+    width: 242px;
+    max-width: none;
+    right: 8px;
+    left: auto;
+    top: 70px;
+    bottom: auto;
+  }
+  .roller-spotlight.orient-270.seat-2,
+  .roller-spotlight.orient-270.seat-3 {
+    top: max(70px, calc(100vh - 332px));
+  }
+  .roller-spotlight.orient-90.is-rolling,
+  .roller-spotlight.orient-270.is-rolling {
+    width: 262px;
+  }
+  .roller-spotlight-inner {
+    flex-direction: row;
+    text-align: left;
+    padding: 8px 12px 8px 8px;
+    border-radius: 20px;
+  }
+  .roller-portrait-box {
+    width: 66px;
+    height: 66px;
+    border-radius: 16px;
+  }
+  .roller-spotlight.is-rolling .roller-portrait-box {
+    width: 112px;
+    height: 112px;
+    border-radius: 22px;
+  }
+  .roller-spotlight.orient-90 .roller-portrait-box,
+  .roller-spotlight.orient-270 .roller-portrait-box {
+    width: 66px;
+    height: 66px;
+  }
+  .roller-spotlight.orient-90.is-rolling .roller-portrait-box,
+  .roller-spotlight.orient-270.is-rolling .roller-portrait-box {
+    width: 94px;
+    height: 94px;
+  }
+}
+
+@media (max-width: 640px) {
+  .touch-pill {
+    min-height: 38px;
+    padding: 6px 9px;
+    font-size: 11px;
+  }
+  .hide-xs {
+    display: none;
+  }
+}
+
+/* Custom warm-wood range slider for overhead tilt angle control */
+.wood-slider {
+  -webkit-appearance: none;
+  appearance: none;
+  height: 8px;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #E5D1B3 0%, #DF7E22 100%);
+  outline: none;
+  cursor: pointer;
+}
+.wood-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: linear-gradient(180deg, #FFFDF8 0%, #F4E2C6 100%);
+  border: 2.5px solid #B96114;
+  box-shadow: 0 2px 6px rgba(74, 46, 20, 0.28);
+  cursor: pointer;
+}
+.wood-slider::-moz-range-thumb {
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: linear-gradient(180deg, #FFFDF8 0%, #F4E2C6 100%);
+  border: 2.5px solid #B96114;
+  box-shadow: 0 2px 6px rgba(74, 46, 20, 0.28);
+  cursor: pointer;
+}
+
+.angle-popover {
+  position: absolute;
+  top: max(106px, calc(env(safe-area-inset-top) + 96px));
+  right: max(12px, env(safe-area-inset-right));
+  width: min(320px, calc(100vw - 24px));
+  z-index: 26;
+  border-radius: 20px;
+  padding: 12px 14px;
+}
+
+@media (max-width: 1020px) {
+  .angle-popover {
+    top: auto;
+    bottom: max(62px, calc(env(safe-area-inset-bottom) + 56px));
+    left: 50%;
+    right: auto;
+    transform: translateX(-50%);
+  }
+}

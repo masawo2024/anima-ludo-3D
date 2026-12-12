@@ -1,0 +1,2331 @@
+import * as THREE from 'three';
+import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { CHARACTERS, CharacterId } from '../data/characters';
+import {
+  BoardType,
+  PlayerConfig,
+  SeatOrientation,
+  TokenState,
+  getBoardSpec,
+  getTokenBoardRC,
+  toGlobalTrackIndex,
+} from '../game/ludoRules';
+import {
+  CLASSIC_BOARD_INNER_SIZE,
+  OCTAGON_BOARD_SIZE,
+  createArrowWoodTexture,
+  createClassicLudoBoardTexture,
+  createOctagonLudoBoardTexture,
+  createWoodTexture,
+} from './woodTextures';
+
+const BOARD_TOP_Y = 0.30;
+const PIN_SCALE = 0.72;
+
+interface Particle {
+  mesh: THREE.Mesh;
+  vel: THREE.Vector3;
+  rotVel: THREE.Vector3;
+  life: number;
+  maxLife: number;
+}
+
+interface ActiveAnim {
+  update: (dt: number) => boolean; // returns true when finished
+}
+
+interface TokenVisual {
+  tokenId: string;
+  seatIndex: number;
+  tokenIndex: number;
+  characterId: CharacterId;
+  root: THREE.Group;
+  model: THREE.Object3D;
+  ringMesh: THREE.Mesh;
+  shadowMesh: THREE.Mesh;
+  basePos: THREE.Vector3;
+  seatFacingDeg: SeatOrientation;
+  facingYaw: number;
+  targetScale: number;
+  isSelectable: boolean;
+  isAnimating: boolean;
+  isThrowingPose: boolean;
+  // Reactive dice-dodge & dice-deflect animation state
+  dodgeTarget: THREE.Vector3;
+  dodgeCurr: THREE.Vector3;
+  dodgeJumpVel: number;
+  dodgeJumpY: number;
+  hitWobble: number;
+  hitDirX: number;
+  hitDirZ: number;
+  reactCooldown: number;
+}
+
+/** Soft radial gradient drop-shadow texture so 16 pins cast crisp shadows at 1/35th the GPU cost */
+function createSoftShadowTexture(): THREE.CanvasTexture {
+  const size = 128;
+  const c = document.createElement('canvas');
+  c.width = size;
+  c.height = size;
+  const ctx = c.getContext('2d')!;
+  const grad = ctx.createRadialGradient(size / 2, size / 2, 6, size / 2, size / 2, size / 2);
+  grad.addColorStop(0, 'rgba(42, 24, 10, 0.44)');
+  grad.addColorStop(0.55, 'rgba(42, 24, 10, 0.20)');
+  grad.addColorStop(1, 'rgba(42, 24, 10, 0.0)');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, size, size);
+  return new THREE.CanvasTexture(c);
+}
+
+/** Helper: build a clean octagon THREE.Shape centered at (0,0) with half-extent `h` and corner chamfer `cut` */
+function createOctagonShape(h: number, cut: number): THREE.Shape {
+  const s = new THREE.Shape();
+  s.moveTo(-h + cut, h);
+  s.lineTo(h - cut, h);
+  s.lineTo(h, h - cut);
+  s.lineTo(h, -h + cut);
+  s.lineTo(h - cut, -h);
+  s.lineTo(-h + cut, -h);
+  s.lineTo(-h, -h + cut);
+  s.lineTo(-h, h - cut);
+  s.closePath();
+  return s;
+}
+
+/** Exact Euler rotation so die.glb shows `value` (1..6) on its +Y top face */
+function getDieTargetQuaternion(value: number): THREE.Quaternion {
+  const e = new THREE.Euler(0, 0, 0, 'XYZ');
+  switch (value) {
+    case 1:
+      e.set(0, 0, 0);
+      break;
+    case 6:
+      e.set(Math.PI, 0, 0);
+      break;
+    case 2:
+      e.set(-Math.PI / 2, 0, 0);
+      break;
+    case 5:
+      e.set(Math.PI / 2, 0, 0);
+      break;
+    case 3:
+      e.set(0, 0, Math.PI / 2);
+      break;
+    case 4:
+      e.set(0, 0, -Math.PI / 2);
+      break;
+  }
+  const faceQ = new THREE.Quaternion().setFromEuler(e);
+  // Subtle natural Y-axis yaw so die looks hand-rolled
+  const yawQ = new THREE.Quaternion().setFromAxisAngle(
+    new THREE.Vector3(0, 1, 0),
+    (Math.random() - 0.5) * 0.45
+  );
+  return yawQ.multiply(faceQ);
+}
+
+export class LudoScene3D {
+  private container: HTMLElement;
+  private scene: THREE.Scene;
+  private camera: THREE.PerspectiveCamera;
+  private renderer: THREE.WebGLRenderer;
+  private loader = new GLTFLoader();
+
+  private modelTemplates = new Map<string, THREE.Group>();
+  private portraitUrls: {
+    left: Partial<Record<CharacterId, string>>;
+    right: Partial<Record<CharacterId, string>>;
+  } = { left: {}, right: {} };
+  private tokenVisuals = new Map<string, TokenVisual>();
+  private dieObjs: THREE.Object3D[] = [];
+  private dieTrailGroups: THREE.Object3D[][] = [];
+  private dieKickAnimating: boolean[] = [false, false];
+  private particles: Particle[] = [];
+  private anims: ActiveAnim[] = [];
+  private boardType: BoardType = 'octagon';
+  private boardGroup: THREE.Group | null = null;
+  private seatHighlightMesh: THREE.Mesh | null = null;
+
+  // Pre-cached shared geometries/materials so burst effects cause 0ms GC/shader stutter
+  private softShadowMat: THREE.MeshBasicMaterial;
+  private burstGeoOct = new THREE.OctahedronGeometry(0.11, 0);
+  private burstGeoSph = new THREE.SphereGeometry(0.085, 8, 8);
+  private burstMats: THREE.MeshBasicMaterial[] = [];
+
+  private raycaster = new THREE.Raycaster();
+  private pointer = new THREE.Vector2();
+  private hoveredTokenId: string | null = null;
+  private onTokenClick: ((tokenId: string) => void) | null = null;
+  private onDiceClick: (() => void) | null = null;
+  private onBoardRotateChange: ((deg: number) => void) | null = null;
+  private diceClickable = false;
+
+  private lastFrameMs = 0;
+  private rafId = 0;
+  private elapsed = 0;
+  private lobbyOrbit = true;
+  private disposed = false;
+
+  // Fixed-board tabletop perspective-lean camera state:
+  // `boardAzRad` ONLY changes when the user explicitly rotates the board (buttons or turntable drag).
+  // `viewLeanFacingDeg` shifts the overhead perspective tilt toward the active player's edge WITHOUT rotating the board!
+  private boardAzRad = 0;
+  private targetBoardAzRad = 0;
+  private viewLeanFacingDeg: SeatOrientation = 0;
+  private cameraTiltDeg = 34; // User-adjustable 0° (flat top-down) .. 55° (steep angled)
+  private userZoomScale = 1.0;
+  private camPosCurr = new THREE.Vector3(0, 15.1, 11.4);
+  private camLookTarget = new THREE.Vector3(0, 0.2, 0);
+
+  // Touch & pointer turntable drag / 2-finger pinch zoom state
+  private activePointers = new Map<number, { x: number; y: number }>();
+  private dragStartX = 0;
+  private dragStartY = 0;
+  private isDraggingBoard = false;
+  private lastPinchDist = 0;
+
+  constructor(container: HTMLElement) {
+    this.container = container;
+    this.scene = new THREE.Scene();
+    this.scene.background = new THREE.Color('#EFE3D0');
+    this.scene.fog = new THREE.Fog('#EFE3D0', 34, 64);
+
+    this.softShadowMat = new THREE.MeshBasicMaterial({
+      map: createSoftShadowTexture(),
+      transparent: true,
+      depthWrite: false,
+    });
+    this.burstMats = ['#FFE066', '#FFFFFF', '#FFA8B8', '#F2C97D', '#64C98B', '#74C0FC'].map(
+      (col) => new THREE.MeshBasicMaterial({ color: col })
+    );
+
+    const w = container.clientWidth || window.innerWidth;
+    const h = container.clientHeight || window.innerHeight;
+    // 44° FOV gives a balanced, natural 3D tabletop perspective from every side of the board
+    this.camera = new THREE.PerspectiveCamera(44, w / h, 0.1, 120);
+    this.camera.position.set(0, 13.4, 12.4);
+
+    this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+    this.renderer.setSize(w, h);
+    // Cap pixel ratio to 1.5 for silky-smooth 60fps even on integrated GPUs
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.5));
+    this.renderer.shadowMap.enabled = true;
+    this.renderer.shadowMap.type = THREE.PCFShadowMap;
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    this.renderer.toneMappingExposure = 1.08;
+    container.appendChild(this.renderer.domElement);
+
+    this.setupLights();
+    this.buildTabletop();
+    this.rebuildBoard(this.boardType);
+    this.bindEvents();
+    this.animate();
+  }
+
+  private rcToXZ(r: number, c: number): [number, number] {
+    const spec = getBoardSpec(this.boardType);
+    return [(c - spec.gridCenter) * spec.cellSize, (r - spec.gridCenter) * spec.cellSize];
+  }
+
+  public setBoardType(nextType: BoardType) {
+    if (this.boardType === nextType && this.boardGroup) return;
+    this.boardType = nextType;
+    this.rebuildBoard(nextType);
+  }
+
+  public setOnTokenClick(cb: (tokenId: string) => void) {
+    this.onTokenClick = cb;
+  }
+
+  public setOnDiceClick(cb: () => void) {
+    this.onDiceClick = cb;
+  }
+
+  public setOnBoardRotateChange(cb: (deg: number) => void) {
+    this.onBoardRotateChange = cb;
+  }
+
+  public setDiceClickable(clickable: boolean) {
+    this.diceClickable = clickable;
+  }
+
+  public setDiceCount(count: 1 | 2) {
+    if (this.dieObjs.length < 2) return;
+    if (count === 1) {
+      this.dieObjs[0].visible = true;
+      this.dieObjs[1].visible = false;
+      this.dieObjs[0].position.set(0, BOARD_TOP_Y + 0.6, 0);
+      this.dieTrailGroups[1]?.forEach((g) => (g.visible = false));
+    } else {
+      this.dieObjs[0].visible = true;
+      this.dieObjs[1].visible = true;
+      this.dieObjs[0].position.set(-0.78, BOARD_TOP_Y + 0.6, 0);
+      this.dieObjs[1].position.set(0.78, BOARD_TOP_Y + 0.6, 0);
+    }
+  }
+
+  /** Extra camera distance multiplier for portrait smartphones so the entire board always fits! */
+  private getAspectDistScale(): number {
+    const aspect = this.camera.aspect || 1;
+    if (aspect < 1.05) {
+      return Math.min(1.9, 1.08 / Math.max(0.52, aspect));
+    }
+    return 1.0;
+  }
+
+  /**
+   * Compute target camera position & fixed board-aligned `up` vector.
+   * Because `up` stays strictly aligned with the manual board rotation `boardAz`,
+   * shifting `leanFacingDeg` (0=Bottom, 90=Left, 180=Top, 270=Right) tilts the 3D overhead
+   * perspective by `tiltDeg` (0°..55°) toward the active player's physical seat WITHOUT rotating the board!
+   */
+  private computeTargetCameraPose(
+    tiltDeg: number,
+    boardAz: number,
+    leanFacingDeg: SeatOrientation
+  ): { pos: THREE.Vector3; up: THREE.Vector3 } {
+    const clampedTilt = THREE.MathUtils.clamp(tiltDeg, 0, 55);
+    const tiltRad = THREE.MathUtils.degToRad(clampedTilt);
+    const sinT = Math.sin(tiltRad);
+    const cosT = Math.cos(tiltRad);
+
+    const boardScale = this.boardType === 'octagon' ? 1 / 1.2 : 1.0;
+    const aspectScale = this.getAspectDistScale();
+    const isSideSeat = leanFacingDeg === 90 || leanFacingDeg === 270;
+    // Smooth breathing scale on left/right seats proportional to tilt so near corners stay unclipped
+    const sideBoost = isSideSeat ? 1.0 + 0.14 * sinT : 1.0;
+    const s = boardScale * aspectScale * this.userZoomScale * sideBoost;
+
+    const up = new THREE.Vector3(-Math.sin(boardAz), 0, -Math.cos(boardAz)).normalize();
+
+    const radius = 21.0 * s;
+    const leanHoriz = Math.max(0.001, radius * sinT);
+    const heightY = radius * cosT;
+
+    const theta = THREE.MathUtils.degToRad(leanFacingDeg);
+    const dirAngle = boardAz - theta;
+    const dirX = Math.sin(dirAngle);
+    const dirZ = Math.cos(dirAngle);
+    // Perspective centering shift so near & far board edges stay evenly framed at any tilt angle
+    const centerShift = leanHoriz * (0.09 + 0.04 * sinT);
+    this.camLookTarget.set(dirX * centerShift, 0.2, dirZ * centerShift);
+    const pos = new THREE.Vector3(
+      this.camLookTarget.x + dirX * leanHoriz,
+      this.camLookTarget.y + heightY,
+      this.camLookTarget.z + dirZ * leanHoriz
+    );
+    return { pos, up };
+  }
+
+  public setLobbyMode(enabled: boolean) {
+    const wasLobby = this.lobbyOrbit;
+    this.lobbyOrbit = enabled;
+    if (!enabled && wasLobby) {
+      // Start cleanly from directly above the board with board-locked `up`, then glide smoothly into active player's perspective!
+      const { pos, up } = this.computeTargetCameraPose(
+        this.cameraTiltDeg,
+        this.boardAzRad,
+        this.viewLeanFacingDeg
+      );
+      this.camPosCurr.set(0, pos.y + 1.8, 0);
+      this.camera.up.copy(up);
+      this.camera.position.copy(this.camPosCurr);
+      this.camera.lookAt(this.camLookTarget);
+    }
+  }
+
+  /** Manually rotate the wooden board by `deltaDeg` (e.g. +90 or -90 degrees) */
+  public rotateBoardBy(deltaDeg: number) {
+    this.targetBoardAzRad += THREE.MathUtils.degToRad(deltaDeg);
+  }
+
+  /**
+   * Update continuous overhead tilt angle (0°=flat top-down .. 55°=steep angled)
+   * and which side (`leanFacingDeg`) to view from — WITHOUT rotating the board itself!
+   */
+  public setCameraTilt(tiltDeg: number, leanFacingDeg?: SeatOrientation) {
+    this.cameraTiltDeg = THREE.MathUtils.clamp(tiltDeg, 0, 55);
+    if (leanFacingDeg !== undefined) {
+      this.viewLeanFacingDeg = leanFacingDeg;
+    }
+  }
+
+  public resetCamera(tiltDeg = 34) {
+    this.userZoomScale = 1.0;
+    this.setCameraTilt(tiltDeg);
+  }
+
+  private setupLights() {
+    const hemi = new THREE.HemisphereLight('#FFF8EC', '#C8A882', 0.95);
+    this.scene.add(hemi);
+
+    const sun = new THREE.DirectionalLight('#FFF5E0', 1.22);
+    sun.position.set(9, 24, 10);
+    sun.castShadow = true;
+    // Tight frustum focused on board + lightweight 512px shadow map (used only by wooden die & frame -> locked 60fps!)
+    sun.shadow.mapSize.set(512, 512);
+    sun.shadow.camera.near = 8;
+    sun.shadow.camera.far = 40;
+    const d = 10.5;
+    sun.shadow.camera.left = -d;
+    sun.shadow.camera.right = d;
+    sun.shadow.camera.top = d;
+    sun.shadow.camera.bottom = -d;
+    sun.shadow.bias = -0.0005;
+    this.scene.add(sun);
+
+    // Balanced warm-neutral opposite fill so the top wooden bevel looks just as bright & natural as the bottom bevel!
+    const fill = new THREE.DirectionalLight('#FFF3E0', 0.78);
+    fill.position.set(-9, 20, -11);
+    this.scene.add(fill);
+  }
+
+  private buildTabletop() {
+    const tableTex = createWoodTexture('#DFC5A2', '#C5A276', { repeatX: 5, repeatY: 5, stainStrength: 0.18 });
+    const tableMat = new THREE.MeshStandardMaterial({
+      map: tableTex,
+      roughness: 0.72,
+      metalness: 0.02,
+    });
+    const table = new THREE.Mesh(new THREE.CylinderGeometry(28, 28, 0.6, 64), tableMat);
+    table.position.y = -0.62;
+    table.receiveShadow = true;
+    this.scene.add(table);
+  }
+
+  private rebuildBoard(type: BoardType) {
+    if (this.boardGroup) {
+      this.scene.remove(this.boardGroup);
+      this.boardGroup.traverse((obj) => {
+        if ((obj as THREE.Mesh).isMesh) {
+          const m = obj as THREE.Mesh;
+          m.geometry?.dispose();
+          if (Array.isArray(m.material)) {
+            m.material.forEach((mat) => mat.dispose());
+          } else {
+            m.material?.dispose();
+          }
+        }
+      });
+      this.boardGroup = null;
+      this.seatHighlightMesh = null;
+    }
+
+    if (type === 'octagon') {
+      this.boardGroup = this.buildOctagonBoard();
+    } else if (type === 'classic_box') {
+      this.boardGroup = this.buildClassicBoxBoard();
+    } else {
+      this.boardGroup = this.buildSquareClassicBoard();
+    }
+    this.scene.add(this.boardGroup);
+  }
+
+  /** 1. DEFAULT BOARD: Octagonal Natural Rubberwood Ludo Board (32 outer cells, center-shifted colored goal dots, 4 slim-rim triangular trays!) */
+  private buildOctagonBoard(): THREE.Group {
+    const spec = getBoardSpec('octagon');
+    const boardGroup = new THREE.Group();
+    const h = OCTAGON_BOARD_SIZE / 2; // 6.45 (tight photo-exact outer rim around the 0.50..9.50 tip cells!)
+    const cut = 3.74;
+
+    // Beveled natural blonde wooden octagon slab
+    const octShape = createOctagonShape(h - 0.08, cut);
+    const slabGeo = new THREE.ExtrudeGeometry(octShape, {
+      depth: 0.50,
+      bevelEnabled: true,
+      bevelThickness: 0.08,
+      bevelSize: 0.08,
+      bevelSegments: 3,
+    });
+    const sideWoodTex = createWoodTexture('#DFC197', '#BE9764', { repeatX: 2, repeatY: 2, stainStrength: 0.20 });
+    const sideWoodMat = new THREE.MeshStandardMaterial({
+      map: sideWoodTex,
+      roughness: 0.48,
+      metalness: 0.02,
+    });
+    const slab = new THREE.Mesh(slabGeo, sideWoodMat);
+    slab.rotation.x = Math.PI / 2;
+    slab.position.y = BOARD_TOP_Y - 0.08;
+    slab.castShadow = true;
+    slab.receiveShadow = true;
+    boardGroup.add(slab);
+
+    // Top printed natural wood octagon face with exact normalized UV mapping [0..1]
+    const topShape = createOctagonShape(h - 0.04, cut);
+    const topGeo = new THREE.ShapeGeometry(topShape);
+    const pos = topGeo.attributes.position;
+    const uv = topGeo.attributes.uv;
+    for (let i = 0; i < pos.count; i++) {
+      const x = pos.getX(i);
+      const y = pos.getY(i);
+      uv.setXY(i, x / OCTAGON_BOARD_SIZE + 0.5, y / OCTAGON_BOARD_SIZE + 0.5);
+    }
+    uv.needsUpdate = true;
+
+    const topTex = createOctagonLudoBoardTexture();
+    const topMat = new THREE.MeshStandardMaterial({
+      map: topTex,
+      roughness: 0.46,
+      metalness: 0.02,
+    });
+    const topMesh = new THREE.Mesh(topGeo, topMat);
+    topMesh.rotation.x = -Math.PI / 2;
+    topMesh.position.y = BOARD_TOP_Y + 0.004;
+    topMesh.receiveShadow = true;
+    boardGroup.add(topMesh);
+
+    // Active turn glow ring around the active player's triangular corner pocket!
+    const seatRingGeo = new THREE.RingGeometry(1.55, 1.75, 36);
+    const seatRingMat = new THREE.MeshBasicMaterial({
+      color: '#FFF4B8',
+      side: THREE.DoubleSide,
+      transparent: true,
+      opacity: 0.85,
+    });
+    this.seatHighlightMesh = new THREE.Mesh(seatRingGeo, seatRingMat);
+    this.seatHighlightMesh.rotation.x = -Math.PI / 2;
+    const [initHx, initHz] = this.rcToXZ(spec.homeFocusRC[0][0], spec.homeFocusRC[0][1]);
+    this.seatHighlightMesh.position.set(initHx, BOARD_TOP_Y + 0.02, initHz);
+    this.seatHighlightMesh.visible = false;
+    boardGroup.add(this.seatHighlightMesh);
+
+    return boardGroup;
+  }
+
+  /** 2. CLASSIC WOODEN BOX BOARD: 11x11 cross (40 outer holes + 16 goal holes + 4 circular corner homes) */
+  private buildClassicBoxBoard(): THREE.Group {
+    const spec = getBoardSpec('classic_box');
+    const frameTex = createWoodTexture('#8E5B32', '#643C1D', { repeatX: 2, repeatY: 2, stainStrength: 0.26 });
+    const frameMat = new THREE.MeshStandardMaterial({
+      map: frameTex,
+      roughness: 0.50,
+      metalness: 0.04,
+    });
+
+    const boardGroup = new THREE.Group();
+    const innerSize = CLASSIC_BOARD_INNER_SIZE;
+    const wallT = 0.52;
+    const outerSize = innerSize + wallT * 2;
+
+    const boxBase = new THREE.Mesh(new THREE.BoxGeometry(outerSize, 0.62, outerSize), frameMat);
+    boxBase.position.y = -0.04;
+    boxBase.castShadow = true;
+    boxBase.receiveShadow = true;
+    boardGroup.add(boxBase);
+
+    const railH = 0.44;
+    const railY = 0.42;
+    const halfSpan = innerSize / 2 + wallT / 2;
+    for (const rz of [-halfSpan, halfSpan]) {
+      const rail = new THREE.Mesh(new THREE.BoxGeometry(outerSize, railH, wallT), frameMat);
+      rail.position.set(0, railY, rz);
+      rail.castShadow = true;
+      rail.receiveShadow = true;
+      boardGroup.add(rail);
+    }
+
+    const segLen = 5.05;
+    const notchLen = innerSize - segLen * 2;
+    for (const rx of [-halfSpan, halfSpan]) {
+      for (const sgn of [-1, 1]) {
+        const seg = new THREE.Mesh(new THREE.BoxGeometry(wallT, railH, segLen), frameMat);
+        seg.position.set(rx, railY, sgn * (innerSize / 2 - segLen / 2));
+        seg.castShadow = true;
+        seg.receiveShadow = true;
+        boardGroup.add(seg);
+      }
+      const notchLip = new THREE.Mesh(new THREE.BoxGeometry(wallT, railH * 0.46, notchLen), frameMat);
+      notchLip.position.set(rx, railY - railH * 0.27, 0);
+      notchLip.castShadow = true;
+      notchLip.receiveShadow = true;
+      boardGroup.add(notchLip);
+    }
+
+    const boardTopTex = createClassicLudoBoardTexture();
+    const boardTopMat = new THREE.MeshStandardMaterial({
+      map: boardTopTex,
+      roughness: 0.54,
+      metalness: 0.02,
+    });
+    const slabMats = [frameMat, frameMat, boardTopMat, frameMat, frameMat, frameMat];
+    const playSlab = new THREE.Mesh(new THREE.BoxGeometry(innerSize, 0.14, innerSize), slabMats);
+    playSlab.position.y = BOARD_TOP_Y - 0.07;
+    playSlab.receiveShadow = true;
+    boardGroup.add(playSlab);
+
+    const holeFloorMat = new THREE.MeshStandardMaterial({ color: '#462611', roughness: 0.88 });
+    const holeWallMat = new THREE.MeshStandardMaterial({ color: '#633819', roughness: 0.78 });
+    const goldRimMat = new THREE.MeshStandardMaterial({ color: '#E2BA64', roughness: 0.35, metalness: 0.55 });
+    const holeDiscGeo = new THREE.CylinderGeometry(0.39, 0.37, 0.012, 24);
+    const holeRimGeo = new THREE.TorusGeometry(0.395, 0.032, 8, 24);
+
+    const addRecessedHole = (r: number, c: number, isGoalDeepest = false) => {
+      const [x, z] = this.rcToXZ(r, c);
+      const disc = new THREE.Mesh(holeDiscGeo, holeFloorMat);
+      disc.position.set(x, BOARD_TOP_Y + 0.005, z);
+      disc.receiveShadow = true;
+      boardGroup.add(disc);
+
+      const rim = new THREE.Mesh(holeRimGeo, isGoalDeepest ? goldRimMat : holeWallMat);
+      rim.rotation.x = Math.PI / 2;
+      rim.position.set(x, BOARD_TOP_Y + 0.01, z);
+      boardGroup.add(rim);
+    };
+
+    for (const [r, c] of spec.outerTrackRC) addRecessedHole(r, c);
+    for (let seat = 0; seat < 4; seat++) {
+      spec.homeStretchRC[seat].forEach(([r, c], idx) => addRecessedHole(r, c, idx === 3));
+      for (const [r, c] of spec.homeBaseSpotsRC[seat]) addRecessedHole(r, c);
+    }
+
+    const seatRingGeo = new THREE.RingGeometry(1.56, 1.76, 48);
+    const seatRingMat = new THREE.MeshBasicMaterial({
+      color: '#FFF4B8',
+      side: THREE.DoubleSide,
+      transparent: true,
+      opacity: 0.88,
+    });
+    this.seatHighlightMesh = new THREE.Mesh(seatRingGeo, seatRingMat);
+    this.seatHighlightMesh.rotation.x = -Math.PI / 2;
+    const [initHx, initHz] = this.rcToXZ(spec.homeFocusRC[0][0], spec.homeFocusRC[0][1]);
+    this.seatHighlightMesh.position.set(initHx, BOARD_TOP_Y + 0.025, initHz);
+    this.seatHighlightMesh.visible = false;
+    boardGroup.add(this.seatHighlightMesh);
+
+    return boardGroup;
+  }
+
+  /** 3. STANDARD 15x15 SQUARE WOODEN BOARD: The original walnut-framed 52-cell board we built first! */
+  private buildSquareClassicBoard(): THREE.Group {
+    const spec = getBoardSpec('square_classic');
+    const walnutTex = createWoodTexture('#7A4F2B', '#543218', { repeatX: 2, repeatY: 2, stainStrength: 0.28 });
+    const walnutMat = new THREE.MeshStandardMaterial({ map: walnutTex, roughness: 0.48, metalness: 0.05 });
+
+    const boardGroup = new THREE.Group();
+    const frameBase = new THREE.Mesh(new THREE.BoxGeometry(16.5, 0.56, 16.5), walnutMat);
+    frameBase.position.y = -0.02;
+    frameBase.castShadow = true;
+    frameBase.receiveShadow = true;
+    boardGroup.add(frameBase);
+
+    const railH = 0.24;
+    const railThick = 0.62;
+    const railPositions: [number, number, number, number][] = [
+      [0, -7.94, 16.5, railThick],
+      [0, 7.94, 16.5, railThick],
+      [-7.94, 0, railThick, 15.26],
+      [7.94, 0, railThick, 15.26],
+    ];
+    for (const [rx, rz, rw, rd] of railPositions) {
+      const rail = new THREE.Mesh(new THREE.BoxGeometry(rw, railH, rd), walnutMat);
+      rail.position.set(rx, 0.30, rz);
+      rail.castShadow = true;
+      rail.receiveShadow = true;
+      boardGroup.add(rail);
+    }
+
+    const brassMat = new THREE.MeshStandardMaterial({ color: '#E2BA64', roughness: 0.28, metalness: 0.78 });
+    for (const sx of [-7.94, 7.94]) {
+      for (const sz of [-7.94, 7.94]) {
+        const stud = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.21, 0.08, 20), brassMat);
+        stud.position.set(sx, 0.43, sz);
+        boardGroup.add(stud);
+      }
+    }
+
+    const mapleTex = createWoodTexture('#F0DBB8', '#D8BC8F', { repeatX: 2, repeatY: 2, stainStrength: 0.18 });
+    const mapleMat = new THREE.MeshStandardMaterial({ map: mapleTex, roughness: 0.52, metalness: 0.02 });
+    const innerSlab = new THREE.Mesh(new THREE.BoxGeometry(15.24, 0.12, 15.24), mapleMat);
+    innerSlab.position.y = 0.22;
+    innerSlab.receiveShadow = true;
+    boardGroup.add(innerSlab);
+
+    const teamWoodMats = spec.teamColors.map((tc) => {
+      const tex = createWoodTexture(tc.woodStainHex, tc.deepHex, { stainStrength: 0.22 });
+      return new THREE.MeshStandardMaterial({ map: tex, roughness: 0.42, metalness: 0.03 });
+    });
+    const teamSoftWoodMats = spec.teamColors.map((tc) => {
+      const tex = createWoodTexture(tc.softHex, tc.woodStainHex, { stainStrength: 0.16 });
+      return new THREE.MeshStandardMaterial({ map: tex, roughness: 0.46, metalness: 0.02 });
+    });
+
+    const tileLightMat = new THREE.MeshStandardMaterial({
+      map: createWoodTexture('#FAF0DC', '#DFC7A0', { stainStrength: 0.14 }),
+      roughness: 0.48,
+    });
+    const tileAltMat = new THREE.MeshStandardMaterial({
+      map: createWoodTexture('#F3E3C4', '#D7BA8F', { stainStrength: 0.16 }),
+      roughness: 0.48,
+    });
+    const startArrows: Record<number, number> = { 0: 0, 13: Math.PI / 2, 26: Math.PI, 39: -Math.PI / 2 };
+
+    const tileGeo = new THREE.BoxGeometry(0.92, 0.05, 0.92);
+    spec.outerTrackRC.forEach(([r, c], idx) => {
+      const [x, z] = this.rcToXZ(r, c);
+      let mat: THREE.Material = idx % 2 === 0 ? tileLightMat : tileAltMat;
+      if (idx in startArrows) {
+        const seat = spec.seatStartOffset.indexOf(idx as 0 | 13 | 26 | 39);
+        mat = new THREE.MeshStandardMaterial({
+          map: createArrowWoodTexture(spec.teamColors[seat].woodStainHex, startArrows[idx]),
+          roughness: 0.42,
+        });
+      }
+      const tile = new THREE.Mesh(tileGeo, mat);
+      tile.position.set(x, BOARD_TOP_Y - 0.015, z);
+      tile.receiveShadow = true;
+      boardGroup.add(tile);
+    });
+
+    const goalRingGeo = new THREE.TorusGeometry(0.36, 0.036, 10, 28);
+    const goalWellGeo = new THREE.CylinderGeometry(0.35, 0.37, 0.02, 24);
+    for (let seat = 0; seat < 4; seat++) {
+      spec.homeStretchRC[seat].forEach(([r, c], idx) => {
+        const [x, z] = this.rcToXZ(r, c);
+        const tile = new THREE.Mesh(tileGeo, teamWoodMats[seat]);
+        tile.position.set(x, BOARD_TOP_Y - 0.015, z);
+        tile.receiveShadow = true;
+        boardGroup.add(tile);
+        if (idx >= 1) {
+          const well = new THREE.Mesh(goalWellGeo, teamSoftWoodMats[seat]);
+          well.position.set(x, BOARD_TOP_Y + 0.014, z);
+          boardGroup.add(well);
+          const rim = new THREE.Mesh(goalRingGeo, idx === 4 ? brassMat : teamSoftWoodMats[seat]);
+          rim.rotation.x = Math.PI / 2;
+          rim.position.set(x, BOARD_TOP_Y + 0.025, z);
+          boardGroup.add(rim);
+        }
+      });
+    }
+
+    const creamWoodMat = new THREE.MeshStandardMaterial({
+      map: createWoodTexture('#FDF6E7', '#E6D4B5', { stainStrength: 0.14 }),
+      roughness: 0.48,
+    });
+    spec.homeFocusRC.forEach(([hr, hc], seat) => {
+      const [hx, hz] = this.rcToXZ(hr, hc);
+      const basePlate = new THREE.Mesh(new THREE.BoxGeometry(5.84, 0.07, 5.84), teamWoodMats[seat]);
+      basePlate.position.set(hx, BOARD_TOP_Y - 0.01, hz);
+      basePlate.receiveShadow = true;
+      boardGroup.add(basePlate);
+
+      const innerYard = new THREE.Mesh(new THREE.BoxGeometry(4.3, 0.085, 4.3), creamWoodMat);
+      innerYard.position.set(hx, BOARD_TOP_Y - 0.005, hz);
+      innerYard.receiveShadow = true;
+      boardGroup.add(innerYard);
+
+      for (const [sr, sc] of spec.homeBaseSpotsRC[seat]) {
+        const [sx, sz] = this.rcToXZ(sr, sc);
+        const well = new THREE.Mesh(new THREE.CylinderGeometry(0.54, 0.56, 0.03, 28), teamSoftWoodMats[seat]);
+        well.position.set(sx, BOARD_TOP_Y + 0.03, sz);
+        boardGroup.add(well);
+        const rim = new THREE.Mesh(new THREE.TorusGeometry(0.54, 0.045, 10, 28), teamWoodMats[seat]);
+        rim.rotation.x = Math.PI / 2;
+        rim.position.set(sx, BOARD_TOP_Y + 0.045, sz);
+        boardGroup.add(rim);
+      }
+    });
+
+    const seatRingGeo = new THREE.RingGeometry(2.92, 3.12, 4);
+    const seatRingMat = new THREE.MeshBasicMaterial({
+      color: '#FFF4B8',
+      side: THREE.DoubleSide,
+      transparent: true,
+      opacity: 0.85,
+    });
+    this.seatHighlightMesh = new THREE.Mesh(seatRingGeo, seatRingMat);
+    this.seatHighlightMesh.rotation.x = -Math.PI / 2;
+    this.seatHighlightMesh.rotation.z = Math.PI / 4;
+    const [initHx, initHz] = this.rcToXZ(spec.homeFocusRC[0][0], spec.homeFocusRC[0][1]);
+    this.seatHighlightMesh.position.set(initHx, BOARD_TOP_Y + 0.055, initHz);
+    this.seatHighlightMesh.visible = false;
+    boardGroup.add(this.seatHighlightMesh);
+
+    const triCoords: [number, [number, number], [number, number]][] = [
+      [0, [-1.46, -1.46], [-1.46, 1.46]],
+      [1, [-1.46, -1.46], [1.46, -1.46]],
+      [2, [1.46, -1.46], [1.46, 1.46]],
+      [3, [-1.46, 1.46], [1.46, 1.46]],
+    ];
+    for (const [seat, p1, p2] of triCoords) {
+      const shape = new THREE.Shape();
+      shape.moveTo(0, 0);
+      shape.lineTo(p1[0], -p1[1]);
+      shape.lineTo(p2[0], -p2[1]);
+      shape.closePath();
+      const triMesh = new THREE.Mesh(
+        new THREE.ExtrudeGeometry(shape, { depth: 0.06, bevelEnabled: false }),
+        teamWoodMats[seat]
+      );
+      triMesh.rotation.x = -Math.PI / 2;
+      triMesh.position.y = BOARD_TOP_Y - 0.02;
+      triMesh.receiveShadow = true;
+      boardGroup.add(triMesh);
+    }
+
+    const emblem = new THREE.Mesh(new THREE.CylinderGeometry(0.46, 0.52, 0.08, 32), brassMat);
+    emblem.position.set(0, BOARD_TOP_Y + 0.04, 0);
+    boardGroup.add(emblem);
+    const starPlate = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.32, 0.32, 0.095, 6),
+      new THREE.MeshStandardMaterial({ color: '#FFF7D6', roughness: 0.32, metalness: 0.25 })
+    );
+    starPlate.position.set(0, BOARD_TOP_Y + 0.045, 0);
+    boardGroup.add(starPlate);
+
+    return boardGroup;
+  }
+
+  public async preloadAssets(): Promise<void> {
+    const urls: [string, string][] = [
+      ...CHARACTERS.map((c) => [c.id, c.modelUrl] as [string, string]),
+      ['die', '/models/die.glb'],
+    ];
+
+    await Promise.all(
+      urls.map(
+        ([key, url]) =>
+          new Promise<void>((resolve, reject) => {
+            this.loader.load(
+              url,
+              (gltf) => {
+                gltf.scene.traverse((child) => {
+                  if ((child as THREE.Mesh).isMesh) {
+                    const m = child as THREE.Mesh;
+                    // Only the rolling die casts a real-time shadow map; 16 pins use ultra-fast contact shadows!
+                    m.castShadow = key === 'die';
+                    m.receiveShadow = false;
+                  }
+                });
+                this.modelTemplates.set(key, gltf.scene);
+                resolve();
+              },
+              undefined,
+              (err) => reject(err)
+            );
+          })
+      )
+    );
+
+    // Add 2 3D wooden dice (2nd die activates during 2-dice acceleration mode!) + translucent spin trails
+    const dieTemplate = this.modelTemplates.get('die');
+    if (dieTemplate) {
+      this.dieObjs = [];
+      this.dieTrailGroups = [];
+      const opacities = [0.16, 0.08];
+
+      for (let dIdx = 0; dIdx < 2; dIdx++) {
+        const die = dieTemplate.clone(true);
+        die.scale.setScalar(1.08);
+        die.position.set(dIdx === 0 ? 0 : 0.78, BOARD_TOP_Y + 0.6, 0);
+        die.quaternion.copy(getDieTargetQuaternion(6));
+        die.visible = dIdx === 0;
+        die.traverse((child) => {
+          if ((child as THREE.Mesh).isMesh) {
+            child.userData.isDie = true;
+          }
+        });
+        this.scene.add(die);
+        this.dieObjs.push(die);
+
+        const trails = opacities.map((op) => {
+          const ghost = dieTemplate.clone(true);
+          ghost.scale.setScalar(1.06);
+          ghost.visible = false;
+          ghost.traverse((child) => {
+            if ((child as THREE.Mesh).isMesh) {
+              const m = child as THREE.Mesh;
+              m.castShadow = false;
+              m.receiveShadow = false;
+              m.material = new THREE.MeshBasicMaterial({
+                color: '#FFF3D6',
+                transparent: true,
+                opacity: op,
+                depthWrite: false,
+              });
+            }
+          });
+          this.scene.add(ghost);
+          return ghost;
+        });
+        this.dieTrailGroups.push(trails);
+      }
+    }
+
+    // Render crisp 3D close-up portraits of all 8 Blender character pins once!
+    this.renderCharacterPortraits();
+  }
+
+  public getPortraitUrls(): {
+    left: Partial<Record<CharacterId, string>>;
+    right: Partial<Record<CharacterId, string>>;
+  } {
+    return {
+      left: { ...this.portraitUrls.left },
+      right: { ...this.portraitUrls.right },
+    };
+  }
+
+  /**
+   * Renders crisp 320x320 close-up portraits of each Blender 3D character pin
+   * facing BOTH left (for right-side seats looking toward board center)
+   * and right (for left-side seats looking toward board center)!
+   */
+  private renderCharacterPortraits() {
+    const size = 320;
+    const prevSize = new THREE.Vector2();
+    this.renderer.getSize(prevSize);
+    const prevPixelRatio = this.renderer.getPixelRatio();
+    const prevClearAlpha = this.renderer.getClearAlpha();
+    const prevClearColor = new THREE.Color();
+    this.renderer.getClearColor(prevClearColor);
+
+    const pScene = new THREE.Scene();
+    const hemi = new THREE.HemisphereLight('#FFFBF2', '#D4B692', 1.25);
+    const key = new THREE.DirectionalLight('#FFF7E6', 1.45);
+    key.position.set(0.8, 3.4, 3.8);
+    const rim = new THREE.DirectionalLight('#E3F0FF', 0.65);
+    rim.position.set(-1.5, 2.2, -2.0);
+    pScene.add(hemi, key, rim);
+
+    const pCam = new THREE.PerspectiveCamera(30, 1, 0.1, 20);
+
+    this.renderer.setPixelRatio(1);
+    this.renderer.setSize(size, size, false);
+    this.renderer.setClearColor('#000000', 0);
+
+    for (const ch of CHARACTERS) {
+      const tmpl = this.modelTemplates.get(ch.id);
+      if (!tmpl) continue;
+
+      const isTall = ch.id === 'rabbit';
+      const camY = isTall ? 1.32 : 1.20;
+      const camZ = isTall ? 2.48 : 2.12;
+      const lookY = isTall ? 1.12 : 1.00;
+
+      // 1. Facing LEFT (for right-side seats P2 & P3 looking inward toward center)
+      const cloneL = tmpl.clone(true);
+      cloneL.rotation.y = -0.32;
+      pCam.position.set(0.36, camY, camZ);
+      pCam.lookAt(0, lookY, 0);
+      pScene.add(cloneL);
+      this.renderer.clear();
+      this.renderer.render(pScene, pCam);
+      this.portraitUrls.left[ch.id] = this.renderer.domElement.toDataURL('image/png');
+      pScene.remove(cloneL);
+
+      // 2. Facing RIGHT (for left-side seats P1 & P4 looking inward toward center)
+      const cloneR = tmpl.clone(true);
+      cloneR.rotation.y = 0.32;
+      pCam.position.set(-0.36, camY, camZ);
+      pCam.lookAt(0, lookY, 0);
+      pScene.add(cloneR);
+      this.renderer.clear();
+      this.renderer.render(pScene, pCam);
+      this.portraitUrls.right[ch.id] = this.renderer.domElement.toDataURL('image/png');
+      pScene.remove(cloneR);
+    }
+
+    // Restore main viewport renderer state
+    this.renderer.setClearColor(prevClearColor, prevClearAlpha);
+    this.renderer.setPixelRatio(prevPixelRatio);
+    this.renderer.setSize(prevSize.x, prevSize.y, false);
+  }
+
+  public setActiveSeatHighlight(seatIndex: number | null) {
+    if (!this.seatHighlightMesh) return;
+    if (seatIndex === null) {
+      this.seatHighlightMesh.visible = false;
+      return;
+    }
+    const spec = getBoardSpec(this.boardType);
+    const [hr, hc] = spec.homeFocusRC[seatIndex];
+    const [hx, hz] = this.rcToXZ(hr, hc);
+    this.seatHighlightMesh.position.set(hx, BOARD_TOP_Y + 0.03, hz);
+    (this.seatHighlightMesh.material as THREE.MeshBasicMaterial).color.set(spec.teamColors[seatIndex].softHex);
+    this.seatHighlightMesh.visible = true;
+  }
+
+  /** Rebuild 3D character pins for the current player configuration and token states */
+  public syncTokens(players: PlayerConfig[], tokens: TokenState[]) {
+    // Remove old tokens
+    for (const tv of this.tokenVisuals.values()) {
+      this.scene.remove(tv.root);
+    }
+    this.tokenVisuals.clear();
+
+    const spec = getBoardSpec(this.boardType);
+    const playerMap = new Map<number, PlayerConfig>();
+    players.forEach((p) => playerMap.set(p.seatIndex, p));
+
+    for (const tok of tokens) {
+      const pCfg = playerMap.get(tok.seatIndex);
+      if (!pCfg || pCfg.type === 'none') continue;
+      const tmpl = this.modelTemplates.get(pCfg.characterId);
+      if (!tmpl) continue;
+
+      const root = new THREE.Group();
+      const model = tmpl.clone(true);
+      model.scale.setScalar(PIN_SCALE);
+
+      // Tint the Blender 'PlayerColorRing' material to match this board's team color for this seat!
+      const teamColor = new THREE.Color(spec.teamColors[tok.seatIndex].hex);
+      model.traverse((child) => {
+        if ((child as THREE.Mesh).isMesh) {
+          const mesh = child as THREE.Mesh;
+          mesh.userData.tokenId = tok.id;
+          if (Array.isArray(mesh.material)) {
+            mesh.material = mesh.material.map((mat) => {
+              if (mat.name.includes('PlayerColorRing')) {
+                const cloned = mat.clone() as THREE.MeshStandardMaterial;
+                cloned.color.copy(teamColor);
+                return cloned;
+              }
+              return mat;
+            });
+          } else if (mesh.material && mesh.material.name.includes('PlayerColorRing')) {
+            const cloned = mesh.material.clone() as THREE.MeshStandardMaterial;
+            cloned.color.copy(teamColor);
+            mesh.material = cloned;
+          }
+        }
+      });
+
+      // Clickable highlight pulse ring beneath selectable pins
+      const ringGeo = new THREE.RingGeometry(0.36, 0.5, 28);
+      const ringMat = new THREE.MeshBasicMaterial({
+        color: '#FFE066',
+        side: THREE.DoubleSide,
+        transparent: true,
+        opacity: 0.92,
+      });
+      const ringMesh = new THREE.Mesh(ringGeo, ringMat);
+      ringMesh.rotation.x = -Math.PI / 2;
+      ringMesh.position.y = 0.04;
+      ringMesh.visible = false;
+
+      // Soft contact drop-shadow staying cleanly grounded on the wooden board
+      const shadowMesh = new THREE.Mesh(new THREE.PlaneGeometry(0.95, 0.95), this.softShadowMat);
+      shadowMesh.rotation.x = -Math.PI / 2;
+      shadowMesh.position.y = 0.015;
+
+      // Invisible generous hit-cylinder so clicking pins feels effortless!
+      const hitCyl = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.45, 0.45, 1.35, 12),
+        new THREE.MeshBasicMaterial({ visible: false })
+      );
+      hitCyl.position.y = 0.65;
+      hitCyl.userData.tokenId = tok.id;
+
+      root.add(model);
+      root.add(ringMesh);
+      root.add(shadowMesh);
+      root.add(hitCyl);
+      this.scene.add(root);
+
+      const seatFacingDeg: SeatOrientation = pCfg.facingDeg ?? 0;
+      const facingYaw = this.boardAzRad - THREE.MathUtils.degToRad(seatFacingDeg);
+      const tv: TokenVisual = {
+        tokenId: tok.id,
+        seatIndex: tok.seatIndex,
+        tokenIndex: tok.tokenIndex,
+        characterId: pCfg.characterId,
+        root,
+        model,
+        ringMesh,
+        shadowMesh,
+        basePos: new THREE.Vector3(),
+        seatFacingDeg,
+        facingYaw,
+        targetScale: 1,
+        isSelectable: false,
+        isAnimating: false,
+        isThrowingPose: false,
+        dodgeTarget: new THREE.Vector3(),
+        dodgeCurr: new THREE.Vector3(),
+        dodgeJumpVel: 0,
+        dodgeJumpY: 0,
+        hitWobble: 0,
+        hitDirX: 0,
+        hitDirZ: 0,
+        reactCooldown: 0,
+      };
+      this.tokenVisuals.set(tok.id, tv);
+    }
+
+    this.layoutTokens(tokens, true);
+  }
+
+  /** Position all non-animating tokens cleanly, clustering stacked same-cell pins neatly */
+  public layoutTokens(tokens: TokenState[], instant = false) {
+    // Group active tokens by cell key so stacked teammates sit side-by-side nicely
+    const groups = new Map<string, TokenState[]>();
+    for (const tok of tokens) {
+      let key: string;
+      if (tok.progress === -1) {
+        key = `base-${tok.seatIndex}-${tok.tokenIndex}`;
+      } else if (tok.finished) {
+        key = `goal-${tok.seatIndex}-${tok.progress}`;
+      } else {
+        const g = toGlobalTrackIndex(this.boardType, tok.seatIndex, tok.progress);
+        key = g !== null ? `track-${g}` : `home-${tok.seatIndex}-${tok.progress}`;
+      }
+      const arr = groups.get(key) ?? [];
+      arr.push(tok);
+      groups.set(key, arr);
+    }
+
+    const clusterOffsets: Record<number, [number, number][]> = {
+      1: [[0, 0]],
+      2: [[-0.22, -0.14], [0.22, 0.14]],
+      3: [[0, -0.23], [-0.22, 0.18], [0.22, 0.18]],
+      4: [[-0.21, -0.21], [0.21, -0.21], [-0.21, 0.21], [0.21, 0.21]],
+    };
+
+    for (const list of groups.values()) {
+      const n = Math.min(list.length, 4);
+      const offsets = clusterOffsets[n];
+      const sc = list.length > 1 ? 0.78 : 1.0;
+
+      list.forEach((tok, i) => {
+        const tv = this.tokenVisuals.get(tok.id);
+        if (!tv || tv.isAnimating) return;
+
+        const [r, c] = getTokenBoardRC(this.boardType, tok.seatIndex, tok.tokenIndex, tok.progress);
+        const [bx, bz] = this.rcToXZ(r, c);
+        const [ox, oz] = offsets[i % offsets.length];
+        const yOff = tok.progress === -1 ? BOARD_TOP_Y + 0.045 : BOARD_TOP_Y + 0.025;
+        const finalScale = tok.finished ? 0.94 : sc;
+
+        const prevPos = tv.root.position.clone();
+        tv.basePos.set(bx + ox, yOff, bz + oz);
+        tv.targetScale = finalScale;
+
+        // Stationary pins always face toward their own player's seated edge (`tv.facingYaw`)!
+        const faceAngle = tv.facingYaw;
+        if (instant) {
+          tv.dodgeTarget.set(0, 0, 0);
+          tv.dodgeCurr.set(0, 0, 0);
+          tv.root.position.copy(tv.basePos);
+          tv.model.scale.setScalar(PIN_SCALE * finalScale);
+          tv.model.rotation.set(0, faceAngle, 0);
+        } else {
+          // Smoothly slide from current visual position into new clustered basePos via dodgeCurr (zero conflict with animate()!)
+          tv.dodgeCurr.set(prevPos.x - tv.basePos.x, 0, prevPos.z - tv.basePos.z);
+          tv.dodgeTarget.set(0, 0, 0);
+          const fromScale = tv.model.scale.x;
+          const toScale = PIN_SCALE * finalScale;
+          let t = 0;
+          this.anims.push({
+            update: (dt) => {
+              if (tv.isAnimating) return true;
+              t = Math.min(1, t + dt / 0.18);
+              const k = 1 - Math.pow(1 - t, 3);
+              tv.model.scale.setScalar(THREE.MathUtils.lerp(fromScale, toScale, k));
+              if (tok.finished && t >= 1) {
+                tv.model.rotation.y = tv.facingYaw;
+              }
+              return t >= 1;
+            },
+          });
+        }
+      });
+    }
+  }
+
+  public setSelectableTokens(tokenIds: string[]) {
+    const set = new Set(tokenIds);
+    for (const tv of this.tokenVisuals.values()) {
+      tv.isSelectable = set.has(tv.tokenId);
+      tv.ringMesh.visible = tv.isSelectable;
+      if (!tv.isSelectable && !tv.isAnimating) {
+        tv.root.position.y = tv.basePos.y;
+      }
+    }
+  }
+
+  /**
+   * Cute 3D character dice-throwing animation!
+   * The active player's waiting pins (or active pins if all deployed) shake briskly side-to-side
+   * like rattling dice in hand, lean back, then hop & pitch forward toward board center to toss!
+   */
+  public animateCharacterThrowPose(seatIndex: number, speedMult = 1): void {
+    const myPins = Array.from(this.tokenVisuals.values()).filter(
+      (tv) => tv.seatIndex === seatIndex && !tv.isAnimating
+    );
+    if (myPins.length === 0) return;
+
+    // Prefer pins sitting in the corner waiting base; if none left there, animate the first active pin
+    const spec = getBoardSpec(this.boardType);
+    const [cr, cc] = spec.homeFocusRC[seatIndex];
+    const [cx, cz] = this.rcToXZ(cr, cc);
+    const homePins = myPins.filter((tv) => Math.hypot(tv.basePos.x - cx, tv.basePos.z - cz) < 2.2);
+    const targets = homePins.length > 0 ? homePins : [myPins[0]];
+
+    const spd = Math.max(0.85, Math.min(1.35, speedMult));
+    const shakeDur = 0.25 / spd;
+    const throwDur = 0.30 / spd;
+    const totalDur = shakeDur + throwDur;
+
+    for (const tv of targets) {
+      const origYaw = tv.model.rotation.y;
+      const toCenterYaw = Math.atan2(-tv.basePos.x, -tv.basePos.z);
+      let elapsed = 0;
+      tv.isThrowingPose = true;
+
+      this.anims.push({
+        update: (dt) => {
+          if (tv.isAnimating) {
+            tv.isThrowingPose = false;
+            tv.model.rotation.x = 0;
+            tv.model.rotation.z = 0;
+            return true;
+          }
+          elapsed += dt;
+          if (elapsed < shakeDur) {
+            // Energetic shake-shake rattle!
+            const p = elapsed / shakeDur;
+            const wiggle = Math.sin(p * Math.PI * 5);
+            tv.model.rotation.y = THREE.MathUtils.lerp(origYaw, toCenterYaw, Math.min(1, p * 2.2));
+            tv.model.rotation.z = wiggle * 0.24;
+            tv.model.rotation.x = -0.14 * Math.sin(p * Math.PI); // slight wind-up lean back
+            tv.root.position.y = tv.basePos.y + Math.abs(wiggle) * 0.14;
+          } else {
+            // "Ei!!" — hop & pitch forward toward board center to toss the die!
+            const p = Math.min(1, (elapsed - shakeDur) / throwDur);
+            const hop = 4 * p * (1 - p);
+            tv.model.rotation.z = 0;
+            // Pitch forward briskly on throw release then settle back upright
+            tv.model.rotation.x = Math.sin(p * Math.PI) * 0.44;
+            tv.root.position.y = tv.basePos.y + hop * 0.62;
+            const sy = 1 + hop * 0.14;
+            const sxz = 1 / Math.sqrt(sy);
+            tv.model.scale.set(
+              PIN_SCALE * tv.targetScale * sxz,
+              PIN_SCALE * tv.targetScale * sy,
+              PIN_SCALE * tv.targetScale * sxz
+            );
+          }
+
+          if (elapsed >= totalDur) {
+            tv.isThrowingPose = false;
+            tv.root.position.y = tv.basePos.y;
+            tv.model.rotation.set(0, origYaw, 0);
+            tv.model.scale.setScalar(PIN_SCALE * tv.targetScale);
+            return true;
+          }
+          return false;
+        },
+      });
+    }
+  }
+
+  /**
+   * Ultra-smooth physics-inspired 3D wooden dice throw (supports 1 die or 2 simultaneous dice!).
+   * Full tabletop physics interactions:
+   * - Real 3D elastic die-to-die collision (position separation + impulse rebound + spin exchange + wood clack!)
+   * - Pins near a die's path nimbly sidestep & hop to dodge!
+   * - Direct die-to-pin collisions deflect the die away while the pin wobbles back adorably!
+   */
+  public animateDiceRoll(
+    values: number[],
+    fromSeatIndex: number,
+    speedMult = 1,
+    callbacks?: {
+      onBounce?: (bounceIdx: number) => void;
+      onPinDeflect?: (charId: CharacterId) => void;
+      onPinDodge?: () => void;
+      onDiceCollide?: (strength: number) => void;
+    }
+  ): Promise<void> {
+    if (this.dieObjs.length === 0 || values.length === 0) return Promise.resolve();
+
+    const isDual = values.length >= 2 && this.dieObjs.length >= 2;
+    this.dieObjs[0].visible = true;
+    if (this.dieObjs[1]) {
+      this.dieObjs[1].visible = isDual;
+      if (!isDual) this.dieTrailGroups[1]?.forEach((g) => (g.visible = false));
+    }
+
+    const spec = getBoardSpec(this.boardType);
+    const [hr, hc] = spec.homeFocusRC[fromSeatIndex] ?? [1.5, 1.5];
+    const [ox, oz] = this.rcToXZ(hr, hc);
+    const restY = BOARD_TOP_Y + 0.58;
+    const baseScale = isDual ? 0.96 : 1.08;
+    const dieMinDist = baseScale * 1.14; // 3D rigid collision diameter (~1.09 units)
+
+    // Slightly closer converging paths on 2-dice throws so exciting mid-air / tabletop die-to-die clacks happen naturally!
+    const angleScatter = Math.random() * Math.PI * 2;
+    const sep = 0.72;
+    const landingTargets: [number, number][] = isDual
+      ? [
+          [Math.cos(angleScatter) * sep, Math.sin(angleScatter) * sep],
+          [-Math.cos(angleScatter) * sep, -Math.sin(angleScatter) * sep],
+        ]
+      : [[(Math.random() - 0.5) * 1.9, (Math.random() - 0.5) * 1.9]];
+
+    let deflectSoundCount = 0;
+    let dodgeSoundCount = 0;
+    let dieCollideCooldown = 0;
+
+    const dur = 2.05 / Math.max(0.85, Math.min(1.25, speedMult));
+    const count = isDual ? 2 : 1;
+
+    const states = Array.from({ length: count }, (_, dIdx) => {
+      const die = this.dieObjs[dIdx];
+      const trails = this.dieTrailGroups[dIdx] ?? [];
+      const [endX, endZ] = landingTargets[dIdx];
+      const startX = ox + (isDual ? (dIdx === 0 ? -0.52 : 0.52) : 0);
+      const startZ = oz + (isDual ? (dIdx === 0 ? -0.32 : 0.32) : 0);
+      const startDelay = dIdx * 0.055;
+
+      const targetQ = getDieTargetQuaternion(values[dIdx]);
+      const axisA = new THREE.Vector3(
+        (Math.random() > 0.5 ? 1 : -1) * (0.9 + Math.random() * 0.28),
+        0.32 + Math.random() * 0.22,
+        (Math.random() > 0.5 ? 1 : -1) * (0.85 + Math.random() * 0.28)
+      ).normalize();
+      const axisB = new THREE.Vector3(-axisA.z, 0.28, axisA.x).normalize();
+
+      die.position.set(startX, restY + 3.6, startZ);
+      die.scale.setScalar(baseScale);
+
+      return {
+        dIdx,
+        die,
+        trails,
+        startX,
+        startZ,
+        endX,
+        endZ,
+        targetQ,
+        axisA,
+        axisB,
+        totalAngleA: Math.PI * 2 * 5,
+        totalAngleB: Math.PI * 2 * 2,
+        totalAngleY: (Math.random() > 0.5 ? 1 : -1) * Math.PI * 2 * 1.5,
+        elapsed: -startDelay,
+        t: 0,
+        done: false,
+        firedBounce: [false, false, false],
+        midSparkFired: false,
+        trailHistory: [] as { pos: THREE.Vector3; quat: THREE.Quaternion }[],
+        deflectOffset: new THREE.Vector3(),
+        deflectVel: new THREE.Vector3(),
+        deflectSpinAxis: new THREE.Vector3(0, 1, 0),
+        deflectSpinTotal: 0,
+        prevPos: new THREE.Vector3(startX, restY + 3.6, startZ),
+        currPos: new THREE.Vector3(startX, restY + 3.6, startZ),
+        realVel: new THREE.Vector3(),
+      };
+    });
+
+    const axisY = new THREE.Vector3(0, 1, 0);
+    const qA = new THREE.Quaternion();
+    const qB = new THREE.Quaternion();
+    const qY = new THREE.Quaternion();
+    const qDeflect = new THREE.Quaternion();
+
+    return new Promise<void>((resolve) => {
+      this.anims.push({
+        update: (dt) => {
+          const safeDt = Math.max(dt, 0.001);
+          if (dieCollideCooldown > 0) dieCollideCooldown = Math.max(0, dieCollideCooldown - dt);
+
+          // Step A: Advance each die's base trajectory + deflection physics
+          for (const st of states) {
+            if (st.done) continue;
+            st.elapsed += dt;
+            if (st.elapsed < 0) continue;
+
+            st.prevPos.copy(st.currPos);
+            st.t = Math.min(1, st.elapsed / dur);
+            const t = st.t;
+
+            const hEase = 1 - Math.pow(1 - t, 2.0);
+            const baseX = THREE.MathUtils.lerp(st.startX, st.endX, hEase);
+            const baseZ = THREE.MathUtils.lerp(st.startZ, st.endZ, hEase);
+
+            let baseY = restY;
+            if (t < 0.38) {
+              const p = t / 0.38;
+              baseY = restY + (1 - p) * (1 - p) * 3.6 + 4 * p * (1 - p) * (4.1 + st.dIdx * 0.28);
+              if (!st.midSparkFired && p > 0.45) {
+                st.midSparkFired = true;
+                this.spawnBurst(st.die.position.clone(), '#FFF4C2', 3);
+              }
+            } else if (t < 0.67) {
+              if (!st.firedBounce[0]) {
+                st.firedBounce[0] = true;
+                callbacks?.onBounce?.(0);
+                this.spawnShockwave(new THREE.Vector3(st.currPos.x, BOARD_TOP_Y + 0.05, st.currPos.z), '#F2C97D');
+                this.spawnBurst(new THREE.Vector3(st.currPos.x, BOARD_TOP_Y + 0.25, st.currPos.z), '#FFE066', 8);
+              }
+              const p = (t - 0.38) / 0.29;
+              baseY = restY + 4 * p * (1 - p) * 2.25;
+            } else if (t < 0.87) {
+              if (!st.firedBounce[1]) {
+                st.firedBounce[1] = true;
+                callbacks?.onBounce?.(1);
+                this.spawnShockwave(new THREE.Vector3(st.currPos.x, BOARD_TOP_Y + 0.05, st.currPos.z), '#F2C97D');
+              }
+              const p = (t - 0.67) / 0.20;
+              baseY = restY + 4 * p * (1 - p) * 0.88;
+            } else {
+              if (!st.firedBounce[2]) {
+                st.firedBounce[2] = true;
+                callbacks?.onBounce?.(2);
+              }
+              const p = (t - 0.87) / 0.13;
+              baseY = restY + 4 * p * (1 - p) * 0.24;
+            }
+
+            // Integrate deflection velocity with friction & gravity
+            const friction = Math.exp(-3.4 * dt);
+            st.deflectVel.x *= friction;
+            st.deflectVel.z *= friction;
+            st.deflectOffset.x += st.deflectVel.x * dt;
+            st.deflectOffset.z += st.deflectVel.z * dt;
+
+            if (st.deflectOffset.y > 0 || st.deflectVel.y > 0) {
+              st.deflectVel.y -= 18.0 * dt;
+              st.deflectOffset.y += st.deflectVel.y * dt;
+              if (st.deflectOffset.y < 0) {
+                st.deflectOffset.y = 0;
+                st.deflectVel.y = Math.abs(st.deflectVel.y) > 1.2 ? -st.deflectVel.y * 0.42 : 0;
+              }
+            }
+
+            let curX = baseX + st.deflectOffset.x;
+            let curZ = baseZ + st.deflectOffset.z;
+            const bound = 4.35;
+            if (Math.abs(curX) > bound) {
+              const clamped = Math.sign(curX) * bound;
+              st.deflectOffset.x += clamped - curX;
+              st.deflectVel.x *= -0.55;
+              curX = clamped;
+            }
+            if (Math.abs(curZ) > bound) {
+              const clamped = Math.sign(curZ) * bound;
+              st.deflectOffset.z += clamped - curZ;
+              st.deflectVel.z *= -0.55;
+              curZ = clamped;
+            }
+
+            const yFade = t > 0.88 ? Math.max(0, (1 - t) / 0.12) : 1;
+            const curY = baseY + st.deflectOffset.y * yFade;
+
+            st.currPos.set(curX, curY, curZ);
+            st.realVel.copy(st.currPos).sub(st.prevPos).divideScalar(safeDt);
+          }
+
+          // Step B: True 3D Elastic Die-to-Die Collision Physics!
+          if (states.length === 2 && states[0].elapsed >= 0 && states[1].elapsed >= 0) {
+            const a = states[0];
+            const b = states[1];
+            const dx = b.currPos.x - a.currPos.x;
+            const dy = b.currPos.y - a.currPos.y;
+            const dz = b.currPos.z - a.currPos.z;
+            const dist3D = Math.hypot(dx, dy, dz);
+
+            if (dist3D < dieMinDist) {
+              const inv = dist3D > 0.001 ? 1 / dist3D : 1;
+              const nx = dist3D > 0.001 ? dx * inv : 1;
+              const ny = dist3D > 0.001 ? dy * inv : 0;
+              const nz = dist3D > 0.001 ? dz * inv : 0;
+
+              // 1. Symmetric rigid penetration separation so dice NEVER clip into each other!
+              const pen = (dieMinDist - dist3D) * 0.52;
+              a.deflectOffset.x -= nx * pen;
+              a.deflectOffset.z -= nz * pen;
+              b.deflectOffset.x += nx * pen;
+              b.deflectOffset.z += nz * pen;
+              if (ny > 0) {
+                b.deflectOffset.y += ny * pen;
+              } else {
+                a.deflectOffset.y += -ny * pen;
+              }
+              a.currPos.x -= nx * pen;
+              a.currPos.z -= nz * pen;
+              b.currPos.x += nx * pen;
+              b.currPos.z += nz * pen;
+
+              // 2. Elastic collision momentum exchange (equal masses, restitution e = 0.78)
+              const rvx = b.realVel.x - a.realVel.x;
+              const rvy = b.realVel.y - a.realVel.y;
+              const rvz = b.realVel.z - a.realVel.z;
+              const velAlongNormal = rvx * nx + rvy * ny + rvz * nz;
+
+              if (velAlongNormal < 0.8 && (a.t < 0.94 || b.t < 0.94)) {
+                const restitution = 0.78;
+                const impulseMag = Math.max(2.6, (-(1 + restitution) * Math.min(velAlongNormal, -1.2)) * 0.5);
+                const tScale = Math.max(0.35, 1 - Math.min(a.t, b.t) * 0.65);
+                const j = impulseMag * tScale;
+
+                a.deflectVel.x -= nx * j;
+                a.deflectVel.z -= nz * j;
+                b.deflectVel.x += nx * j;
+                b.deflectVel.z += nz * j;
+
+                // Upward pop component from oblique wooden corner impact!
+                const popY = Math.min(3.8, Math.abs(j) * 0.55 + 1.2);
+                a.deflectVel.y = Math.max(a.deflectVel.y, popY * (ny < 0 ? 1.15 : 0.75));
+                b.deflectVel.y = Math.max(b.deflectVel.y, popY * (ny > 0 ? 1.15 : 0.75));
+
+                // Opposite angular spin kick on both dice (converges smoothly to exact rolled face at t=1!)
+                const spinDir = new THREE.Vector3(-nz, 0.45, nx).normalize();
+                a.deflectSpinAxis.copy(spinDir);
+                b.deflectSpinAxis.copy(spinDir).negate();
+                a.deflectSpinTotal += Math.PI * 2 * 1.2;
+                b.deflectSpinTotal += Math.PI * 2 * 1.2;
+
+                if (dieCollideCooldown <= 0) {
+                  dieCollideCooldown = 0.22;
+                  const mid = new THREE.Vector3(
+                    (a.currPos.x + b.currPos.x) * 0.5,
+                    (a.currPos.y + b.currPos.y) * 0.5,
+                    (a.currPos.z + b.currPos.z) * 0.5
+                  );
+                  this.spawnBurst(mid, '#FFFFFF', 7);
+                  this.spawnShockwave(new THREE.Vector3(mid.x, BOARD_TOP_Y + 0.07, mid.z), '#FFF2C6');
+                  callbacks?.onDiceCollide?.(Math.min(1.4, impulseMag / 4.2));
+                }
+              }
+            }
+          }
+
+          // Step C: Pin-Dice interactions, visual transforms, trails & completion check
+          let allDone = true;
+          for (const st of states) {
+            if (st.done) continue;
+            if (st.elapsed < 0) {
+              allDone = false;
+              continue;
+            }
+            const t = st.t;
+            const curX = st.currPos.x;
+            const curY = st.currPos.y;
+            const curZ = st.currPos.z;
+            st.die.position.set(curX, curY, curZ);
+
+            // Pin Dodge & Pin Deflect
+            if (t > 0.14 && t < 0.94) {
+              for (const tv of this.tokenVisuals.values()) {
+                if (tv.isAnimating) continue;
+                const px = tv.basePos.x + tv.dodgeCurr.x;
+                const pz = tv.basePos.z + tv.dodgeCurr.z;
+                const dx = curX - px;
+                const dz = curZ - pz;
+                const distXZ = Math.hypot(dx, dz);
+
+                if (distXZ < 0.96 && curY < BOARD_TOP_Y + 1.65 && tv.reactCooldown <= 0) {
+                  const inv = distXZ > 0.01 ? 1 / distXZ : 1;
+                  const nx = distXZ > 0.01 ? dx * inv : Math.cos(tv.tokenIndex * 1.7);
+                  const nz = distXZ > 0.01 ? dz * inv : Math.sin(tv.tokenIndex * 1.7);
+
+                  const kickSpd = 6.4 * Math.max(0.45, 1 - t * 0.55);
+                  st.deflectVel.x += nx * kickSpd;
+                  st.deflectVel.z += nz * kickSpd;
+                  st.deflectVel.y = Math.max(st.deflectVel.y, 4.6 * Math.max(0.4, 1 - t * 0.5));
+                  st.deflectSpinAxis.set(-nz, 0.4, nx).normalize();
+                  st.deflectSpinTotal += Math.PI * 2 * 1.5;
+
+                  tv.hitWobble = 0.62;
+                  tv.hitDirX = -nx;
+                  tv.hitDirZ = -nz;
+                  tv.dodgeJumpVel = 3.2;
+                  tv.reactCooldown = 0.52;
+
+                  this.spawnShockwave(new THREE.Vector3(px, BOARD_TOP_Y + 0.08, pz), '#FFE066');
+                  this.spawnBurst(new THREE.Vector3((px + curX) * 0.5, BOARD_TOP_Y + 0.75, (pz + curZ) * 0.5), '#FFE066', 7);
+
+                  if (deflectSoundCount < 2) {
+                    deflectSoundCount += 1;
+                    callbacks?.onPinDeflect?.(tv.characterId);
+                  }
+                } else if (distXZ >= 0.96 && distXZ < 2.25 && curY < BOARD_TOP_Y + 2.55) {
+                  const inv = 1 / distXZ;
+                  const awayX = -dx * inv;
+                  const awayZ = -dz * inv;
+                  const wasAlreadyDodging = tv.dodgeTarget.lengthSq() > 0.01;
+                  const dodgeDist = THREE.MathUtils.clamp((2.25 - distXZ) * 0.42, 0.22, 0.54);
+                  tv.dodgeTarget.set(awayX * dodgeDist, 0, awayZ * dodgeDist);
+
+                  if (!wasAlreadyDodging && tv.reactCooldown <= 0) {
+                    tv.dodgeJumpVel = 2.8;
+                    tv.reactCooldown = 0.35;
+                    if (dodgeSoundCount < 2) {
+                      dodgeSoundCount += 1;
+                      callbacks?.onPinDodge?.();
+                    }
+                  }
+                }
+              }
+            }
+
+            // Smooth decelerating quaternion convergence into exact targetQ
+            const rotRemainA = Math.pow(1 - t, 1.75);
+            const rotRemainB = Math.pow(1 - t, 2.05);
+            const rotRemainY = Math.pow(1 - t, 1.9);
+            const rotRemainDef = Math.pow(1 - t, 1.6);
+            qA.setFromAxisAngle(st.axisA, st.totalAngleA * rotRemainA);
+            qB.setFromAxisAngle(st.axisB, st.totalAngleB * rotRemainB);
+            qY.setFromAxisAngle(axisY, st.totalAngleY * rotRemainY);
+            st.die.quaternion.copy(st.targetQ).premultiply(qY).premultiply(qB).premultiply(qA);
+            if (st.deflectSpinTotal > 0.01) {
+              qDeflect.setFromAxisAngle(st.deflectSpinAxis, st.deflectSpinTotal * rotRemainDef);
+              st.die.quaternion.premultiply(qDeflect);
+            }
+
+            // Motion-blur ghost trails
+            st.trailHistory.unshift({ pos: st.die.position.clone(), quat: st.die.quaternion.clone() });
+            if (st.trailHistory.length > 4) st.trailHistory.pop();
+            const showTrail = t < 0.74;
+            st.trails.forEach((ghost, idx) => {
+              const snap = st.trailHistory[idx + 1];
+              if (showTrail && snap) {
+                ghost.visible = true;
+                ghost.scale.setScalar(baseScale * 0.98);
+                ghost.position.copy(snap.pos);
+                ghost.quaternion.copy(snap.quat);
+              } else {
+                ghost.visible = false;
+              }
+            });
+
+            const bDist = Math.min(Math.abs(t - 0.38), Math.abs(t - 0.67) * 1.4, Math.abs(t - 0.87) * 2.2);
+            const impact = Math.max(0, 1 - bDist / 0.035);
+            const sq = 1 - impact * 0.08;
+            st.die.scale.set(baseScale / Math.sqrt(sq), baseScale * sq, baseScale / Math.sqrt(sq));
+
+            if (t >= 1) {
+              st.done = true;
+              let finalX = curX;
+              let finalZ = curZ;
+              // Ensure no overlap with stationary pins
+              for (const tv of this.tokenVisuals.values()) {
+                const dx = finalX - tv.basePos.x;
+                const dz = finalZ - tv.basePos.z;
+                const d = Math.hypot(dx, dz);
+                if (d < 0.85) {
+                  const push = 0.88 - d;
+                  const ang = d > 0.01 ? Math.atan2(dz, dx) : Math.random() * Math.PI * 2;
+                  finalX += Math.cos(ang) * push;
+                  finalZ += Math.sin(ang) * push;
+                }
+              }
+              // Ensure no final overlap with the other die
+              for (const other of states) {
+                if (other === st || !other.done) continue;
+                const dx = finalX - other.die.position.x;
+                const dz = finalZ - other.die.position.z;
+                const d = Math.hypot(dx, dz);
+                if (d < dieMinDist) {
+                  const push = dieMinDist - d + 0.05;
+                  const ang = d > 0.01 ? Math.atan2(dz, dx) : 0.7;
+                  finalX += Math.cos(ang) * push;
+                  finalZ += Math.sin(ang) * push;
+                }
+              }
+              st.currPos.set(finalX, restY, finalZ);
+              st.die.position.set(finalX, restY, finalZ);
+              st.die.quaternion.copy(st.targetQ);
+              st.die.scale.setScalar(baseScale);
+              st.trails.forEach((g) => (g.visible = false));
+            } else {
+              allDone = false;
+            }
+          }
+
+          if (allDone) {
+            for (const tv of this.tokenVisuals.values()) {
+              tv.dodgeTarget.set(0, 0, 0);
+            }
+            resolve();
+            return true;
+          }
+          return false;
+        },
+      });
+    });
+  }
+
+  /**
+   * Kicks a blocking wooden die cleanly out of a moving pin's path!
+   * Spins a full 360 deg (so the rolled top face stays readable!) in a lively arc + settle bounce.
+   */
+  private kickDieOutOfWay(
+    dIdx: number,
+    fromPinPos: THREE.Vector3,
+    moveDirX: number,
+    moveDirZ: number,
+    speedMult: number,
+    onKick?: () => void
+  ) {
+    const die = this.dieObjs[dIdx];
+    if (!die || !die.visible || this.dieKickAnimating[dIdx]) return;
+    this.dieKickAnimating[dIdx] = true;
+    onKick?.();
+
+    const startPos = die.position.clone();
+    const restY = BOARD_TOP_Y + 0.58;
+    const baseScale = die.scale.x;
+    const origQ = die.quaternion.clone();
+
+    // Pick a crisp sideways-forward knock direction that clears the pin's lane & stays inside the board!
+    const len = Math.hypot(moveDirX, moveDirZ);
+    const fx = len > 0.01 ? moveDirX / len : 1;
+    const fz = len > 0.01 ? moveDirZ / len : 0;
+    // Two candidate side-forward angles (+70 deg and -70 deg from pin movement direction)
+    const angA = Math.atan2(fz, fx) + 1.18;
+    const angB = Math.atan2(fz, fx) - 1.18;
+    const kickDist = 2.15;
+    const candA = new THREE.Vector3(startPos.x + Math.cos(angA) * kickDist, restY, startPos.z + Math.sin(angA) * kickDist);
+    const candB = new THREE.Vector3(startPos.x + Math.cos(angB) * kickDist, restY, startPos.z + Math.sin(angB) * kickDist);
+
+    // Choose whichever side keeps the die closer to the open center of the board (away from edges!)
+    const chosen = candA.lengthSq() <= candB.lengthSq() ? candA : candB;
+    // Also nudge slightly away from the other die if in 2-dice mode
+    const otherDie = this.dieObjs[1 - dIdx];
+    if (otherDie && otherDie.visible) {
+      const ox = chosen.x - otherDie.position.x;
+      const oz = chosen.z - otherDie.position.z;
+      const od = Math.hypot(ox, oz);
+      if (od < 1.1) {
+        const ang = od > 0.01 ? Math.atan2(oz, ox) : angA;
+        chosen.x += Math.cos(ang) * (1.15 - od);
+        chosen.z += Math.sin(ang) * (1.15 - od);
+      }
+    }
+    // Clamp gently inside board bounds
+    chosen.x = THREE.MathUtils.clamp(chosen.x, -4.4, 4.4);
+    chosen.z = THREE.MathUtils.clamp(chosen.z, -4.4, 4.4);
+
+    // Spark & shockwave at the kick impact point!
+    this.spawnShockwave(new THREE.Vector3(startPos.x, BOARD_TOP_Y + 0.06, startPos.z), '#FFE066');
+    this.spawnBurst(
+      new THREE.Vector3((startPos.x + fromPinPos.x) * 0.5, BOARD_TOP_Y + 0.55, (startPos.z + fromPinPos.z) * 0.5),
+      '#FFE066',
+      6
+    );
+
+    const rollDirX = chosen.x - startPos.x;
+    const rollDirZ = chosen.z - startPos.z;
+    const spinAxis = new THREE.Vector3(-rollDirZ, 0.25, rollDirX).normalize();
+    const qSpin = new THREE.Quaternion();
+    const dur = 0.44 / Math.max(0.85, Math.min(1.45, speedMult));
+    let t = 0;
+
+    this.anims.push({
+      update: (dt) => {
+        t = Math.min(1, t + dt / dur);
+        const hEase = 1 - Math.pow(1 - t, 2.1);
+        die.position.x = THREE.MathUtils.lerp(startPos.x, chosen.x, hEase);
+        die.position.z = THREE.MathUtils.lerp(startPos.z, chosen.z, hEase);
+
+        // Main parabolic kick arc -> cute settle bounce!
+        if (t < 0.74) {
+          const p = t / 0.74;
+          die.position.y = restY + 4 * p * (1 - p) * 1.9;
+        } else {
+          const p = (t - 0.74) / 0.26;
+          die.position.y = restY + 4 * p * (1 - p) * 0.36;
+        }
+
+        // Exact 1 full 360° flip so it tumbles dramatically yet keeps the rolled face cleanly readable!
+        const spinEase = 1 - Math.pow(1 - t, 2.2);
+        qSpin.setFromAxisAngle(spinAxis, Math.PI * 2 * spinEase);
+        die.quaternion.copy(origQ).premultiply(qSpin);
+
+        // Billiard chain-reaction: if this kicked die hits the other stationary die, knock it away too!
+        const otherIdx = 1 - dIdx;
+        const other = this.dieObjs[otherIdx];
+        if (other && other.visible && !this.dieKickAnimating[otherIdx] && t > 0.12 && t < 0.9) {
+          const dist = die.position.distanceTo(other.position);
+          if (dist < 1.05) {
+            this.kickDieOutOfWay(
+              otherIdx,
+              die.position,
+              other.position.x - die.position.x,
+              other.position.z - die.position.z,
+              speedMult,
+              onKick
+            );
+          }
+        }
+
+        if (t >= 1) {
+          die.position.set(chosen.x, restY, chosen.z);
+          die.quaternion.copy(origQ);
+          die.scale.setScalar(baseScale);
+          this.dieKickAnimating[dIdx] = false;
+          return true;
+        }
+        return false;
+      },
+    });
+  }
+
+  /**
+   * Single continuous frame-accurate step-by-step hop animation.
+   * Fires `onLand` right at landing contact (with a tiny crisp landing beat before the next hop)
+   * and kicks any blocking wooden die cleanly out of the pin's path!
+   */
+  public async animateTokenMove(
+    tokenId: string,
+    seatIndex: number,
+    tokenIndex: number,
+    pathProgresses: number[],
+    isDeploy: boolean,
+    speedMult: number,
+    callbacks: {
+      onCountCue?: (stepIdx: number) => void;
+      onLand?: (stepIdx: number) => void;
+      onDieKick?: () => void;
+    }
+  ): Promise<void> {
+    const tv = this.tokenVisuals.get(tokenId);
+    if (!tv || pathProgresses.length === 0) return;
+    tv.isAnimating = true;
+    tv.ringMesh.visible = false;
+
+    // Precompute exact world waypoints so transitions have zero frame-gap stutter
+    const waypoints: THREE.Vector3[] = [tv.root.position.clone()];
+    for (const nextP of pathProgresses) {
+      const [nr, nc] = getTokenBoardRC(this.boardType, seatIndex, tokenIndex, nextP);
+      const [nx, nz] = this.rcToXZ(nr, nc);
+      waypoints.push(new THREE.Vector3(nx, BOARD_TOP_Y + 0.025, nz));
+    }
+
+    const longPaceBoost = pathProgresses.length >= 7 ? 0.82 : 1.0;
+    const spd = Math.max(0.85, Math.min(1.6, speedMult));
+    const hopDur = ((isDeploy ? 0.34 : 0.22) * longPaceBoost) / spd;
+    const pauseDur = ((isDeploy ? 0.05 : 0.11) * longPaceBoost) / spd;
+    const stepTotal = hopDur + pauseDur;
+    const arcH = isDeploy ? 2.15 : 0.82;
+
+    await new Promise<void>((resolve) => {
+      let stepIdx = 0;
+      let stepElapsed = 0;
+      let landFired = false;
+
+      this.anims.push({
+        update: (dt) => {
+          stepElapsed += dt;
+
+          const fromPos = waypoints[stepIdx];
+          const toPos = waypoints[stepIdx + 1];
+          const dx = toPos.x - fromPos.x;
+          const dz = toPos.z - fromPos.z;
+          if (Math.hypot(dx, dz) > 0.05) {
+            tv.model.rotation.y = Math.atan2(dx, dz);
+          }
+
+          if (stepElapsed < hopDur) {
+            const p = stepElapsed / hopDur;
+            tv.root.position.x = THREE.MathUtils.lerp(fromPos.x, toPos.x, p);
+            tv.root.position.z = THREE.MathUtils.lerp(fromPos.z, toPos.z, p);
+            tv.root.position.y = THREE.MathUtils.lerp(fromPos.y, toPos.y, p) + 4 * p * (1 - p) * arcH;
+
+            // Check if any wooden die is blocking this step's landing spot -> kick it playfully out of the way!
+            if (p >= 0.42) {
+              for (let dIdx = 0; dIdx < this.dieObjs.length; dIdx++) {
+                const die = this.dieObjs[dIdx];
+                if (!die || !die.visible || this.dieKickAnimating[dIdx]) continue;
+                const distToDest = Math.hypot(die.position.x - toPos.x, die.position.z - toPos.z);
+                const distToCur = Math.hypot(die.position.x - tv.root.position.x, die.position.z - tv.root.position.z);
+                if (distToDest < 1.12 || distToCur < 0.96) {
+                  this.kickDieOutOfWay(dIdx, tv.root.position, dx, dz, speedMult, callbacks.onDieKick);
+                }
+              }
+            }
+
+            const stretch = 4 * p * (1 - p);
+            const sy = 1 + stretch * 0.14;
+            const sxz = 1 / Math.sqrt(sy);
+            tv.model.scale.set(PIN_SCALE * sxz, PIN_SCALE * sy, PIN_SCALE * sxz);
+          } else {
+            if (!landFired) {
+              landFired = true;
+              tv.root.position.copy(toPos);
+              // Fire landing wood clack AND voice count locked to exact landing contact!
+              callbacks.onLand?.(stepIdx);
+              callbacks.onCountCue?.(stepIdx);
+            }
+            // Brief crisp landing squash & recovery before next hop
+            const settleP = Math.min(1, (stepElapsed - hopDur) / Math.max(0.001, pauseDur));
+            const squish = Math.sin(settleP * Math.PI) * 0.14;
+            const sy = 1 - squish;
+            const sxz = 1 / Math.sqrt(Math.max(0.8, sy));
+            tv.model.scale.set(PIN_SCALE * sxz, PIN_SCALE * sy, PIN_SCALE * sxz);
+          }
+
+          // Advance seamlessly to next step carrying over any sub-frame remainder!
+          if (stepElapsed >= stepTotal) {
+            stepElapsed -= stepTotal;
+            stepIdx += 1;
+            landFired = false;
+            if (stepIdx >= pathProgresses.length) {
+              const dest = waypoints[waypoints.length - 1];
+              tv.basePos.copy(dest);
+              tv.dodgeTarget.set(0, 0, 0);
+              tv.dodgeCurr.set(0, 0, 0);
+              tv.dodgeJumpY = 0;
+              tv.dodgeJumpVel = 0;
+              tv.root.position.copy(dest);
+              tv.model.rotation.y = tv.facingYaw;
+              tv.model.scale.setScalar(PIN_SCALE);
+              resolve();
+              return true;
+            }
+          }
+          return false;
+        },
+      });
+    });
+
+    tv.isAnimating = false;
+  }
+
+  /**
+   * Dramatic & adorable knockback animation when two pins collide!
+   * The knocked pin gets bumped up, tumbles spinning through the air in a high arc,
+   * and lands with a cute double-bounce back inside its home waiting spot!
+   */
+  public animateKnockbackToHome(
+    tokenIds: string[],
+    speedMult: number,
+    onLand?: () => void
+  ): Promise<void> {
+    if (tokenIds.length === 0) return Promise.resolve();
+
+    return Promise.all(
+      tokenIds.map((tid) => {
+        const tv = this.tokenVisuals.get(tid);
+        if (!tv) return Promise.resolve();
+        tv.isAnimating = true;
+
+        const spec = getBoardSpec(this.boardType);
+        const startPos = tv.root.position.clone();
+        const [hr, hc] = spec.homeBaseSpotsRC[tv.seatIndex][tv.tokenIndex];
+        const [hx, hz] = this.rcToXZ(hr, hc);
+        const homePos = new THREE.Vector3(hx, BOARD_TOP_Y + 0.045, hz);
+
+        // Spawn impact shockwave & colorful sparkles at collision point!
+        this.spawnBurst(startPos.clone().add(new THREE.Vector3(0, 0.5, 0)), spec.teamColors[tv.seatIndex].hex, 20);
+        this.spawnShockwave(startPos.clone().add(new THREE.Vector3(0, 0.08, 0)), spec.teamColors[tv.seatIndex].hex);
+
+        return new Promise<void>((resolve) => {
+          const flyDur = 0.72 / speedMult;
+          const bounceDur = 0.24 / speedMult;
+          const totalDur = flyDur + bounceDur;
+          let t = 0;
+          let landed = false;
+
+          this.anims.push({
+            update: (dt) => {
+              t += dt;
+              if (t < flyDur) {
+                const p = t / flyDur;
+                // Slightly curved lateral knockback path
+                tv.root.position.x = THREE.MathUtils.lerp(startPos.x, homePos.x, p);
+                tv.root.position.z = THREE.MathUtils.lerp(startPos.z, homePos.z, p);
+                tv.root.position.y =
+                  THREE.MathUtils.lerp(startPos.y, homePos.y, p) + Math.sin(p * Math.PI) * 4.4;
+
+                // Hilarious cartoon pin tumbling spin!
+                tv.model.rotation.x = p * Math.PI * 4;
+                tv.model.rotation.z = p * Math.PI * 2;
+                tv.model.rotation.y = p * Math.PI * 3;
+              } else {
+                if (!landed) {
+                  landed = true;
+                  onLand?.();
+                  this.spawnBurst(homePos.clone().add(new THREE.Vector3(0, 0.25, 0)), '#FFF4C2', 8);
+                }
+                const p = Math.min(1, (t - flyDur) / bounceDur);
+                tv.root.position.copy(homePos);
+                tv.root.position.y = homePos.y + Math.sin(p * Math.PI) * 0.45;
+                tv.model.rotation.set(0, tv.facingYaw, 0);
+                // Squishy landing settle
+                const sq = 1 - Math.sin(p * Math.PI) * 0.18;
+                tv.model.scale.set(PIN_SCALE / Math.sqrt(sq), PIN_SCALE * sq, PIN_SCALE / Math.sqrt(sq));
+              }
+
+              if (t >= totalDur) {
+                tv.root.position.copy(homePos);
+                tv.basePos.copy(homePos);
+                tv.model.rotation.set(0, tv.facingYaw, 0);
+                tv.model.scale.setScalar(PIN_SCALE);
+                tv.isAnimating = false;
+                resolve();
+                return true;
+              }
+              return false;
+            },
+          });
+        });
+      })
+    ).then(() => {});
+  }
+
+  public celebrateGoal(seatIndex: number, goalProgress?: number) {
+    const spec = getBoardSpec(this.boardType);
+    const p = goalProgress ?? spec.goalZoneMax;
+    const [r, c] = getTokenBoardRC(this.boardType, seatIndex, 0, p);
+    const [gx, gz] = this.rcToXZ(r, c);
+    this.spawnShockwave(new THREE.Vector3(gx, BOARD_TOP_Y + 0.08, gz), '#FFD84D');
+    this.spawnBurst(new THREE.Vector3(gx, BOARD_TOP_Y + 0.85, gz), spec.teamColors[seatIndex].hex, 28);
+    this.spawnBurst(new THREE.Vector3(gx, BOARD_TOP_Y + 1.05, gz), '#FFD84D', 18);
+  }
+
+  private spawnShockwave(pos: THREE.Vector3, hex: string) {
+    const geo = new THREE.RingGeometry(0.18, 0.34, 28);
+    const mat = new THREE.MeshBasicMaterial({
+      color: hex,
+      side: THREE.DoubleSide,
+      transparent: true,
+      opacity: 0.9,
+    });
+    const mesh = new THREE.Mesh(geo, mat);
+    mesh.rotation.x = -Math.PI / 2;
+    mesh.position.copy(pos);
+    this.scene.add(mesh);
+
+    let t = 0;
+    this.anims.push({
+      update: (dt) => {
+        t += dt / 0.38;
+        const s = 1 + t * 3.4;
+        mesh.scale.setScalar(s);
+        mat.opacity = Math.max(0, 0.9 * (1 - t));
+        if (t >= 1) {
+          this.scene.remove(mesh);
+          geo.dispose();
+          mat.dispose();
+          return true;
+        }
+        return false;
+      },
+    });
+  }
+
+  private spawnBurst(origin: THREE.Vector3, _hex: string, count: number) {
+    // Reuse pre-allocated geometries & materials for zero frame-time stutter!
+    for (let i = 0; i < count; i++) {
+      const geo = i % 2 === 0 ? this.burstGeoOct : this.burstGeoSph;
+      const mat = this.burstMats[i % this.burstMats.length];
+      const mesh = new THREE.Mesh(geo, mat);
+      mesh.position.copy(origin);
+      this.scene.add(mesh);
+
+      const angle = Math.random() * Math.PI * 2;
+      const spd = 2.0 + Math.random() * 3.8;
+      this.particles.push({
+        mesh,
+        vel: new THREE.Vector3(Math.cos(angle) * spd, 3.2 + Math.random() * 3.8, Math.sin(angle) * spd),
+        rotVel: new THREE.Vector3(Math.random() * 8, Math.random() * 8, Math.random() * 8),
+        life: 0,
+        maxLife: 0.55 + Math.random() * 0.25,
+      });
+    }
+  }
+
+  private bindEvents() {
+    window.addEventListener('resize', this.handleResize);
+    const el = this.renderer.domElement;
+    el.addEventListener('pointermove', this.handlePointerMove);
+    el.addEventListener('pointerdown', this.handlePointerDown);
+    el.addEventListener('pointerup', this.handlePointerUp);
+    el.addEventListener('pointercancel', this.handlePointerUp);
+    el.addEventListener('wheel', this.handleWheel, { passive: false });
+  }
+
+  private handleResize = () => {
+    if (this.disposed) return;
+    const w = this.container.clientWidth || window.innerWidth;
+    const h = this.container.clientHeight || window.innerHeight;
+    this.camera.aspect = w / h;
+    this.camera.updateProjectionMatrix();
+    this.renderer.setSize(w, h);
+  };
+
+  private pickToken(ev: PointerEvent): string | null {
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    this.pointer.x = ((ev.clientX - rect.left) / rect.width) * 2 - 1;
+    this.pointer.y = -((ev.clientY - rect.top) / rect.height) * 2 + 1;
+
+    this.raycaster.setFromCamera(this.pointer, this.camera);
+    const selectableRoots: THREE.Object3D[] = [];
+    for (const tv of this.tokenVisuals.values()) {
+      if (tv.isSelectable) selectableRoots.push(tv.root);
+    }
+    if (selectableRoots.length === 0) return null;
+
+    const hits = this.raycaster.intersectObjects(selectableRoots, true);
+    for (const h of hits) {
+      const tid = h.object.userData.tokenId as string | undefined;
+      if (tid) return tid;
+    }
+    return null;
+  }
+
+  private pickDie(ev: PointerEvent): boolean {
+    if (!this.diceClickable) return false;
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    this.pointer.x = ((ev.clientX - rect.left) / rect.width) * 2 - 1;
+    this.pointer.y = -((ev.clientY - rect.top) / rect.height) * 2 + 1;
+    this.raycaster.setFromCamera(this.pointer, this.camera);
+    const visibleDice = this.dieObjs.filter((d) => d.visible);
+    if (visibleDice.length === 0) return false;
+    return this.raycaster.intersectObjects(visibleDice, true).length > 0;
+  }
+
+  private handlePointerMove = (ev: PointerEvent) => {
+    const prev = this.activePointers.get(ev.pointerId);
+    if (prev) {
+      const nextPos = { x: ev.clientX, y: ev.clientY };
+      if (!this.lobbyOrbit) {
+        if (this.activePointers.size === 1 && (ev.pointerType !== 'mouse' || (ev.buttons & 1) !== 0)) {
+          const moved = Math.hypot(ev.clientX - this.dragStartX, ev.clientY - this.dragStartY);
+          if (moved > 8) this.isDraggingBoard = true;
+          if (this.isDraggingBoard) {
+            const rect = this.renderer.domElement.getBoundingClientRect();
+            const cx = rect.left + rect.width * 0.5;
+            const cy = rect.top + rect.height * 0.5;
+            const rPrev = Math.hypot(prev.x - cx, prev.y - cy);
+            const rCurr = Math.hypot(nextPos.x - cx, nextPos.y - cy);
+            let delta = 0;
+            if (rPrev > 36 && rCurr > 36) {
+              // Natural circular turntable rotation around the board center
+              delta = Math.atan2(nextPos.y - cy, nextPos.x - cx) - Math.atan2(prev.y - cy, prev.x - cx);
+              while (delta > Math.PI) delta -= Math.PI * 2;
+              while (delta < -Math.PI) delta += Math.PI * 2;
+            } else {
+              delta = (nextPos.x - prev.x) * 0.0065;
+            }
+            this.targetBoardAzRad += delta;
+            if (this.onBoardRotateChange) {
+              const deg = ((Math.round(THREE.MathUtils.radToDeg(this.targetBoardAzRad)) % 360) + 360) % 360;
+              this.onBoardRotateChange(deg);
+            }
+          }
+        } else if (this.activePointers.size === 2) {
+          this.activePointers.set(ev.pointerId, nextPos);
+          const pts = Array.from(this.activePointers.values());
+          const dist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
+          if (this.lastPinchDist > 10 && dist > 10) {
+            this.userZoomScale = THREE.MathUtils.clamp(
+              this.userZoomScale * (this.lastPinchDist / dist),
+              0.65,
+              1.55
+            );
+          }
+          this.lastPinchDist = dist;
+          return;
+        }
+      }
+      this.activePointers.set(ev.pointerId, nextPos);
+      if (this.isDraggingBoard) {
+        this.renderer.domElement.style.cursor = 'grabbing';
+        return;
+      }
+    }
+
+    const tid = this.pickToken(ev);
+    this.hoveredTokenId = tid;
+    const overDie = !tid && this.pickDie(ev);
+    this.renderer.domElement.style.cursor = tid || overDie ? 'pointer' : 'grab';
+  };
+
+  private handlePointerDown = (ev: PointerEvent) => {
+    if (ev.pointerType === 'mouse' && ev.button !== 0) return;
+    const tid = this.pickToken(ev);
+    if (tid && this.onTokenClick) {
+      this.onTokenClick(tid);
+      return;
+    }
+    if (this.pickDie(ev) && this.onDiceClick) {
+      this.onDiceClick();
+      return;
+    }
+    this.activePointers.set(ev.pointerId, { x: ev.clientX, y: ev.clientY });
+    if (this.activePointers.size === 1) {
+      this.dragStartX = ev.clientX;
+      this.dragStartY = ev.clientY;
+      this.isDraggingBoard = false;
+    } else if (this.activePointers.size === 2) {
+      this.isDraggingBoard = false;
+      const pts = Array.from(this.activePointers.values());
+      this.lastPinchDist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
+    }
+  };
+
+  private handlePointerUp = (ev: PointerEvent) => {
+    this.activePointers.delete(ev.pointerId);
+    if (this.activePointers.size < 2) {
+      this.lastPinchDist = 0;
+    }
+    if (this.activePointers.size === 0) {
+      this.isDraggingBoard = false;
+      this.renderer.domElement.style.cursor = 'grab';
+    }
+  };
+
+  private handleWheel = (ev: WheelEvent) => {
+    if (this.lobbyOrbit) return;
+    ev.preventDefault();
+    this.userZoomScale = THREE.MathUtils.clamp(
+      this.userZoomScale * (1 + ev.deltaY * 0.0008),
+      0.65,
+      1.55
+    );
+  };
+
+  private animate = (nowMs = performance.now()) => {
+    if (this.disposed) return;
+    this.rafId = requestAnimationFrame(this.animate);
+    const dt = this.lastFrameMs ? Math.min((nowMs - this.lastFrameMs) / 1000, 0.05) : 0.016;
+    this.lastFrameMs = nowMs;
+    this.elapsed += dt;
+
+    if (this.lobbyOrbit) {
+      const angle = this.elapsed * 0.22;
+      const distScale = (this.boardType === 'octagon' ? 1 / 1.2 : 1.0) * this.getAspectDistScale();
+      this.camera.up.set(0, 1, 0);
+      this.camera.position.set(
+        Math.sin(angle) * 16.5 * distScale,
+        13.8 * distScale,
+        Math.cos(angle) * 16.5 * distScale
+      );
+      this.camera.lookAt(0, 0.3, 0);
+    } else {
+      // Smoothly damp manual board rotation ONLY (never changed automatically on turn switch!)
+      const azAlpha = 1 - Math.exp(-dt * 9.0);
+      this.boardAzRad += (this.targetBoardAzRad - this.boardAzRad) * azAlpha;
+
+      const { pos: targetPos, up: targetUp } = this.computeTargetCameraPose(
+        this.cameraTiltDeg,
+        this.boardAzRad,
+        this.viewLeanFacingDeg
+      );
+
+      // Smooth overhead glide when perspective lean shifts from one player's side to another
+      const posAlpha = 1 - Math.exp(-dt * 6.5);
+      this.camPosCurr.lerp(targetPos, posAlpha);
+      const horizGap = Math.hypot(targetPos.x - this.camPosCurr.x, targetPos.z - this.camPosCurr.z);
+      const arcLift = Math.min(2.2, horizGap * 0.14);
+
+      this.camera.up.copy(targetUp);
+      this.camera.position.set(this.camPosCurr.x, this.camPosCurr.y + arcLift, this.camPosCurr.z);
+      this.camera.lookAt(this.camLookTarget);
+    }
+
+    // Update active tween animations
+    for (let i = this.anims.length - 1; i >= 0; i--) {
+      if (this.anims[i].update(dt)) {
+        this.anims.splice(i, 1);
+      }
+    }
+
+    // Idle bounce, reactive dice dodge/deflect wobble, and height-linked contact shadows for all pins!
+    for (const tv of this.tokenVisuals.values()) {
+      if (tv.reactCooldown > 0) tv.reactCooldown = Math.max(0, tv.reactCooldown - dt);
+
+      if (!tv.isAnimating && !tv.isThrowingPose) {
+        // Smoothly glide toward dodge sidestep (or back to exact base spot once die passes!)
+        const lerpRate = tv.dodgeTarget.lengthSq() > 0.001 ? 14 : 6.5;
+        tv.dodgeCurr.lerp(tv.dodgeTarget, Math.min(1, dt * lerpRate));
+
+        // Integrate tiny dodge / bump hop
+        if (tv.dodgeJumpY > 0 || tv.dodgeJumpVel > 0) {
+          tv.dodgeJumpVel -= 18.0 * dt;
+          tv.dodgeJumpY += tv.dodgeJumpVel * dt;
+          if (tv.dodgeJumpY < 0) {
+            tv.dodgeJumpY = 0;
+            tv.dodgeJumpVel = 0;
+          }
+        }
+
+        // Apply base position + dodge offset + selectable idle bob + dodge hop
+        let extraBob = 0;
+        if (tv.isSelectable) {
+          const isHov = this.hoveredTokenId === tv.tokenId;
+          const speed = isHov ? 11 : 6.5;
+          extraBob = Math.abs(Math.sin(this.elapsed * speed + tv.tokenIndex)) * (isHov ? 0.42 : 0.24);
+          const ringPulse = 1 + Math.sin(this.elapsed * 7) * 0.14;
+          tv.ringMesh.scale.setScalar(isHov ? ringPulse * 1.2 : ringPulse);
+        }
+
+        tv.root.position.x = tv.basePos.x + tv.dodgeCurr.x;
+        tv.root.position.z = tv.basePos.z + tv.dodgeCurr.z;
+        tv.root.position.y = tv.basePos.y + extraBob + tv.dodgeJumpY;
+
+        // Keep stationary pins facing their own player's physical seat edge even when the board is manually rotated!
+        tv.facingYaw = this.boardAzRad - THREE.MathUtils.degToRad(tv.seatFacingDeg);
+        let yawDiff = tv.facingYaw - tv.model.rotation.y;
+        while (yawDiff > Math.PI) yawDiff -= Math.PI * 2;
+        while (yawDiff < -Math.PI) yawDiff += Math.PI * 2;
+        tv.model.rotation.y += yawDiff * Math.min(1, dt * 10);
+
+        // Cute damped recoil wobble when a pin deflects a die (or subtle dodge lean!)
+        if (tv.hitWobble > 0) {
+          tv.hitWobble = Math.max(0, tv.hitWobble - dt);
+          const osc = Math.sin(tv.hitWobble * 28) * tv.hitWobble * 0.72;
+          tv.model.rotation.x = tv.hitDirZ * osc;
+          tv.model.rotation.z = -tv.hitDirX * osc;
+          if (tv.hitWobble === 0) {
+            tv.model.rotation.x = 0;
+            tv.model.rotation.z = 0;
+          }
+        } else if (tv.dodgeCurr.lengthSq() > 0.002) {
+          // Subtle cute lean away while sidestepping an approaching die
+          tv.model.rotation.z = -tv.dodgeCurr.x * 0.48;
+          tv.model.rotation.x = tv.dodgeCurr.z * 0.48;
+        } else {
+          tv.model.rotation.x *= Math.max(0, 1 - dt * 10);
+          tv.model.rotation.z *= Math.max(0, 1 - dt * 10);
+        }
+      }
+
+      // Keep drop-shadow pinned cleanly on the board surface beneath jumping/flying pins
+      const heightAboveBoard = Math.max(0, tv.root.position.y - BOARD_TOP_Y);
+      tv.shadowMesh.position.y = -heightAboveBoard + 0.02;
+      const shScale = Math.max(0.45, 1.0 - heightAboveBoard * 0.12) * tv.targetScale;
+      tv.shadowMesh.scale.setScalar(shScale);
+    }
+
+    // Update burst particles (shared geo/mat -> never dispose per-particle!)
+    for (let i = this.particles.length - 1; i >= 0; i--) {
+      const p = this.particles[i];
+      p.life += dt;
+      p.vel.y -= 12.5 * dt;
+      p.mesh.position.addScaledVector(p.vel, dt);
+      p.mesh.rotation.x += p.rotVel.x * dt;
+      p.mesh.rotation.y += p.rotVel.y * dt;
+      const remain = 1 - p.life / p.maxLife;
+      p.mesh.scale.setScalar(Math.max(0.01, remain));
+      if (p.life >= p.maxLife) {
+        this.scene.remove(p.mesh);
+        this.particles.splice(i, 1);
+      }
+    }
+
+    this.renderer.render(this.scene, this.camera);
+  };
+
+  public dispose() {
+    this.disposed = true;
+    cancelAnimationFrame(this.rafId);
+    window.removeEventListener('resize', this.handleResize);
+    const el = this.renderer.domElement;
+    el.removeEventListener('pointermove', this.handlePointerMove);
+    el.removeEventListener('pointerdown', this.handlePointerDown);
+    el.removeEventListener('pointerup', this.handlePointerUp);
+    el.removeEventListener('pointercancel', this.handlePointerUp);
+    el.removeEventListener('wheel', this.handleWheel);
+    this.renderer.dispose();
+    if (el.parentElement === this.container) {
+      this.container.removeChild(el);
+    }
+  }
+}
