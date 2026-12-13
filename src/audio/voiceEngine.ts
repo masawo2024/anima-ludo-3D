@@ -505,12 +505,10 @@ class CuteVoiceEngine {
     this.playTone(620, 0, 0.065, 'sine', 0.09, 920);
   }
 
-  /** Playful wooden kick sound when a moving pin kicks a blocking die out of its way! */
+  /** Gentle wooden nudge/slide sound when a moving pin slides a blocking die aside without flipping it */
   public playDieKick() {
-    this.playWoodTap(0, 1.25, 1.18);
-    this.playTone(340, 0.01, 0.13, 'sine', 0.17, 740);
-    // Light settle tap as the kicked die lands back on the board
-    this.playWoodTap(0.32, 0.65, 1.08);
+    this.playWoodTap(0, 0.72, 1.06);
+    this.playConsonantPuff(0.015, 1150, 0.085, 0.14);
   }
 
   /** Crisp high-pitched hardwood-on-hardwood clack ("kachi!") when two wooden dice collide mid-roll! */

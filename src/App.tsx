@@ -142,6 +142,8 @@ export default function App() {
     text: 'キャラと人数をえらんで、木製ルドーであそぼうにゃ♪',
     accent: '#C9A482',
   });
+  // Per-seat in-game speech bubbles so one character can NEVER display another character's line!
+  const [seatSpeeches, setSeatSpeeches] = useState<Record<number, string>>({});
 
   const [autoMoveSingle, setAutoMoveSingle] = useState(true);
   const [speedMode, setSpeedMode] = useState<SpeedMode>('fast');
@@ -273,6 +275,7 @@ export default function App() {
     if (!p) return;
     const ch = getCharacter(p.characterId);
     const tc = getBoardTeamColors(boardTypeRef.current)[seatIndex];
+    setSeatSpeeches((prev) => ({ ...prev, [seatIndex]: text }));
     setSpeech({ emoji: ch.emoji, name: p.name, text, accent: tc.hex });
   }, []);
 
@@ -312,6 +315,8 @@ export default function App() {
       }
 
       if (grantExtra && !rks.includes(currentSeatRef.current)) {
+        setDiceValues([]);
+        diceRef.current = [];
         setPhase('waiting_roll');
         setLegalMoves([]);
         sceneRef.current?.setSelectableTokens([]);
@@ -324,9 +329,17 @@ export default function App() {
         setHasActiveGame(false);
         return;
       }
+      const nextPlayer = playersRef.current.find((pl) => pl.seatIndex === nextSeat);
+      const readyLine = nextPlayer
+        ? nextPlayer.type === 'human'
+          ? '🎲 サイコロをふってね！'
+          : getCharacter(nextPlayer.characterId).lines.roll
+        : '🎲 サイコロをふってね！';
       setSixStreak(0);
       setDiceValues([]);
+      diceRef.current = [];
       setLegalMoves([]);
+      setSeatSpeeches((prev) => ({ ...prev, [nextSeat]: readyLine }));
       setCurrentSeat(nextSeat);
       setPhase('waiting_roll');
       sceneRef.current?.setSelectableTokens([]);
@@ -421,8 +434,8 @@ export default function App() {
           if (victimPlayer) {
             setTimeout(() => {
               if (sid === sessionIdRef.current) {
+                // Play victim's surprised voice WITHOUT overwriting the active mover's speech bubble!
                 voiceEngine.playVoice(victimPlayer.characterId, 'captured');
-                sayLine(victimPlayer.seatIndex, `💦 ${getCharacter(victimPlayer.characterId).lines.captured}`);
               }
             }, Math.round(240 / mult));
           }
@@ -713,6 +726,8 @@ export default function App() {
     setRankings(filteredRankings);
     rankingsRef.current = filteredRankings;
     setCurrentSeat(resumeSeat);
+    setDiceValues([]);
+    diceRef.current = [];
     setLegalMoves([]);
     setStepCount(null);
     setPhase('waiting_roll');
@@ -720,6 +735,13 @@ export default function App() {
 
     const useTwo = accelTurnThreshold > 0 && turnCountRef.current >= accelTurnThreshold;
     const resumeP = players.find((p) => p.seatIndex === resumeSeat);
+    if (resumeP) {
+      const resumeLine =
+        resumeP.type === 'human'
+          ? '🎲 サイコロをふってね！'
+          : getCharacter(resumeP.characterId).lines.roll;
+      setSeatSpeeches((prev) => ({ ...prev, [resumeSeat]: resumeLine }));
+    }
     sceneRef.current?.setCameraTilt(cameraTiltDeg, followPlayerView && resumeP ? resumeP.facingDeg : 0);
     sceneRef.current?.setLobbyMode(false);
     sceneRef.current?.setDiceCount(useTwo ? 2 : 1);
@@ -1762,35 +1784,40 @@ export default function App() {
                       {currentPlayer.name}
                     </div>
 
-                    {/* Opaque Speech / Count / Dice Result Bubble */}
-                    <div
-                      style={{
-                        fontSize: isRolling ? 14 : 12,
-                        fontWeight: 800,
-                        color: seatTc.deepHex,
-                        marginTop: 5,
-                        padding: isRolling ? '6px 10px' : '5px 8px',
-                        borderRadius: 12,
-                        background: '#FFFDF8',
-                        border: `1.5px solid ${seatTc.hex}`,
-                        boxShadow: '0 2px 6px rgba(74, 46, 20, 0.12)',
-                      }}
-                    >
-                      {stepCount !== null ? (
-                        <span key={stepCount} className="animate-count-pop" style={{ display: 'inline-block', fontSize: 16 }}>
-                          🐾 {COUNT_WORDS[(stepCount - 1) % COUNT_WORDS.length]}
-                        </span>
-                      ) : isRolling ? (
-                        isTwoDiceActive ? '🎲🎲 えいっ！！' : '🎲 えいっ！！'
-                      ) : diceValues.length > 0 ? (
-                        <div>
-                          <div style={{ fontSize: 15 }}>{formatDiceDisplay(diceValues)}</div>
-                          <div style={{ fontSize: 11, color: '#5A402A', marginTop: 2 }}>{speech.text}</div>
+                    {/* Opaque Speech / Count / Dice Result Bubble (strictly scoped to currentSeat!) */}
+                    {(() => {
+                      const activeSpeechText = seatSpeeches[currentSeat] ?? '🎲 サイコロをふってね！';
+                      return (
+                        <div
+                          style={{
+                            fontSize: isRolling ? 14 : 12,
+                            fontWeight: 800,
+                            color: seatTc.deepHex,
+                            marginTop: 5,
+                            padding: isRolling ? '6px 10px' : '5px 8px',
+                            borderRadius: 12,
+                            background: '#FFFDF8',
+                            border: `1.5px solid ${seatTc.hex}`,
+                            boxShadow: '0 2px 6px rgba(74, 46, 20, 0.12)',
+                          }}
+                        >
+                          {stepCount !== null ? (
+                            <span key={stepCount} className="animate-count-pop" style={{ display: 'inline-block', fontSize: 16 }}>
+                              🐾 {COUNT_WORDS[(stepCount - 1) % COUNT_WORDS.length]}
+                            </span>
+                          ) : isRolling ? (
+                            isTwoDiceActive ? '🎲🎲 えいっ！！' : '🎲 えいっ！！'
+                          ) : diceValues.length > 0 ? (
+                            <div>
+                              <div style={{ fontSize: 15 }}>{formatDiceDisplay(diceValues)}</div>
+                              <div style={{ fontSize: 11, color: '#5A402A', marginTop: 2 }}>{activeSpeechText}</div>
+                            </div>
+                          ) : (
+                            activeSpeechText
+                          )}
                         </div>
-                      ) : (
-                        speech.text
-                      )}
-                    </div>
+                      );
+                    })()}
 
                     {/* Interactive Human Controls embedded right inside the side card (touch-friendly 44px+ buttons!) */}
                     {isHumanTurn && phase === 'waiting_roll' && (

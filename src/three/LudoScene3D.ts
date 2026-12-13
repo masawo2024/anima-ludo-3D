@@ -21,6 +21,11 @@ import {
 
 const BOARD_TOP_Y = 0.30;
 const PIN_SCALE = 0.72;
+// Accurate physical radii so dice and 3D pins NEVER clip into each other
+const DIE_PIN_MIN_DIST = 1.05;
+const DIE_DIE_MIN_DIST = 1.24;
+const PIN_COLLIDE_TOP_Y = BOARD_TOP_Y + 1.82;
+const BOARD_DIE_BOUND = 4.65;
 
 interface Particle {
   mesh: THREE.Mesh;
@@ -1251,7 +1256,7 @@ export class LudoScene3D {
     const [ox, oz] = this.rcToXZ(hr, hc);
     const restY = BOARD_TOP_Y + 0.58;
     const baseScale = isDual ? 0.96 : 1.08;
-    const dieMinDist = baseScale * 1.14; // 3D rigid collision diameter (~1.09 units)
+    const dieMinDist = baseScale * 1.18; // Accurate 3D rigid collision diameter
 
     // Slightly closer converging paths on 2-dice throws so exciting mid-air / tabletop die-to-die clacks happen naturally!
     const angleScatter = Math.random() * Math.PI * 2;
@@ -1264,7 +1269,6 @@ export class LudoScene3D {
       : [[(Math.random() - 0.5) * 1.9, (Math.random() - 0.5) * 1.9]];
 
     let deflectSoundCount = 0;
-    let dodgeSoundCount = 0;
     let dieCollideCooldown = 0;
 
     const dur = 2.05 / Math.max(0.85, Math.min(1.25, speedMult));
@@ -1493,7 +1497,7 @@ export class LudoScene3D {
             }
           }
 
-          // Step C: Pin-Dice interactions, visual transforms, trails & completion check
+          // Step C: Accurate Rigid Die-Pin Collision (Pins ALWAYS stay on their own squares; Die gets pushed out!)
           let allDone = true;
           for (const st of states) {
             if (st.done) continue;
@@ -1502,65 +1506,73 @@ export class LudoScene3D {
               continue;
             }
             const t = st.t;
-            const curX = st.currPos.x;
-            const curY = st.currPos.y;
-            const curZ = st.currPos.z;
-            st.die.position.set(curX, curY, curZ);
 
-            // Pin Dodge & Pin Deflect
-            if (t > 0.14 && t < 0.94) {
-              for (const tv of this.tokenVisuals.values()) {
-                if (tv.isAnimating) continue;
-                const px = tv.basePos.x + tv.dodgeCurr.x;
-                const pz = tv.basePos.z + tv.dodgeCurr.z;
-                const dx = curX - px;
-                const dz = curZ - pz;
-                const distXZ = Math.hypot(dx, dz);
+            // Iterative rigid penetration separation so the rolling die NEVER clips through any stationary pin!
+            if (t > 0.06) {
+              for (let iter = 0; iter < 3; iter++) {
+                for (const tv of this.tokenVisuals.values()) {
+                  if (tv.isAnimating) continue;
+                  const px = tv.basePos.x;
+                  const pz = tv.basePos.z;
+                  const dx = st.currPos.x - px;
+                  const dz = st.currPos.z - pz;
+                  const distXZ = Math.hypot(dx, dz);
 
-                if (distXZ < 0.96 && curY < BOARD_TOP_Y + 1.65 && tv.reactCooldown <= 0) {
-                  const inv = distXZ > 0.01 ? 1 / distXZ : 1;
-                  const nx = distXZ > 0.01 ? dx * inv : Math.cos(tv.tokenIndex * 1.7);
-                  const nz = distXZ > 0.01 ? dz * inv : Math.sin(tv.tokenIndex * 1.7);
+                  if (distXZ < DIE_PIN_MIN_DIST && st.currPos.y < PIN_COLLIDE_TOP_Y) {
+                    const inv = distXZ > 0.001 ? 1 / distXZ : 1;
+                    const nx = distXZ > 0.001 ? dx * inv : Math.cos(tv.tokenIndex * 1.7 + st.dIdx);
+                    const nz = distXZ > 0.001 ? dz * inv : Math.sin(tv.tokenIndex * 1.7 + st.dIdx);
+                    const pen = DIE_PIN_MIN_DIST - distXZ + 0.015;
 
-                  const kickSpd = 6.4 * Math.max(0.45, 1 - t * 0.55);
-                  st.deflectVel.x += nx * kickSpd;
-                  st.deflectVel.z += nz * kickSpd;
-                  st.deflectVel.y = Math.max(st.deflectVel.y, 4.6 * Math.max(0.4, 1 - t * 0.5));
-                  st.deflectSpinAxis.set(-nz, 0.4, nx).normalize();
-                  st.deflectSpinTotal += Math.PI * 2 * 1.5;
+                    // Push ONLY the die out of the pin's footprint (pin stays firmly on its square!)
+                    st.deflectOffset.x += nx * pen;
+                    st.deflectOffset.z += nz * pen;
+                    st.currPos.x += nx * pen;
+                    st.currPos.z += nz * pen;
 
-                  tv.hitWobble = 0.62;
-                  tv.hitDirX = -nx;
-                  tv.hitDirZ = -nz;
-                  tv.dodgeJumpVel = 3.2;
-                  tv.reactCooldown = 0.52;
+                    // Elastic bounce of the die off the stationary pin
+                    if (iter === 0 && t < 0.96) {
+                      const vn = st.realVel.x * nx + st.realVel.z * nz;
+                      const bounceSpd = Math.max(2.4, Math.min(6.0, -vn * 0.78 + 1.8)) * Math.max(0.32, 1 - t * 0.65);
+                      if (vn < 0.8) {
+                        st.deflectVel.x += nx * bounceSpd;
+                        st.deflectVel.z += nz * bounceSpd;
+                        // If falling onto top of a pin, bounce upward off its head while sliding off
+                        if (distXZ < 0.52 && st.currPos.y > BOARD_TOP_Y + 1.0) {
+                          st.deflectVel.y = Math.max(st.deflectVel.y, 3.2 * Math.max(0.35, 1 - t * 0.6));
+                        }
+                      }
 
-                  this.spawnShockwave(new THREE.Vector3(px, BOARD_TOP_Y + 0.08, pz), '#FFE066');
-                  this.spawnBurst(new THREE.Vector3((px + curX) * 0.5, BOARD_TOP_Y + 0.75, (pz + curZ) * 0.5), '#FFE066', 7);
+                      if (tv.reactCooldown <= 0) {
+                        // Gentle in-place recoil wobble on the pin (zero displacement off its square!)
+                        tv.hitWobble = 0.52;
+                        tv.hitDirX = -nx;
+                        tv.hitDirZ = -nz;
+                        tv.reactCooldown = 0.45;
+                        st.deflectSpinAxis.set(-nz, 0.35, nx).normalize();
+                        st.deflectSpinTotal += Math.PI * 2 * 0.9;
 
-                  if (deflectSoundCount < 2) {
-                    deflectSoundCount += 1;
-                    callbacks?.onPinDeflect?.(tv.characterId);
-                  }
-                } else if (distXZ >= 0.96 && distXZ < 2.25 && curY < BOARD_TOP_Y + 2.55) {
-                  const inv = 1 / distXZ;
-                  const awayX = -dx * inv;
-                  const awayZ = -dz * inv;
-                  const wasAlreadyDodging = tv.dodgeTarget.lengthSq() > 0.01;
-                  const dodgeDist = THREE.MathUtils.clamp((2.25 - distXZ) * 0.42, 0.22, 0.54);
-                  tv.dodgeTarget.set(awayX * dodgeDist, 0, awayZ * dodgeDist);
-
-                  if (!wasAlreadyDodging && tv.reactCooldown <= 0) {
-                    tv.dodgeJumpVel = 2.8;
-                    tv.reactCooldown = 0.35;
-                    if (dodgeSoundCount < 2) {
-                      dodgeSoundCount += 1;
-                      callbacks?.onPinDodge?.();
+                        this.spawnShockwave(new THREE.Vector3(px, BOARD_TOP_Y + 0.08, pz), '#FFE066');
+                        this.spawnBurst(
+                          new THREE.Vector3((px + st.currPos.x) * 0.5, BOARD_TOP_Y + 0.75, (pz + st.currPos.z) * 0.5),
+                          '#FFE066',
+                          6
+                        );
+                        if (deflectSoundCount < 2) {
+                          deflectSoundCount += 1;
+                          callbacks?.onPinDeflect?.(tv.characterId);
+                        }
+                      }
                     }
                   }
                 }
               }
             }
+
+            const curX = st.currPos.x;
+            const curY = st.currPos.y;
+            const curZ = st.currPos.z;
+            st.die.position.set(curX, curY, curZ);
 
             // Smooth decelerating quaternion convergence into exact targetQ
             const rotRemainA = Math.pow(1 - t, 1.75);
@@ -1599,35 +1611,9 @@ export class LudoScene3D {
 
             if (t >= 1) {
               st.done = true;
-              let finalX = curX;
-              let finalZ = curZ;
-              // Ensure no overlap with stationary pins
-              for (const tv of this.tokenVisuals.values()) {
-                const dx = finalX - tv.basePos.x;
-                const dz = finalZ - tv.basePos.z;
-                const d = Math.hypot(dx, dz);
-                if (d < 0.85) {
-                  const push = 0.88 - d;
-                  const ang = d > 0.01 ? Math.atan2(dz, dx) : Math.random() * Math.PI * 2;
-                  finalX += Math.cos(ang) * push;
-                  finalZ += Math.sin(ang) * push;
-                }
-              }
-              // Ensure no final overlap with the other die
-              for (const other of states) {
-                if (other === st || !other.done) continue;
-                const dx = finalX - other.die.position.x;
-                const dz = finalZ - other.die.position.z;
-                const d = Math.hypot(dx, dz);
-                if (d < dieMinDist) {
-                  const push = dieMinDist - d + 0.05;
-                  const ang = d > 0.01 ? Math.atan2(dz, dx) : 0.7;
-                  finalX += Math.cos(ang) * push;
-                  finalZ += Math.sin(ang) * push;
-                }
-              }
-              st.currPos.set(finalX, restY, finalZ);
-              st.die.position.set(finalX, restY, finalZ);
+              const settled = this.resolveDieOverlaps(curX, curZ, st.dIdx);
+              st.currPos.set(settled.x, restY, settled.z);
+              st.die.position.set(settled.x, restY, settled.z);
               st.die.quaternion.copy(st.targetQ);
               st.die.scale.setScalar(baseScale);
               st.trails.forEach((g) => (g.visible = false));
@@ -1637,9 +1623,6 @@ export class LudoScene3D {
           }
 
           if (allDone) {
-            for (const tv of this.tokenVisuals.values()) {
-              tv.dodgeTarget.set(0, 0, 0);
-            }
             resolve();
             return true;
           }
@@ -1650,112 +1633,180 @@ export class LudoScene3D {
   }
 
   /**
-   * Kicks a blocking wooden die cleanly out of a moving pin's path!
-   * Spins a full 360 deg (so the rolled top face stays readable!) in a lively arc + settle bounce.
+   * Multi-pass rigid separation solver ensuring a die's (x, z) NEVER overlaps any stationary pin,
+   * any extra forbidden points (e.g., moving pin path cells), or the other visible die!
    */
-  private kickDieOutOfWay(
+  private resolveDieOverlaps(
+    initX: number,
+    initZ: number,
+    selfDieIdx: number,
+    extraObstacles: { x: number; z: number; minDist: number }[] = []
+  ): { x: number; z: number } {
+    let x = THREE.MathUtils.clamp(initX, -BOARD_DIE_BOUND, BOARD_DIE_BOUND);
+    let z = THREE.MathUtils.clamp(initZ, -BOARD_DIE_BOUND, BOARD_DIE_BOUND);
+
+    for (let iter = 0; iter < 12; iter++) {
+      let moved = false;
+
+      for (const tv of this.tokenVisuals.values()) {
+        if (tv.isAnimating) continue;
+        const dx = x - tv.basePos.x;
+        const dz = z - tv.basePos.z;
+        const d = Math.hypot(dx, dz);
+        if (d < DIE_PIN_MIN_DIST) {
+          const push = DIE_PIN_MIN_DIST - d + 0.02;
+          const ang = d > 0.001 ? Math.atan2(dz, dx) : tv.tokenIndex * 1.5 + selfDieIdx;
+          x += Math.cos(ang) * push;
+          z += Math.sin(ang) * push;
+          moved = true;
+        }
+      }
+
+      for (const ob of extraObstacles) {
+        const dx = x - ob.x;
+        const dz = z - ob.z;
+        const d = Math.hypot(dx, dz);
+        if (d < ob.minDist) {
+          const push = ob.minDist - d + 0.02;
+          const ang = d > 0.001 ? Math.atan2(dz, dx) : 0.9;
+          x += Math.cos(ang) * push;
+          z += Math.sin(ang) * push;
+          moved = true;
+        }
+      }
+
+      const other = this.dieObjs[1 - selfDieIdx];
+      if (other && other.visible) {
+        const dx = x - other.position.x;
+        const dz = z - other.position.z;
+        const d = Math.hypot(dx, dz);
+        if (d < DIE_DIE_MIN_DIST) {
+          const push = DIE_DIE_MIN_DIST - d + 0.02;
+          const ang = d > 0.001 ? Math.atan2(dz, dx) : 0.7;
+          x += Math.cos(ang) * push;
+          z += Math.sin(ang) * push;
+          moved = true;
+        }
+      }
+
+      const cx = THREE.MathUtils.clamp(x, -BOARD_DIE_BOUND, BOARD_DIE_BOUND);
+      const cz = THREE.MathUtils.clamp(z, -BOARD_DIE_BOUND, BOARD_DIE_BOUND);
+      if (cx !== x || cz !== z) {
+        x = cx;
+        z = cz;
+        moved = true;
+      }
+      if (!moved) break;
+    }
+
+    return { x, z };
+  }
+
+  /**
+   * Smoothly slides a blocking wooden die aside along the board surface WITHOUT rotating or flipping it!
+   * Keeps the exact rolled pips upright & readable while clearing the moving pin's cell accurately.
+   */
+  private nudgeDieOutOfWay(
     dIdx: number,
     fromPinPos: THREE.Vector3,
     moveDirX: number,
     moveDirZ: number,
     speedMult: number,
-    onKick?: () => void
+    avoidCells: THREE.Vector3[] = [],
+    onNudge?: () => void
   ) {
     const die = this.dieObjs[dIdx];
     if (!die || !die.visible || this.dieKickAnimating[dIdx]) return;
     this.dieKickAnimating[dIdx] = true;
-    onKick?.();
+    onNudge?.();
 
     const startPos = die.position.clone();
     const restY = BOARD_TOP_Y + 0.58;
     const baseScale = die.scale.x;
-    const origQ = die.quaternion.clone();
+    // Lock quaternion strictly: NEVER rotate or tumble the die when pushed aside!
+    const lockedQ = die.quaternion.clone();
 
-    // Pick a crisp sideways-forward knock direction that clears the pin's lane & stays inside the board!
     const len = Math.hypot(moveDirX, moveDirZ);
-    const fx = len > 0.01 ? moveDirX / len : 1;
-    const fz = len > 0.01 ? moveDirZ / len : 0;
-    // Two candidate side-forward angles (+70 deg and -70 deg from pin movement direction)
-    const angA = Math.atan2(fz, fx) + 1.18;
-    const angB = Math.atan2(fz, fx) - 1.18;
-    const kickDist = 2.15;
-    const candA = new THREE.Vector3(startPos.x + Math.cos(angA) * kickDist, restY, startPos.z + Math.sin(angA) * kickDist);
-    const candB = new THREE.Vector3(startPos.x + Math.cos(angB) * kickDist, restY, startPos.z + Math.sin(angB) * kickDist);
+    const baseAngle = len > 0.01 ? Math.atan2(moveDirZ, moveDirX) : Math.atan2(startPos.z - fromPinPos.z, startPos.x - fromPinPos.x);
 
-    // Choose whichever side keeps the die closer to the open center of the board (away from edges!)
-    const chosen = candA.lengthSq() <= candB.lengthSq() ? candA : candB;
-    // Also nudge slightly away from the other die if in 2-dice mode
-    const otherDie = this.dieObjs[1 - dIdx];
-    if (otherDie && otherDie.visible) {
-      const ox = chosen.x - otherDie.position.x;
-      const oz = chosen.z - otherDie.position.z;
-      const od = Math.hypot(ox, oz);
-      if (od < 1.1) {
-        const ang = od > 0.01 ? Math.atan2(oz, ox) : angA;
-        chosen.x += Math.cos(ang) * (1.15 - od);
-        chosen.z += Math.sin(ang) * (1.15 - od);
+    const extraObstacles = [
+      { x: fromPinPos.x, z: fromPinPos.z, minDist: DIE_PIN_MIN_DIST + 0.05 },
+      ...avoidCells.map((p) => ({ x: p.x, z: p.z, minDist: DIE_PIN_MIN_DIST + 0.06 })),
+    ];
+
+    // Evaluate nearby sideways/outward slide spots and pick the cleanest, shortest non-overlapping nudge!
+    const candAngles = [
+      baseAngle + Math.PI * 0.5,
+      baseAngle - Math.PI * 0.5,
+      baseAngle + Math.PI * 0.35,
+      baseAngle - Math.PI * 0.35,
+      baseAngle + Math.PI * 0.72,
+      baseAngle - Math.PI * 0.72,
+      baseAngle,
+      baseAngle + Math.PI,
+    ];
+    let bestTarget = new THREE.Vector3(startPos.x, restY, startPos.z);
+    let bestScore = Infinity;
+
+    for (const dist of [1.28, 1.65, 2.05]) {
+      for (const ang of candAngles) {
+        const rawX = THREE.MathUtils.clamp(startPos.x + Math.cos(ang) * dist, -BOARD_DIE_BOUND, BOARD_DIE_BOUND);
+        const rawZ = THREE.MathUtils.clamp(startPos.z + Math.sin(ang) * dist, -BOARD_DIE_BOUND, BOARD_DIE_BOUND);
+        const resolved = this.resolveDieOverlaps(rawX, rawZ, dIdx, extraObstacles);
+
+        // Compute penalty if still near any obstacle or far from start / board center
+        let penalty = Math.hypot(resolved.x - startPos.x, resolved.z - startPos.z) * 0.65;
+        penalty += Math.hypot(resolved.x, resolved.z) * 0.22;
+        for (const ob of extraObstacles) {
+          const d = Math.hypot(resolved.x - ob.x, resolved.z - ob.z);
+          if (d < ob.minDist) penalty += (ob.minDist - d) * 30;
+        }
+        for (const tv of this.tokenVisuals.values()) {
+          if (tv.isAnimating) continue;
+          const d = Math.hypot(resolved.x - tv.basePos.x, resolved.z - tv.basePos.z);
+          if (d < DIE_PIN_MIN_DIST) penalty += (DIE_PIN_MIN_DIST - d) * 30;
+        }
+        if (penalty < bestScore) {
+          bestScore = penalty;
+          bestTarget.set(resolved.x, restY, resolved.z);
+        }
       }
     }
-    // Clamp gently inside board bounds
-    chosen.x = THREE.MathUtils.clamp(chosen.x, -4.4, 4.4);
-    chosen.z = THREE.MathUtils.clamp(chosen.z, -4.4, 4.4);
 
-    // Spark & shockwave at the kick impact point!
-    this.spawnShockwave(new THREE.Vector3(startPos.x, BOARD_TOP_Y + 0.06, startPos.z), '#FFE066');
-    this.spawnBurst(
-      new THREE.Vector3((startPos.x + fromPinPos.x) * 0.5, BOARD_TOP_Y + 0.55, (startPos.z + fromPinPos.z) * 0.5),
-      '#FFE066',
-      6
-    );
-
-    const rollDirX = chosen.x - startPos.x;
-    const rollDirZ = chosen.z - startPos.z;
-    const spinAxis = new THREE.Vector3(-rollDirZ, 0.25, rollDirX).normalize();
-    const qSpin = new THREE.Quaternion();
-    const dur = 0.44 / Math.max(0.85, Math.min(1.45, speedMult));
+    const dur = 0.24 / Math.max(0.85, Math.min(1.45, speedMult));
     let t = 0;
 
     this.anims.push({
       update: (dt) => {
         t = Math.min(1, t + dt / dur);
-        const hEase = 1 - Math.pow(1 - t, 2.1);
-        die.position.x = THREE.MathUtils.lerp(startPos.x, chosen.x, hEase);
-        die.position.z = THREE.MathUtils.lerp(startPos.z, chosen.z, hEase);
+        const hEase = 1 - Math.pow(1 - t, 2.6);
+        die.position.x = THREE.MathUtils.lerp(startPos.x, bestTarget.x, hEase);
+        die.position.z = THREE.MathUtils.lerp(startPos.z, bestTarget.z, hEase);
+        // Stay smoothly grounded on the wooden surface (no flying arc, no rotation!)
+        die.position.y = restY;
+        die.quaternion.copy(lockedQ);
 
-        // Main parabolic kick arc -> cute settle bounce!
-        if (t < 0.74) {
-          const p = t / 0.74;
-          die.position.y = restY + 4 * p * (1 - p) * 1.9;
-        } else {
-          const p = (t - 0.74) / 0.26;
-          die.position.y = restY + 4 * p * (1 - p) * 0.36;
-        }
-
-        // Exact 1 full 360° flip so it tumbles dramatically yet keeps the rolled face cleanly readable!
-        const spinEase = 1 - Math.pow(1 - t, 2.2);
-        qSpin.setFromAxisAngle(spinAxis, Math.PI * 2 * spinEase);
-        die.quaternion.copy(origQ).premultiply(qSpin);
-
-        // Billiard chain-reaction: if this kicked die hits the other stationary die, knock it away too!
+        // Smooth chain-nudge (also without rotation!) if this sliding die touches the other die
         const otherIdx = 1 - dIdx;
         const other = this.dieObjs[otherIdx];
-        if (other && other.visible && !this.dieKickAnimating[otherIdx] && t > 0.12 && t < 0.9) {
-          const dist = die.position.distanceTo(other.position);
-          if (dist < 1.05) {
-            this.kickDieOutOfWay(
+        if (other && other.visible && !this.dieKickAnimating[otherIdx] && t > 0.1) {
+          const dist = Math.hypot(die.position.x - other.position.x, die.position.z - other.position.z);
+          if (dist < DIE_DIE_MIN_DIST) {
+            this.nudgeDieOutOfWay(
               otherIdx,
               die.position,
               other.position.x - die.position.x,
               other.position.z - die.position.z,
               speedMult,
-              onKick
+              avoidCells,
+              onNudge
             );
           }
         }
 
         if (t >= 1) {
-          die.position.set(chosen.x, restY, chosen.z);
-          die.quaternion.copy(origQ);
+          die.position.set(bestTarget.x, restY, bestTarget.z);
+          die.quaternion.copy(lockedQ);
           die.scale.setScalar(baseScale);
           this.dieKickAnimating[dIdx] = false;
           return true;
@@ -1826,16 +1877,15 @@ export class LudoScene3D {
             tv.root.position.z = THREE.MathUtils.lerp(fromPos.z, toPos.z, p);
             tv.root.position.y = THREE.MathUtils.lerp(fromPos.y, toPos.y, p) + 4 * p * (1 - p) * arcH;
 
-            // Check if any wooden die is blocking this step's landing spot -> kick it playfully out of the way!
-            if (p >= 0.42) {
-              for (let dIdx = 0; dIdx < this.dieObjs.length; dIdx++) {
-                const die = this.dieObjs[dIdx];
-                if (!die || !die.visible || this.dieKickAnimating[dIdx]) continue;
-                const distToDest = Math.hypot(die.position.x - toPos.x, die.position.z - toPos.z);
-                const distToCur = Math.hypot(die.position.x - tv.root.position.x, die.position.z - tv.root.position.z);
-                if (distToDest < 1.12 || distToCur < 0.96) {
-                  this.kickDieOutOfWay(dIdx, tv.root.position, dx, dz, speedMult, callbacks.onDieKick);
-                }
+            // Check if any wooden die is blocking this step's path or landing cell -> gently slide it aside WITHOUT rotating it!
+            for (let dIdx = 0; dIdx < this.dieObjs.length; dIdx++) {
+              const die = this.dieObjs[dIdx];
+              if (!die || !die.visible || this.dieKickAnimating[dIdx]) continue;
+              const distToDest = Math.hypot(die.position.x - toPos.x, die.position.z - toPos.z);
+              const distToCur = Math.hypot(die.position.x - tv.root.position.x, die.position.z - tv.root.position.z);
+              if ((p >= 0.32 && distToDest < DIE_PIN_MIN_DIST + 0.12) || distToCur < DIE_PIN_MIN_DIST + 0.08) {
+                const remainingPath = waypoints.slice(stepIdx + 1);
+                this.nudgeDieOutOfWay(dIdx, tv.root.position, dx, dz, speedMult, remainingPath, callbacks.onDieKick);
               }
             }
 
@@ -1847,6 +1897,15 @@ export class LudoScene3D {
             if (!landFired) {
               landFired = true;
               tv.root.position.copy(toPos);
+              // Safety check: if a die is still overlapping this landed cell, slide it cleanly aside without rotating!
+              for (let dIdx = 0; dIdx < this.dieObjs.length; dIdx++) {
+                const die = this.dieObjs[dIdx];
+                if (!die || !die.visible || this.dieKickAnimating[dIdx]) continue;
+                if (Math.hypot(die.position.x - toPos.x, die.position.z - toPos.z) < DIE_PIN_MIN_DIST + 0.05) {
+                  const remainingPath = waypoints.slice(stepIdx + 1);
+                  this.nudgeDieOutOfWay(dIdx, toPos, dx, dz, speedMult, remainingPath, callbacks.onDieKick);
+                }
+              }
               // Fire landing wood clack AND voice count locked to exact landing contact!
               callbacks.onLand?.(stepIdx);
               callbacks.onCountCue?.(stepIdx);
