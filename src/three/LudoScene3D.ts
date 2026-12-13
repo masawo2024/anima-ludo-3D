@@ -327,12 +327,12 @@ export class LudoScene3D {
       const isTopCard = slot === 0 || slot === 1;
       const isLeftCard = slot === 0 || slot === 3;
       if (aspect < 1.05) {
-        // Portrait phone / portrait tablet: abundant top & bottom table margin -> shift board away vertically!
-        const vShift = THREE.MathUtils.clamp((1.08 - aspect) * 4.4, 1.0, 2.75) + (isRolling ? 0.45 : 0);
+        // Portrait phone / portrait tablet: use generous top & bottom table margin so card clears the entire board!
+        const vShift = THREE.MathUtils.clamp((1.12 - aspect) * 6.4, 1.45, 4.35) + (isRolling ? 0.55 : 0);
         // Looking north (+up) shifts the board DOWN away from top cards; looking south (-up) shifts board UP away from bottom cards!
         avoidUp = isTopCard ? vShift : -vShift;
         if (aspect >= 0.68) {
-          avoidRight = isLeftCard ? -0.55 : 0.55;
+          avoidRight = isLeftCard ? -0.65 : 0.65;
         }
       } else if (aspect < 1.55) {
         // Landscape tablet: shift board gently away from the left/right card side
