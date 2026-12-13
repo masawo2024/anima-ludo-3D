@@ -135,6 +135,7 @@ export default function App() {
   const [rankings, setRankings] = useState<number[]>([]);
   const [stepCount, setStepCount] = useState<number | null>(null);
   const [rollAnimSeq, setRollAnimSeq] = useState<number>(0);
+  const [isThrowingPose, setIsThrowingPose] = useState<boolean>(false);
 
   const [speech, setSpeech] = useState<{ emoji: string; name: string; text: string; accent: string }>({
     emoji: '🐱',
@@ -263,12 +264,18 @@ export default function App() {
     }
   }, [cameraTiltDeg]);
 
-  // Shift the 3D overhead perspective lean toward the active player's side WITHOUT rotating the board!
+  // Shift the 3D overhead perspective lean toward the active player's side AND glide board away from spotlight card!
   useEffect(() => {
-    if (!assetsLoaded || screen !== 'playing') return;
+    if (!assetsLoaded || screen !== 'playing') {
+      sceneRef.current?.setSpotlightAvoidance(null, false);
+      return;
+    }
     const leanDeg: SeatOrientation = followPlayerView && currentPlayer ? currentPlayer.facingDeg : 0;
     sceneRef.current?.setCameraTilt(cameraTiltDeg, leanDeg);
-  }, [assetsLoaded, screen, currentSeat, currentPlayer, cameraTiltDeg, followPlayerView]);
+    const rotSteps = Math.round(((boardRotationDeg % 360) + 360) % 360 / 90) % 4;
+    const visualSeatSlot = (currentSeat + rotSteps) % 4;
+    sceneRef.current?.setSpotlightAvoidance(visualSeatSlot, phase === 'rolling');
+  }, [assetsLoaded, screen, currentSeat, currentPlayer, cameraTiltDeg, followPlayerView, boardRotationDeg, phase]);
 
   const sayLine = useCallback((seatIndex: number, text: string) => {
     const p = playersRef.current.find((pl) => pl.seatIndex === seatIndex);
@@ -567,17 +574,19 @@ export default function App() {
       : [Math.floor(Math.random() * 6) + 1];
 
     setStepCount(null);
-    setRollAnimSeq((n) => n + 1);
+    setIsThrowingPose(false);
 
-    // 1. Recall the resting die(s) from the board right into the active character's hands, then rattle & toss!
+    // 1. Recall the resting 3D die(s) from the board right into the active character's corner!
     sayLine(seat, ch.lines.roll);
     voiceEngine.playDiceRecall();
     const recallPromise = sc.animateDiceRecallToSeat(seat, useTwoDice ? 2 : 1, mult);
 
-    // Start the character's energetic rattle & throw pose right as the die arrives in their hands!
-    const flyDelayMs = Math.round(290 / Math.max(0.85, Math.min(1.4, mult)));
+    // 2. Right as the 3D die arrives at the character, trigger BOTH the 2D portrait throw pose & 3D pin throw pose!
+    const flyDelayMs = Math.round(285 / Math.max(0.85, Math.min(1.4, mult)));
     setTimeout(() => {
       if (sid === sessionIdRef.current) {
+        setIsThrowingPose(true);
+        setRollAnimSeq((n) => n + 1);
         voiceEngine.playDiceRattle();
         sc.animateCharacterThrowPose(seat, mult);
       }
@@ -607,6 +616,7 @@ export default function App() {
         voiceEngine.playDieLift(liftCharId, setDownDelay);
       },
     });
+    setIsThrowingPose(false);
     if (sid !== sessionIdRef.current) return;
 
     setDiceValues(rolledValues);
@@ -1682,7 +1692,7 @@ export default function App() {
             } else {
               faceLocalRight = !isTopSlot;
             }
-            const throwClass = isRolling
+            const throwClass = isThrowingPose
               ? faceLocalRight
                 ? 'animate-throw-right'
                 : 'animate-throw-left'
@@ -1753,15 +1763,6 @@ export default function App() {
                         </span>
                       )}
                     </div>
-
-                    {isRolling && (
-                      <span
-                        key={`mini-die-${rollAnimSeq}`}
-                        className={`mini-dice-badge ${faceLocalRight ? 'mini-dice-right' : 'mini-dice-left'}`}
-                      >
-                        {isTwoDiceActive ? '🎲🎲' : '🎲'}
-                      </span>
-                    )}
                   </div>
 
                   {/* Opaque Name, Speech/Count Bubble, and Interactive Human Roll / Pin Picker */}

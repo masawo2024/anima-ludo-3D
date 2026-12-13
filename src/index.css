@@ -480,17 +480,17 @@ button {
     display: none;
   }
   .roller-spotlight {
-    width: auto;
-    max-width: 240px;
+    width: 142px;
+    max-width: 142px;
   }
   .roller-spotlight.is-rolling {
-    width: auto;
-    max-width: 280px;
+    width: 176px;
+    max-width: 176px;
   }
-  .roller-spotlight.seat-0 { left: 10px; top: 72px; }
-  .roller-spotlight.seat-1 { right: 10px; top: 72px; }
-  .roller-spotlight.seat-2 { right: 10px; bottom: 72px; }
-  .roller-spotlight.seat-3 { left: 10px; bottom: 72px; }
+  .roller-spotlight.seat-0 { left: 10px; top: 70px; }
+  .roller-spotlight.seat-1 { right: 10px; top: 70px; }
+  .roller-spotlight.seat-2 { right: 10px; bottom: 68px; }
+  .roller-spotlight.seat-3 { left: 10px; bottom: 68px; }
   .roller-spotlight.orient-90 {
     width: 242px;
     max-width: none;
@@ -521,20 +521,29 @@ button {
   .roller-spotlight.orient-270.is-rolling {
     width: 262px;
   }
+  /* Keep vertical (column) spotlight layout on smartphones & tablets for cleaner readability! */
   .roller-spotlight-inner {
-    flex-direction: row;
-    text-align: left;
-    padding: 8px 12px 8px 8px;
+    flex-direction: column;
+    text-align: center;
+    gap: 5px;
+    padding: 8px 8px 10px;
     border-radius: 20px;
   }
+  .roller-spotlight.orient-90 .roller-spotlight-inner,
+  .roller-spotlight.orient-270 .roller-spotlight-inner {
+    flex-direction: row;
+    text-align: left;
+    gap: 8px;
+    padding: 8px 10px 8px 8px;
+  }
   .roller-portrait-box {
-    width: 66px;
-    height: 66px;
+    width: 72px;
+    height: 72px;
     border-radius: 16px;
   }
   .roller-spotlight.is-rolling .roller-portrait-box {
-    width: 112px;
-    height: 112px;
+    width: 118px;
+    height: 118px;
     border-radius: 22px;
   }
   .roller-spotlight.orient-90 .roller-portrait-box,
@@ -550,6 +559,24 @@ button {
 }
 
 @media (max-width: 640px) {
+  .roller-spotlight {
+    width: 128px;
+    max-width: 128px;
+  }
+  .roller-spotlight.is-rolling {
+    width: 158px;
+    max-width: 158px;
+  }
+  .roller-portrait-box {
+    width: 64px;
+    height: 64px;
+    border-radius: 14px;
+  }
+  .roller-spotlight.is-rolling .roller-portrait-box {
+    width: 102px;
+    height: 102px;
+    border-radius: 20px;
+  }
   .lobby-modal {
     border-radius: 20px;
   }

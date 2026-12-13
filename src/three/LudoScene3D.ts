@@ -182,6 +182,8 @@ export class LudoScene3D {
   private userZoomScale = 1.0;
   private camPosCurr = new THREE.Vector3(0, 15.1, 11.4);
   private camLookTarget = new THREE.Vector3(0, 0.2, 0);
+  private camLookCurr = new THREE.Vector3(0, 0.2, 0);
+  private activeSpotlightAvoid: { slot: number; isRolling: boolean } | null = null;
 
   // Touch & pointer turntable drag / 2-finger pinch zoom state
   private activePointers = new Map<number, { x: number; y: number }>();
@@ -207,8 +209,8 @@ export class LudoScene3D {
 
     const w = container.clientWidth || window.innerWidth;
     const h = container.clientHeight || window.innerHeight;
-    // 44° FOV gives a balanced, natural 3D tabletop perspective from every side of the board
-    this.camera = new THREE.PerspectiveCamera(44, w / h, 0.1, 120);
+    // near = 1.5 (instead of 0.1) boosts depth-buffer precision 15x to eliminate z-fighting flicker on Android mobile GPUs!
+    this.camera = new THREE.PerspectiveCamera(44, w / h, 1.5, 95);
     this.camera.position.set(0, 13.4, 12.4);
 
     this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
@@ -303,6 +305,7 @@ export class LudoScene3D {
     const s = boardScale * aspectScale * this.userZoomScale * sideBoost;
 
     const up = new THREE.Vector3(-Math.sin(boardAz), 0, -Math.cos(boardAz)).normalize();
+    const right = new THREE.Vector3(Math.cos(boardAz), 0, -Math.sin(boardAz)).normalize();
 
     const radius = 21.0 * s;
     const leanHoriz = Math.max(0.001, radius * sinT);
@@ -314,13 +317,46 @@ export class LudoScene3D {
     const dirZ = Math.cos(dirAngle);
     // Perspective centering shift so near & far board edges stay evenly framed at any tilt angle
     const centerShift = leanHoriz * (0.09 + 0.04 * sinT);
-    this.camLookTarget.set(dirX * centerShift, 0.2, dirZ * centerShift);
+
+    // Automatically shift the 3D board into open vertical/horizontal screen margin away from the active spotlight card!
+    let avoidUp = 0;
+    let avoidRight = 0;
+    if (this.activeSpotlightAvoid) {
+      const { slot, isRolling } = this.activeSpotlightAvoid;
+      const aspect = this.camera.aspect || 1;
+      const isTopCard = slot === 0 || slot === 1;
+      const isLeftCard = slot === 0 || slot === 3;
+      if (aspect < 1.05) {
+        // Portrait phone / portrait tablet: abundant top & bottom table margin -> shift board away vertically!
+        const vShift = THREE.MathUtils.clamp((1.08 - aspect) * 4.4, 1.0, 2.75) + (isRolling ? 0.45 : 0);
+        // Looking north (+up) shifts the board DOWN away from top cards; looking south (-up) shifts board UP away from bottom cards!
+        avoidUp = isTopCard ? vShift : -vShift;
+        if (aspect >= 0.68) {
+          avoidRight = isLeftCard ? -0.55 : 0.55;
+        }
+      } else if (aspect < 1.55) {
+        // Landscape tablet: shift board gently away from the left/right card side
+        const hShift = isRolling ? 1.25 : 0.78;
+        avoidRight = isLeftCard ? -hShift : hShift;
+      }
+    }
+
+    this.camLookTarget.set(
+      dirX * centerShift + up.x * avoidUp + right.x * avoidRight,
+      0.2,
+      dirZ * centerShift + up.z * avoidUp + right.z * avoidRight
+    );
     const pos = new THREE.Vector3(
       this.camLookTarget.x + dirX * leanHoriz,
       this.camLookTarget.y + heightY,
       this.camLookTarget.z + dirZ * leanHoriz
     );
     return { pos, up };
+  }
+
+  /** Tell the camera which corner holds the active spotlight card so the board glides smoothly into open space */
+  public setSpotlightAvoidance(visualSeatSlot: number | null, isRolling = false) {
+    this.activeSpotlightAvoid = visualSeatSlot === null ? null : { slot: visualSeatSlot, isRolling };
   }
 
   public setLobbyMode(enabled: boolean) {
@@ -333,10 +369,11 @@ export class LudoScene3D {
         this.boardAzRad,
         this.viewLeanFacingDeg
       );
-      this.camPosCurr.set(0, pos.y + 1.8, 0);
+      this.camLookCurr.copy(this.camLookTarget);
+      this.camPosCurr.set(this.camLookTarget.x, pos.y + 1.8, this.camLookTarget.z);
       this.camera.up.copy(up);
       this.camera.position.copy(this.camPosCurr);
-      this.camera.lookAt(this.camLookTarget);
+      this.camera.lookAt(this.camLookCurr);
     }
   }
 
@@ -377,7 +414,8 @@ export class LudoScene3D {
     sun.shadow.camera.right = d;
     sun.shadow.camera.top = d;
     sun.shadow.camera.bottom = -d;
-    sun.shadow.bias = -0.0005;
+    sun.shadow.bias = -0.0012;
+    sun.shadow.normalBias = 0.025;
     this.scene.add(sun);
 
     // Balanced warm-neutral opposite fill so the top wooden bevel looks just as bright & natural as the bottom bevel!
@@ -451,9 +489,10 @@ export class LudoScene3D {
     });
     const slab = new THREE.Mesh(slabGeo, sideWoodMat);
     slab.rotation.x = Math.PI / 2;
-    slab.position.y = BOARD_TOP_Y - 0.08;
+    // Drop slab slightly below topMesh and disable slab shadow-receive so Android GPUs have zero z-fighting flicker!
+    slab.position.y = BOARD_TOP_Y - 0.10;
     slab.castShadow = true;
-    slab.receiveShadow = true;
+    slab.receiveShadow = false;
     boardGroup.add(slab);
 
     // Top printed natural wood octagon face with exact normalized UV mapping [0..1]
@@ -473,10 +512,13 @@ export class LudoScene3D {
       map: topTex,
       roughness: 0.46,
       metalness: 0.02,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+      polygonOffsetUnits: -2,
     });
     const topMesh = new THREE.Mesh(topGeo, topMat);
     topMesh.rotation.x = -Math.PI / 2;
-    topMesh.position.y = BOARD_TOP_Y + 0.004;
+    topMesh.position.y = BOARD_TOP_Y + 0.008;
     topMesh.receiveShadow = true;
     boardGroup.add(topMesh);
 
@@ -487,11 +529,15 @@ export class LudoScene3D {
       side: THREE.DoubleSide,
       transparent: true,
       opacity: 0.85,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -4,
+      polygonOffsetUnits: -4,
     });
     this.seatHighlightMesh = new THREE.Mesh(seatRingGeo, seatRingMat);
     this.seatHighlightMesh.rotation.x = -Math.PI / 2;
     const [initHx, initHz] = this.rcToXZ(spec.homeFocusRC[0][0], spec.homeFocusRC[0][1]);
-    this.seatHighlightMesh.position.set(initHx, BOARD_TOP_Y + 0.02, initHz);
+    this.seatHighlightMesh.position.set(initHx, BOARD_TOP_Y + 0.028, initHz);
     this.seatHighlightMesh.visible = false;
     boardGroup.add(this.seatHighlightMesh);
 
@@ -1003,6 +1049,7 @@ export class LudoScene3D {
         side: THREE.DoubleSide,
         transparent: true,
         opacity: 0.92,
+        depthWrite: false,
       });
       const ringMesh = new THREE.Mesh(ringGeo, ringMat);
       ringMesh.rotation.x = -Math.PI / 2;
@@ -1259,27 +1306,14 @@ export class LudoScene3D {
     const count = isDual ? 2 : 1;
     const baseScale = isDual ? 0.96 : 1.08;
 
-    // Aim toward the active seat's throwing pin (home pin if available, else corner home center)
+    // Aim right toward the active character's spotlight corner edge so the 3D die visibly flies to the character & is thrown back!
     const spec = getBoardSpec(this.boardType);
     const [hr, hc] = spec.homeFocusRC[seatIndex] ?? [1.5, 1.5];
-    let targetBaseX = this.rcToXZ(hr, hc)[0];
-    let targetBaseZ = this.rcToXZ(hr, hc)[1];
-    const seatPins = Array.from(this.tokenVisuals.values()).filter(
-      (tv) => tv.seatIndex === seatIndex && !tv.isAnimating
-    );
-    const homePins = seatPins.filter(
-      (tv) => Math.hypot(tv.basePos.x - targetBaseX, tv.basePos.z - targetBaseZ) < 2.2
-    );
-    if (homePins.length > 0) {
-      // Average position of waiting pins in that corner tray
-      targetBaseX = homePins.reduce((s, p) => s + p.basePos.x, 0) / homePins.length;
-      targetBaseZ = homePins.reduce((s, p) => s + p.basePos.z, 0) / homePins.length;
-    } else if (seatPins.length > 0) {
-      targetBaseX = seatPins[0].basePos.x;
-      targetBaseZ = seatPins[0].basePos.z;
-    }
+    const [cx, cz] = this.rcToXZ(hr, hc);
+    const targetBaseX = THREE.MathUtils.clamp(cx * 1.48, -5.1, 5.1);
+    const targetBaseZ = THREE.MathUtils.clamp(cz * 1.18, -4.3, 4.3);
 
-    const handY = BOARD_TOP_Y + 1.85;
+    const handY = BOARD_TOP_Y + 2.05;
     const spd = Math.max(0.85, Math.min(1.4, speedMult));
     const flyDur = 0.30 / spd;
     const rattleDur = 0.22 / spd;
@@ -2987,15 +3021,16 @@ export class LudoScene3D {
         this.viewLeanFacingDeg
       );
 
-      // Smooth overhead glide when perspective lean shifts from one player's side to another
+      // Smooth overhead glide when perspective lean or spotlight-avoidance shifts
       const posAlpha = 1 - Math.exp(-dt * 6.5);
+      this.camLookCurr.lerp(this.camLookTarget, posAlpha);
       this.camPosCurr.lerp(targetPos, posAlpha);
       const horizGap = Math.hypot(targetPos.x - this.camPosCurr.x, targetPos.z - this.camPosCurr.z);
       const arcLift = Math.min(2.2, horizGap * 0.14);
 
       this.camera.up.copy(targetUp);
       this.camera.position.set(this.camPosCurr.x, this.camPosCurr.y + arcLift, this.camPosCurr.z);
-      this.camera.lookAt(this.camLookTarget);
+      this.camera.lookAt(this.camLookCurr);
     }
 
     // Update active tween animations
