@@ -391,6 +391,9 @@ export default function App() {
           onDieKick: () => {
             voiceEngine.playDieKick();
           },
+          onDieLift: (liftCharId, setDownDelay) => {
+            voiceEngine.playDieLift(liftCharId, setDownDelay);
+          },
         }
       );
       if (sid !== sessionIdRef.current) return;
@@ -574,6 +577,9 @@ export default function App() {
       },
       onDiceCollide: (strength) => {
         voiceEngine.playDiceCollide(strength);
+      },
+      onDieLift: (liftCharId, setDownDelay) => {
+        voiceEngine.playDieLift(liftCharId, setDownDelay);
       },
     });
     if (sid !== sessionIdRef.current) return;

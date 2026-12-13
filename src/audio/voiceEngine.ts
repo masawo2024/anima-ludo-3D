@@ -511,6 +511,31 @@ class CuteVoiceEngine {
     this.playConsonantPuff(0.015, 1150, 0.085, 0.14);
   }
 
+  /** Cute "yoisho!" lift & gentle wooden set-down sound when a pin lifts a trapped die to an open spot */
+  public playDieLift(charId?: CharacterId, setDownDelay = 0.34) {
+    this.playWoodTap(0, 0.65, 1.15);
+    this.playTone(390, 0.01, 0.14, 'sine', 0.14, 720);
+    if (charId) {
+      const baseMap: Record<CharacterId, number> = {
+        dog: 550, cat: 700, rabbit: 880, frog: 450,
+        ghost: 650, bear: 370, chick: 960, panda: 500,
+      };
+      const b = baseMap[charId];
+      this.playFormant({
+        delay: 0.02,
+        dur: 0.13,
+        fStart: b * 0.96,
+        fMid: b * 1.24,
+        fEnd: b * 1.38,
+        vStart: 'o',
+        vEnd: 'i',
+        vol: 0.42,
+      });
+    }
+    // Gentle wooden set-down tap as the die lands cleanly on the open space
+    this.playWoodTap(setDownDelay, 0.78, 1.05);
+  }
+
   /** Crisp high-pitched hardwood-on-hardwood clack ("kachi!") when two wooden dice collide mid-roll! */
   public playDiceCollide(strength = 1.0) {
     const s = Math.max(0.5, Math.min(1.4, strength));

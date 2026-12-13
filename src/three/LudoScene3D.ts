@@ -1135,6 +1135,26 @@ export class LudoScene3D {
         }
       });
     }
+
+    // Safety check: if clustering/repositioning pins caused a stationary die to touch a pin, lift it cleanly out!
+    if (!instant) {
+      const reserved: { x: number; z: number; minDist: number }[] = [];
+      for (let dIdx = 0; dIdx < this.dieObjs.length; dIdx++) {
+        const die = this.dieObjs[dIdx];
+        if (!die || !die.visible || this.dieKickAnimating[dIdx]) continue;
+        if (!this.isDieSpotClear(die.position.x, die.position.z, dIdx, reserved)) {
+          const carrier = this.findNearestPinTo(die.position.x, die.position.z);
+          const clearSpot = this.findGuaranteedClearSpot(die.position.x, die.position.z, dIdx, reserved);
+          reserved.push({ x: clearSpot.x, z: clearSpot.z, minDist: DIE_DIE_MIN_DIST + 0.08 });
+          if (carrier) {
+            void this.liftAndPlaceDie(dIdx, carrier, clearSpot, 1.15);
+          } else {
+            die.position.x = clearSpot.x;
+            die.position.z = clearSpot.z;
+          }
+        }
+      }
+    }
   }
 
   public setSelectableTokens(tokenIds: string[]) {
@@ -1240,6 +1260,7 @@ export class LudoScene3D {
       onPinDeflect?: (charId: CharacterId) => void;
       onPinDodge?: () => void;
       onDiceCollide?: (strength: number) => void;
+      onDieLift?: (charId: CharacterId, setDownDelay: number) => void;
     }
   ): Promise<void> {
     if (this.dieObjs.length === 0 || values.length === 0) return Promise.resolve();
@@ -1611,9 +1632,23 @@ export class LudoScene3D {
 
             if (t >= 1) {
               st.done = true;
-              const settled = this.resolveDieOverlaps(curX, curZ, st.dIdx);
-              st.currPos.set(settled.x, restY, settled.z);
-              st.die.position.set(settled.x, restY, settled.z);
+              // Check if the die has clean room to settle right here, or if it's trapped against a pin!
+              if (this.isDieSpotClear(curX, curZ, st.dIdx)) {
+                st.currPos.set(curX, restY, curZ);
+                st.die.position.set(curX, restY, curZ);
+              } else {
+                const localResolved = this.resolveDieOverlaps(curX, curZ, st.dIdx);
+                const localDist = Math.hypot(localResolved.x - curX, localResolved.z - curZ);
+                if (localDist < 0.45 && this.isDieSpotClear(localResolved.x, localResolved.z, st.dIdx)) {
+                  // Tiny sub-cell nudge clears cleanly
+                  st.currPos.set(localResolved.x, restY, localResolved.z);
+                  st.die.position.set(localResolved.x, restY, localResolved.z);
+                } else {
+                  // Trapped overlapping pin(s) -> leave at current spot for the cute lift-and-place animation!
+                  st.currPos.set(curX, restY, curZ);
+                  st.die.position.set(curX, restY, curZ);
+                }
+              }
               st.die.quaternion.copy(st.targetQ);
               st.die.scale.setScalar(baseScale);
               st.trails.forEach((g) => (g.visible = false));
@@ -1623,6 +1658,261 @@ export class LudoScene3D {
           }
 
           if (allDone) {
+            // If any die ended up trapped overlapping a pin (no space to slide), have that character lift & move it!
+            const liftJobs: Promise<void>[] = [];
+            const reserved: { x: number; z: number; minDist: number }[] = [];
+            for (const st of states) {
+              const px = st.die.position.x;
+              const pz = st.die.position.z;
+              if (!this.isDieSpotClear(px, pz, st.dIdx, reserved)) {
+                const carrier = this.findNearestPinTo(px, pz);
+                const clearSpot = this.findGuaranteedClearSpot(px, pz, st.dIdx, reserved);
+                reserved.push({ x: clearSpot.x, z: clearSpot.z, minDist: DIE_DIE_MIN_DIST + 0.08 });
+                if (carrier) {
+                  liftJobs.push(
+                    this.liftAndPlaceDie(st.dIdx, carrier, clearSpot, speedMult, callbacks?.onDieLift)
+                  );
+                } else {
+                  st.die.position.set(clearSpot.x, restY, clearSpot.z);
+                }
+              }
+            }
+            if (liftJobs.length > 0) {
+              Promise.all(liftJobs).then(() => resolve());
+            } else {
+              resolve();
+            }
+            return true;
+          }
+          return false;
+        },
+      });
+    });
+  }
+
+  /** Returns true iff (x, z) is 100% clear of all stationary pins, extraObstacles, and the other visible die */
+  private isDieSpotClear(
+    x: number,
+    z: number,
+    selfDieIdx: number,
+    extraObstacles: { x: number; z: number; minDist: number }[] = []
+  ): boolean {
+    for (const tv of this.tokenVisuals.values()) {
+      if (tv.isAnimating) continue;
+      if (Math.hypot(x - tv.basePos.x, z - tv.basePos.z) < DIE_PIN_MIN_DIST - 0.02) {
+        return false;
+      }
+    }
+    for (const ob of extraObstacles) {
+      if (Math.hypot(x - ob.x, z - ob.z) < ob.minDist - 0.02) {
+        return false;
+      }
+    }
+    const other = this.dieObjs[1 - selfDieIdx];
+    if (other && other.visible) {
+      if (Math.hypot(x - other.position.x, z - other.position.z) < DIE_DIE_MIN_DIST - 0.02) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  /** Check whether a straight horizontal slide from (x0,z0) to (x1,z1) avoids passing through any stationary pin */
+  private isSlidePathClear(x0: number, z0: number, x1: number, z1: number): boolean {
+    const steps = 4;
+    for (let i = 1; i <= steps; i++) {
+      const f = i / steps;
+      const sx = x0 + (x1 - x0) * f;
+      const sz = z0 + (z1 - z0) * f;
+      for (const tv of this.tokenVisuals.values()) {
+        if (tv.isAnimating) continue;
+        // Ignore pins that were already right next to the start point; block colliding into OTHER pins along the path
+        const startDist = Math.hypot(x0 - tv.basePos.x, z0 - tv.basePos.z);
+        if (startDist < DIE_PIN_MIN_DIST) continue;
+        if (Math.hypot(sx - tv.basePos.x, sz - tv.basePos.z) < DIE_PIN_MIN_DIST - 0.06) {
+          return false;
+        }
+      }
+    }
+    return true;
+  }
+
+  private findNearestPinTo(x: number, z: number): TokenVisual | null {
+    let best: TokenVisual | null = null;
+    let bestD = Infinity;
+    for (const tv of this.tokenVisuals.values()) {
+      const px = tv.isAnimating ? tv.root.position.x : tv.basePos.x;
+      const pz = tv.isAnimating ? tv.root.position.z : tv.basePos.z;
+      const d = Math.hypot(x - px, z - pz);
+      if (d < bestD) {
+        bestD = d;
+        best = tv;
+      }
+    }
+    return best;
+  }
+
+  /**
+   * Global concentric-ring + tabletop open-space finder that GUARANTEES a 100% collision-free spot
+   * even when the center of the board is densely packed with pins and two dice!
+   */
+  private findGuaranteedClearSpot(
+    fromX: number,
+    fromZ: number,
+    selfDieIdx: number,
+    extraObstacles: { x: number; z: number; minDist: number }[] = []
+  ): { x: number; z: number } {
+    const paddedExtra = extraObstacles.map((ob) => ({ ...ob, minDist: ob.minDist + 0.06 }));
+    let bestSpot: { x: number; z: number } | null = null;
+    let bestScore = Infinity;
+
+    // 1. Concentric rings expanding outward from the die's current position
+    const radii = [1.25, 1.8, 2.4, 3.1, 3.9, 4.8, 5.8];
+    const angleSteps = 16;
+    for (const r of radii) {
+      for (let i = 0; i < angleSteps; i++) {
+        const ang = (i / angleSteps) * Math.PI * 2 + 0.19;
+        const cx = THREE.MathUtils.clamp(fromX + Math.cos(ang) * r, -5.8, 5.8);
+        const cz = THREE.MathUtils.clamp(fromZ + Math.sin(ang) * r, -5.8, 5.8);
+        if (this.isDieSpotClear(cx, cz, selfDieIdx, paddedExtra)) {
+          const distFromOrigin = Math.hypot(cx - fromX, cz - fromZ);
+          const edgePenalty = Math.max(0, Math.max(Math.abs(cx), Math.abs(cz)) - BOARD_DIE_BOUND) * 3.5;
+          const centerBias = Math.hypot(cx, cz) * 0.18;
+          const score = distFromOrigin + edgePenalty + centerBias;
+          if (score < bestScore) {
+            bestScore = score;
+            bestSpot = { x: cx, z: cz };
+          }
+        }
+      }
+      if (bestSpot) return bestSpot;
+    }
+
+    // 2. Fallback coarse grid scan across the entire board & table margin
+    for (let gx = -5.6; gx <= 5.6; gx += 0.8) {
+      for (let gz = -5.6; gz <= 5.6; gz += 0.8) {
+        if (this.isDieSpotClear(gx, gz, selfDieIdx, paddedExtra)) {
+          const score = Math.hypot(gx - fromX, gz - fromZ) + Math.hypot(gx, gz) * 0.15;
+          if (score < bestScore) {
+            bestScore = score;
+            bestSpot = { x: gx, z: gz };
+          }
+        }
+      }
+    }
+    if (bestSpot) return bestSpot;
+
+    // Ultimate safe fallback at open outer corner margin
+    return { x: selfDieIdx === 0 ? -5.8 : 5.8, z: 0 };
+  }
+
+  /**
+   * Cute animation where a character pin lifts a trapped/blocking wooden die straight overhead
+   * and sets it cleanly into an open space — WITHOUT rotating the die so the rolled pips stay upright!
+   */
+  private liftAndPlaceDie(
+    dIdx: number,
+    carrier: TokenVisual,
+    target: { x: number; z: number },
+    speedMult: number,
+    onLift?: (charId: CharacterId, setDownDelay: number) => void
+  ): Promise<void> {
+    const die = this.dieObjs[dIdx];
+    if (!die || !die.visible) return Promise.resolve();
+    if (this.dieKickAnimating[dIdx]) return Promise.resolve();
+    this.dieKickAnimating[dIdx] = true;
+
+    const startPos = die.position.clone();
+    const restY = BOARD_TOP_Y + 0.58;
+    const baseScale = die.scale.x;
+    // Lock die quaternion strictly so the rolled top face NEVER rotates!
+    const lockedQ = die.quaternion.clone();
+
+    const spd = Math.max(0.85, Math.min(1.4, speedMult));
+    const dur = 0.56 / spd;
+    onLift?.(carrier.characterId, dur * 0.86);
+
+    const pinX = carrier.isAnimating ? carrier.root.position.x : carrier.basePos.x;
+    const pinZ = carrier.isAnimating ? carrier.root.position.z : carrier.basePos.z;
+    const liftHeadX = THREE.MathUtils.lerp(startPos.x, pinX, 0.35);
+    const liftHeadZ = THREE.MathUtils.lerp(startPos.z, pinZ, 0.35);
+    const liftTopY = BOARD_TOP_Y + 2.15;
+    const peakArcY = BOARD_TOP_Y + 2.48;
+
+    const canAnimatePin = !carrier.isAnimating && !carrier.isThrowingPose;
+    const origYaw = carrier.model.rotation.y;
+    const toTargetYaw = Math.atan2(target.x - pinX, target.z - pinZ);
+    if (canAnimatePin) carrier.isThrowingPose = true;
+
+    let t = 0;
+    return new Promise<void>((resolve) => {
+      this.anims.push({
+        update: (dt) => {
+          t = Math.min(1, t + dt / dur);
+          die.quaternion.copy(lockedQ);
+
+          if (t < 0.28) {
+            // Phase 1: Character squats & hoists the die overhead ("yoisho!")
+            const p = t / 0.28;
+            const ease = 1 - Math.pow(1 - p, 2.4);
+            die.position.x = THREE.MathUtils.lerp(startPos.x, liftHeadX, ease);
+            die.position.z = THREE.MathUtils.lerp(startPos.z, liftHeadZ, ease);
+            die.position.y = THREE.MathUtils.lerp(startPos.y, liftTopY, ease);
+
+            if (canAnimatePin && !carrier.isAnimating) {
+              const squatThenStretch = p < 0.35 ? 1 - 0.14 * Math.sin((p / 0.35) * Math.PI) : 1 + 0.15 * Math.sin(((p - 0.35) / 0.65) * Math.PI);
+              const sxz = 1 / Math.sqrt(squatThenStretch);
+              carrier.model.scale.set(
+                PIN_SCALE * carrier.targetScale * sxz,
+                PIN_SCALE * carrier.targetScale * squatThenStretch,
+                PIN_SCALE * carrier.targetScale * sxz
+              );
+              carrier.root.position.y = carrier.basePos.y + Math.max(0, (p - 0.35) / 0.65) * 0.24;
+              carrier.model.rotation.y = THREE.MathUtils.lerp(origYaw, toTargetYaw, ease * 0.5);
+            }
+          } else if (t < 0.74) {
+            // Phase 2: Carry/arc overhead across any surrounding pins straight above the open spot!
+            const p = (t - 0.28) / 0.46;
+            const hEase = p * p * (3 - 2 * p);
+            die.position.x = THREE.MathUtils.lerp(liftHeadX, target.x, hEase);
+            die.position.z = THREE.MathUtils.lerp(liftHeadZ, target.z, hEase);
+            die.position.y = liftTopY + 4 * p * (1 - p) * (peakArcY - liftTopY);
+
+            if (canAnimatePin && !carrier.isAnimating) {
+              carrier.model.rotation.y = THREE.MathUtils.lerp(origYaw, toTargetYaw, 0.5 + hEase * 0.5);
+              carrier.model.rotation.x = Math.sin(p * Math.PI) * 0.24;
+              carrier.root.position.y = carrier.basePos.y + (1 - p) * 0.24;
+            }
+          } else {
+            // Phase 3: Lower gently onto the open board space!
+            const p = (t - 0.74) / 0.26;
+            const dropEase = p * p;
+            die.position.x = target.x;
+            die.position.z = target.z;
+            die.position.y = THREE.MathUtils.lerp(liftTopY, restY, dropEase);
+
+            if (canAnimatePin && !carrier.isAnimating) {
+              carrier.model.rotation.x = 0;
+              carrier.model.rotation.y = THREE.MathUtils.lerp(toTargetYaw, carrier.facingYaw, p);
+              carrier.root.position.y = carrier.basePos.y;
+              carrier.model.scale.setScalar(PIN_SCALE * carrier.targetScale);
+            }
+          }
+
+          if (t >= 1) {
+            die.position.set(target.x, restY, target.z);
+            die.quaternion.copy(lockedQ);
+            die.scale.setScalar(baseScale);
+            this.dieKickAnimating[dIdx] = false;
+            this.spawnShockwave(new THREE.Vector3(target.x, BOARD_TOP_Y + 0.06, target.z), '#F2C97D');
+            if (canAnimatePin) {
+              carrier.isThrowingPose = false;
+              if (!carrier.isAnimating) {
+                carrier.root.position.y = carrier.basePos.y;
+                carrier.model.rotation.set(0, carrier.facingYaw, 0);
+                carrier.model.scale.setScalar(PIN_SCALE * carrier.targetScale);
+              }
+            }
             resolve();
             return true;
           }
@@ -1704,7 +1994,8 @@ export class LudoScene3D {
 
   /**
    * Smoothly slides a blocking wooden die aside along the board surface WITHOUT rotating or flipping it!
-   * Keeps the exact rolled pips upright & readable while clearing the moving pin's cell accurately.
+   * If no clear horizontal slide space exists (surrounded by pins/dice), the character lifts the die overhead
+   * and places it gently into a guaranteed open space — still without rotating the die!
    */
   private nudgeDieOutOfWay(
     dIdx: number,
@@ -1713,12 +2004,12 @@ export class LudoScene3D {
     moveDirZ: number,
     speedMult: number,
     avoidCells: THREE.Vector3[] = [],
-    onNudge?: () => void
+    onNudge?: () => void,
+    carrierPin?: TokenVisual,
+    onLift?: (charId: CharacterId, setDownDelay: number) => void
   ) {
     const die = this.dieObjs[dIdx];
     if (!die || !die.visible || this.dieKickAnimating[dIdx]) return;
-    this.dieKickAnimating[dIdx] = true;
-    onNudge?.();
 
     const startPos = die.position.clone();
     const restY = BOARD_TOP_Y + 0.58;
@@ -1734,7 +2025,7 @@ export class LudoScene3D {
       ...avoidCells.map((p) => ({ x: p.x, z: p.z, minDist: DIE_PIN_MIN_DIST + 0.06 })),
     ];
 
-    // Evaluate nearby sideways/outward slide spots and pick the cleanest, shortest non-overlapping nudge!
+    // Evaluate nearby sideways/outward slide spots that are BOTH collision-free AND have a clear slide path!
     const candAngles = [
       baseAngle + Math.PI * 0.5,
       baseAngle - Math.PI * 0.5,
@@ -1745,7 +2036,7 @@ export class LudoScene3D {
       baseAngle,
       baseAngle + Math.PI,
     ];
-    let bestTarget = new THREE.Vector3(startPos.x, restY, startPos.z);
+    let bestTarget: THREE.Vector3 | null = null;
     let bestScore = Infinity;
 
     for (const dist of [1.28, 1.65, 2.05]) {
@@ -1754,25 +2045,36 @@ export class LudoScene3D {
         const rawZ = THREE.MathUtils.clamp(startPos.z + Math.sin(ang) * dist, -BOARD_DIE_BOUND, BOARD_DIE_BOUND);
         const resolved = this.resolveDieOverlaps(rawX, rawZ, dIdx, extraObstacles);
 
-        // Compute penalty if still near any obstacle or far from start / board center
-        let penalty = Math.hypot(resolved.x - startPos.x, resolved.z - startPos.z) * 0.65;
-        penalty += Math.hypot(resolved.x, resolved.z) * 0.22;
-        for (const ob of extraObstacles) {
-          const d = Math.hypot(resolved.x - ob.x, resolved.z - ob.z);
-          if (d < ob.minDist) penalty += (ob.minDist - d) * 30;
-        }
-        for (const tv of this.tokenVisuals.values()) {
-          if (tv.isAnimating) continue;
-          const d = Math.hypot(resolved.x - tv.basePos.x, resolved.z - tv.basePos.z);
-          if (d < DIE_PIN_MIN_DIST) penalty += (DIE_PIN_MIN_DIST - d) * 30;
-        }
-        if (penalty < bestScore) {
-          bestScore = penalty;
-          bestTarget.set(resolved.x, restY, resolved.z);
+        if (!this.isDieSpotClear(resolved.x, resolved.z, dIdx, extraObstacles)) continue;
+        if (!this.isSlidePathClear(startPos.x, startPos.z, resolved.x, resolved.z)) continue;
+
+        const score =
+          Math.hypot(resolved.x - startPos.x, resolved.z - startPos.z) * 0.65 +
+          Math.hypot(resolved.x, resolved.z) * 0.22;
+        if (score < bestScore) {
+          bestScore = score;
+          bestTarget = new THREE.Vector3(resolved.x, restY, resolved.z);
         }
       }
     }
 
+    // No clear horizontal slide space -> Character lifts the die up & sets it in a guaranteed open spot!
+    if (!bestTarget) {
+      const clearSpot = this.findGuaranteedClearSpot(startPos.x, startPos.z, dIdx, extraObstacles);
+      const lifter = carrierPin ?? this.findNearestPinTo(startPos.x, startPos.z);
+      if (lifter) {
+        void this.liftAndPlaceDie(dIdx, lifter, clearSpot, speedMult, onLift);
+      } else {
+        die.position.set(clearSpot.x, restY, clearSpot.z);
+        die.quaternion.copy(lockedQ);
+      }
+      return;
+    }
+
+    this.dieKickAnimating[dIdx] = true;
+    onNudge?.();
+
+    const slideTarget = bestTarget;
     const dur = 0.24 / Math.max(0.85, Math.min(1.45, speedMult));
     let t = 0;
 
@@ -1780,8 +2082,8 @@ export class LudoScene3D {
       update: (dt) => {
         t = Math.min(1, t + dt / dur);
         const hEase = 1 - Math.pow(1 - t, 2.6);
-        die.position.x = THREE.MathUtils.lerp(startPos.x, bestTarget.x, hEase);
-        die.position.z = THREE.MathUtils.lerp(startPos.z, bestTarget.z, hEase);
+        die.position.x = THREE.MathUtils.lerp(startPos.x, slideTarget.x, hEase);
+        die.position.z = THREE.MathUtils.lerp(startPos.z, slideTarget.z, hEase);
         // Stay smoothly grounded on the wooden surface (no flying arc, no rotation!)
         die.position.y = restY;
         die.quaternion.copy(lockedQ);
@@ -1799,13 +2101,15 @@ export class LudoScene3D {
               other.position.z - die.position.z,
               speedMult,
               avoidCells,
-              onNudge
+              onNudge,
+              carrierPin,
+              onLift
             );
           }
         }
 
         if (t >= 1) {
-          die.position.set(bestTarget.x, restY, bestTarget.z);
+          die.position.set(slideTarget.x, restY, slideTarget.z);
           die.quaternion.copy(lockedQ);
           die.scale.setScalar(baseScale);
           this.dieKickAnimating[dIdx] = false;
@@ -1832,6 +2136,7 @@ export class LudoScene3D {
       onCountCue?: (stepIdx: number) => void;
       onLand?: (stepIdx: number) => void;
       onDieKick?: () => void;
+      onDieLift?: (charId: CharacterId, setDownDelay: number) => void;
     }
   ): Promise<void> {
     const tv = this.tokenVisuals.get(tokenId);
@@ -1877,7 +2182,7 @@ export class LudoScene3D {
             tv.root.position.z = THREE.MathUtils.lerp(fromPos.z, toPos.z, p);
             tv.root.position.y = THREE.MathUtils.lerp(fromPos.y, toPos.y, p) + 4 * p * (1 - p) * arcH;
 
-            // Check if any wooden die is blocking this step's path or landing cell -> gently slide it aside WITHOUT rotating it!
+            // Check if any wooden die is blocking this step's path or landing cell -> gently slide aside (or lift if boxed in!)
             for (let dIdx = 0; dIdx < this.dieObjs.length; dIdx++) {
               const die = this.dieObjs[dIdx];
               if (!die || !die.visible || this.dieKickAnimating[dIdx]) continue;
@@ -1885,7 +2190,17 @@ export class LudoScene3D {
               const distToCur = Math.hypot(die.position.x - tv.root.position.x, die.position.z - tv.root.position.z);
               if ((p >= 0.32 && distToDest < DIE_PIN_MIN_DIST + 0.12) || distToCur < DIE_PIN_MIN_DIST + 0.08) {
                 const remainingPath = waypoints.slice(stepIdx + 1);
-                this.nudgeDieOutOfWay(dIdx, tv.root.position, dx, dz, speedMult, remainingPath, callbacks.onDieKick);
+                this.nudgeDieOutOfWay(
+                  dIdx,
+                  tv.root.position,
+                  dx,
+                  dz,
+                  speedMult,
+                  remainingPath,
+                  callbacks.onDieKick,
+                  tv,
+                  callbacks.onDieLift
+                );
               }
             }
 
@@ -1897,13 +2212,23 @@ export class LudoScene3D {
             if (!landFired) {
               landFired = true;
               tv.root.position.copy(toPos);
-              // Safety check: if a die is still overlapping this landed cell, slide it cleanly aside without rotating!
+              // Safety check: if a die is still overlapping this landed cell, slide or lift it cleanly out without rotating!
               for (let dIdx = 0; dIdx < this.dieObjs.length; dIdx++) {
                 const die = this.dieObjs[dIdx];
                 if (!die || !die.visible || this.dieKickAnimating[dIdx]) continue;
                 if (Math.hypot(die.position.x - toPos.x, die.position.z - toPos.z) < DIE_PIN_MIN_DIST + 0.05) {
                   const remainingPath = waypoints.slice(stepIdx + 1);
-                  this.nudgeDieOutOfWay(dIdx, toPos, dx, dz, speedMult, remainingPath, callbacks.onDieKick);
+                  this.nudgeDieOutOfWay(
+                    dIdx,
+                    toPos,
+                    dx,
+                    dz,
+                    speedMult,
+                    remainingPath,
+                    callbacks.onDieKick,
+                    tv,
+                    callbacks.onDieLift
+                  );
                 }
               }
               // Fire landing wood clack AND voice count locked to exact landing contact!
