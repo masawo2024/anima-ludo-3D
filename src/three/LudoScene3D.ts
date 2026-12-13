@@ -190,6 +190,8 @@ export class LudoScene3D {
   private onDieGrab: (() => void) | null = null;
   private onRimTap: ((strength: number) => void) | null = null;
   private onRimDieClack: ((strength: number) => void) | null = null;
+  private onRimPinLand: ((impactSpeed: number) => void) | null = null;
+  private lastRimPinClackMs = 0;
   private onBoardRotateChange: ((deg: number) => void) | null = null;
   private diceClickable = false;
   private isDiceAnimating = false;
@@ -409,9 +411,14 @@ export class LudoScene3D {
     this.onDieGrab = cb;
   }
 
-  public setOnRimTap(cb: (strength: number) => void, onDieClack?: (strength: number) => void) {
+  public setOnRimTap(
+    cb: (strength: number) => void,
+    onDieClack?: (strength: number) => void,
+    onPinLand?: (impactSpeed: number) => void
+  ) {
     this.onRimTap = cb;
     this.onRimDieClack = onDieClack ?? null;
+    this.onRimPinLand = onPinLand ?? null;
   }
 
   public setOnBoardRotateChange(cb: (deg: number) => void) {
@@ -3543,8 +3550,9 @@ export class LudoScene3D {
 
       this.pendingRimPinImpulses.push({
         tv,
-        delay: dist * 0.019,
-        jumpVel: 2.5 + prox * 3.9 + Math.random() * 1.0,
+        delay: dist * 0.019 + Math.random() * 0.018,
+        // Calibrated for crisp tabletop gravity g=36.0 -> peak height ~0.35..1.12 units with fast natural acceleration!
+        jumpVel: 4.6 + prox * 4.2 + Math.random() * 1.1,
         wobble: 0.34 + prox * 0.44,
         dirX: jx,
         dirZ: jz,
@@ -3768,13 +3776,27 @@ export class LudoScene3D {
         const lerpRate = tv.dodgeTarget.lengthSq() > 0.001 ? 14 : 6.5;
         tv.dodgeCurr.lerp(tv.dodgeTarget, Math.min(1, dt * lerpRate));
 
-        // Integrate tiny dodge / bump hop
+        // Integrate pin vertical hop with exact constant gravitational acceleration (g = 36.0) + wood bounce & landing sound!
         if (tv.dodgeJumpY > 0 || tv.dodgeJumpVel > 0) {
-          tv.dodgeJumpVel -= 18.0 * dt;
-          tv.dodgeJumpY += tv.dodgeJumpVel * dt;
-          if (tv.dodgeJumpY < 0) {
+          const PIN_GRAVITY = 36.0;
+          tv.dodgeJumpY += tv.dodgeJumpVel * dt - 0.5 * PIN_GRAVITY * dt * dt;
+          tv.dodgeJumpVel -= PIN_GRAVITY * dt;
+          if (tv.dodgeJumpY <= 0) {
+            const impactSpeed = Math.abs(tv.dodgeJumpVel);
             tv.dodgeJumpY = 0;
-            tv.dodgeJumpVel = 0;
+
+            // Play crisp wooden pin landing clack synced to actual board contact (throttled lightly so 16-pin cascades stay crisp!)
+            if (impactSpeed > 1.35 && this.onRimPinLand) {
+              const nowMs = performance.now();
+              if (nowMs - this.lastRimPinClackMs >= 16) {
+                this.lastRimPinClackMs = nowMs;
+                this.onRimPinLand(impactSpeed);
+              }
+            }
+
+            // Realistic small wooden rebound on firm landings (restitution ~0.26), then settle cleanly!
+            const reboundVel = impactSpeed * (0.24 + Math.random() * 0.07);
+            tv.dodgeJumpVel = reboundVel > 1.55 ? reboundVel : 0;
           }
         }
 

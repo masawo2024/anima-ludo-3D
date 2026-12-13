@@ -573,18 +573,24 @@ class CuteVoiceEngine {
     this.playTone(3950, 0.004, 0.018, 'sine', 0.16 * s, 3200);
   }
 
-  /** Warm resonant hollow wooden board rim knock ("kon!") with playful piece rattle when tapping the edge */
+  /** Warm resonant hollow wooden board rim knock ("kon!") when tapping the board edge */
   public playBoardRimKnock(strength = 1.0) {
     const s = Math.max(0.5, Math.min(1.25, strength));
     const jitter = 0.92 + Math.random() * 0.16;
     // Resonant hollow wooden board body thump
     this.playTone(235 * jitter, 0, 0.085, 'triangle', 0.28 * s, 132 * jitter);
     this.playTone(510 * jitter, 0, 0.048, 'sine', 0.16 * s, 310 * jitter);
-    // Crisp fingertip-on-wood attack
+    // Crisp fingertip-on-wood attack (piece landing clacks are triggered physically as pins & dice land!)
     this.playWoodTap(0, 0.82 * s, 0.96 * jitter);
-    // Cute faint wooden piece rattle chatter as nearby pins & dice hop
-    this.playWoodTap(0.085, 0.30 * s, 1.32 * jitter);
-    this.playWoodTap(0.145, 0.22 * s, 1.46 * jitter);
+  }
+
+  /** Crisp high hardwood clack ("kotsu!") synced to each rim-hopped pin landing back on the wooden board */
+  public playRimPinLand(impactSpeed = 5.0) {
+    const norm = Math.max(0.18, Math.min(1.0, (impactSpeed - 1.2) / 7.5));
+    const pitch = 1.32 + Math.random() * 0.34;
+    const vol = (0.28 + norm * 0.62);
+    this.playWoodTap(0, vol, pitch);
+    this.playTone(1750 * (0.94 + Math.random() * 0.12), 0, 0.022, 'triangle', 0.12 * norm, 1280);
   }
 
   public playWinFanfare() {

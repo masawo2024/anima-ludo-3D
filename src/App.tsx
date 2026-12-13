@@ -721,6 +721,9 @@ export default function App() {
       },
       (dieStrength) => {
         voiceEngine.playWoodTap(0, 0.42 + dieStrength * 0.36, 1.12 + dieStrength * 0.22);
+      },
+      (pinImpactSpeed) => {
+        voiceEngine.playRimPinLand(pinImpactSpeed);
       }
     );
   }, [handleRollDice]);
