@@ -192,6 +192,7 @@ export class LudoScene3D {
   private onRimDieClack: ((strength: number) => void) | null = null;
   private onBoardRotateChange: ((deg: number) => void) | null = null;
   private diceClickable = false;
+  private isDiceAnimating = false;
 
   // Playful board-rim tap vibration state (shudders board, ripples pins & hops resting dice without changing face!)
   private pointerDownTimeMs = 0;
@@ -225,22 +226,24 @@ export class LudoScene3D {
     maxTilt: number;
     yawJitter: number;
     strength: number;
+    firstBounceClacked: boolean;
   }[] = [0, 1].map(() => ({
     active: false,
     delay: 0,
     elapsed: 0,
-    dur: 0.26,
+    dur: 0.36,
     startX: 0,
     startZ: 0,
     endX: 0,
     endZ: 0,
     baseY: BOARD_TOP_Y + 0.58,
-    peakH: 0.4,
+    peakH: 0.9,
     baseQuat: new THREE.Quaternion(),
     tiltAxis: new THREE.Vector3(1, 0, 0),
-    maxTilt: 0.3,
+    maxTilt: 0.42,
     yawJitter: 0,
-    strength: 0.6,
+    strength: 0.7,
+    firstBounceClacked: false,
   }));
 
   // Tactile human die grab & swipe-velocity throw state
@@ -1521,6 +1524,8 @@ export class LudoScene3D {
 
     const qSpin = new THREE.Quaternion();
     let elapsed = 0;
+    this.isDiceAnimating = true;
+    for (const h of this.dieRimHops) h.active = false;
 
     return new Promise<void>((resolve) => {
       this.anims.push({
@@ -1577,6 +1582,7 @@ export class LudoScene3D {
               st.die.position.set(st.handPos.x, st.handPos.y + 0.35, st.handPos.z);
               st.die.scale.setScalar(baseScale);
             }
+            this.isDiceAnimating = false;
             resolve();
             return true;
           }
@@ -1606,6 +1612,7 @@ export class LudoScene3D {
   ): Promise<void> {
     if (this.dieObjs.length === 0 || values.length === 0) return Promise.resolve();
 
+    this.isDiceAnimating = true;
     this.dieReadyRingMesh.visible = false;
     this.dieSwipeGuideGroup.visible = false;
     for (const h of this.dieRimHops) h.active = false;
@@ -2212,8 +2219,12 @@ export class LudoScene3D {
               }
             }
             if (liftJobs.length > 0) {
-              Promise.all(liftJobs).then(() => resolve());
+              Promise.all(liftJobs).then(() => {
+                this.isDiceAnimating = false;
+                resolve();
+              });
             } else {
+              this.isDiceAnimating = false;
               resolve();
             }
             return true;
@@ -3488,7 +3499,7 @@ export class LudoScene3D {
     const cheb = Math.max(ax, az);
     if (this.boardType === 'octagon') {
       const octNorm = Math.max(cheb / 6.45, (ax + az) / 9.16);
-      return octNorm >= 0.78 && octNorm <= 1.20;
+      return octNorm >= 0.72 && octNorm <= 1.24;
     }
     if (this.boardType === 'classic_box') {
       return cheb >= 6.45 && cheb <= 8.45;
@@ -3542,8 +3553,8 @@ export class LudoScene3D {
       });
     }
 
-    // 4. Rattle-hop & tiny playful scoot on resting wooden dice (ALWAYS preserves exact top face value!)
-    if (!this.isHoldingDie && this.anims.length === 0) {
+    // 4. Lively 2-bounce rattle-hop & playful scoot on resting wooden dice (ALWAYS preserves exact top face value!)
+    if (!this.isHoldingDie && !this.isDiceAnimating) {
       this.dieObjs.forEach((die, idx) => {
         if (!die.visible || this.dieKickAnimating[idx]) return;
         const hop = this.dieRimHops[idx];
@@ -3554,14 +3565,14 @@ export class LudoScene3D {
         const dx = die.position.x - tapX;
         const dz = die.position.z - tapZ;
         const dist = Math.hypot(dx, dz);
-        const prox = THREE.MathUtils.clamp(1.18 - dist / 14.0, 0.28, 1.0);
+        const prox = THREE.MathUtils.clamp(1.20 - dist / 14.0, 0.34, 1.0);
         const inv = dist > 0.05 ? 1 / dist : 1;
         const nx = dist > 0.05 ? dx * inv : 0;
         const nz = dist > 0.05 ? dz * inv : 1;
 
-        const scootDist = 0.09 + prox * 0.24;
-        let endX = THREE.MathUtils.clamp(die.position.x + nx * scootDist + (Math.random() - 0.5) * 0.08, -4.35, 4.35);
-        let endZ = THREE.MathUtils.clamp(die.position.z + nz * scootDist + (Math.random() - 0.5) * 0.08, -4.35, 4.35);
+        const scootDist = 0.14 + prox * 0.32;
+        let endX = THREE.MathUtils.clamp(die.position.x + nx * scootDist + (Math.random() - 0.5) * 0.10, -4.35, 4.35);
+        let endZ = THREE.MathUtils.clamp(die.position.z + nz * scootDist + (Math.random() - 0.5) * 0.10, -4.35, 4.35);
 
         // Keep resting die safely clear of stationary pins and the sibling die
         for (const tv of this.tokenVisuals.values()) {
@@ -3588,7 +3599,7 @@ export class LudoScene3D {
         endX = THREE.MathUtils.clamp(endX, -4.35, 4.35);
         endZ = THREE.MathUtils.clamp(endZ, -4.35, 4.35);
 
-        const yawJitter = (Math.random() - 0.5) * 0.34 * prox;
+        const yawJitter = (Math.random() - 0.5) * 0.44 * prox;
         const yawQ = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), yawJitter);
         hop.baseQuat.copy(yawQ.multiply(die.quaternion.clone()));
         hop.tiltAxis.set(-nz + (Math.random() - 0.5) * 0.4, 0, nx + (Math.random() - 0.5) * 0.4).normalize();
@@ -3597,13 +3608,14 @@ export class LudoScene3D {
         hop.endX = endX;
         hop.endZ = endZ;
         hop.baseY = BOARD_TOP_Y + 0.58;
-        hop.peakH = 0.28 + prox * 0.58 + Math.random() * 0.12;
-        hop.maxTilt = (0.20 + prox * 0.28) * (Math.random() > 0.5 ? 1 : -1);
+        hop.peakH = 0.62 + prox * 0.96 + Math.random() * 0.16;
+        hop.maxTilt = (0.30 + prox * 0.34) * (Math.random() > 0.5 ? 1 : -1);
         hop.yawJitter = yawJitter;
-        hop.delay = dist * 0.017;
+        hop.delay = dist * 0.015;
         hop.elapsed = 0;
-        hop.dur = 0.24 + prox * 0.11;
+        hop.dur = 0.36 + prox * 0.12;
         hop.strength = prox;
+        hop.firstBounceClacked = false;
         hop.active = true;
       });
     }
@@ -3695,7 +3707,7 @@ export class LudoScene3D {
       const hop = this.dieRimHops[idx];
       if (!hop.active) continue;
       const die = this.dieObjs[idx];
-      if (!die || !die.visible || this.isHoldingDie || this.anims.length > 0) {
+      if (!die || !die.visible || this.isHoldingDie || this.isDiceAnimating || this.dieKickAnimating[idx]) {
         hop.active = false;
         continue;
       }
@@ -3706,13 +3718,29 @@ export class LudoScene3D {
       hop.elapsed += dt;
       const u = Math.min(1, hop.elapsed / hop.dur);
       const easeX = 1 - Math.pow(1 - u, 2.2);
-      const y = hop.baseY + 4 * hop.peakH * u * (1 - u);
+
+      // Lively 2-bounce wooden rattle arc: big main hop (0..0.72) + cute mini rebound (0.72..1.0)!
+      let yOffset = 0;
+      let tiltAngle = 0;
+      if (u < 0.72) {
+        const s = u / 0.72;
+        yOffset = 4 * hop.peakH * s * (1 - s);
+        tiltAngle = Math.sin(s * Math.PI * 1.5) * hop.maxTilt;
+      } else {
+        if (!hop.firstBounceClacked) {
+          hop.firstBounceClacked = true;
+          this.onRimDieClack?.(hop.strength);
+        }
+        const s = (u - 0.72) / 0.28;
+        yOffset = 4 * (hop.peakH * 0.24) * s * (1 - s);
+        tiltAngle = -Math.sin(s * Math.PI) * hop.maxTilt * 0.35;
+      }
+
       die.position.set(
         THREE.MathUtils.lerp(hop.startX, hop.endX, easeX),
-        y,
+        hop.baseY + yOffset,
         THREE.MathUtils.lerp(hop.startZ, hop.endZ, easeX)
       );
-      const tiltAngle = Math.sin(u * Math.PI * 2.0) * (1 - u * 0.3) * hop.maxTilt;
       const qTilt = new THREE.Quaternion().setFromAxisAngle(hop.tiltAxis, tiltAngle);
       die.quaternion.copy(qTilt.multiply(hop.baseQuat.clone()));
 
@@ -3720,7 +3748,7 @@ export class LudoScene3D {
         hop.active = false;
         die.position.set(hop.endX, hop.baseY, hop.endZ);
         die.quaternion.copy(hop.baseQuat);
-        this.onRimDieClack?.(hop.strength);
+        this.onRimDieClack?.(hop.strength * 0.55);
       }
     }
 
@@ -3842,7 +3870,7 @@ export class LudoScene3D {
     }
 
     // Inviting warm pulsing halo under the waiting die(s) when a human player can grab & swipe to roll
-    if (!this.lobbyOrbit && this.diceClickable && !this.isHoldingDie && this.anims.length === 0) {
+    if (!this.lobbyOrbit && this.diceClickable && !this.isHoldingDie && !this.isDiceAnimating) {
       const visibleDice = this.dieObjs.filter((d) => d.visible);
       if (visibleDice.length > 0) {
         let cx = 0;
