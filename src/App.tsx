@@ -368,7 +368,10 @@ export default function App() {
         sayLine(mover.seatIndex, moverChar.lines.deploy);
       }
 
-      // 1. Animate step-by-step hopping with synchronized landing wood-clack + cute character counting!
+      // 1. Animate step-by-step hopping:
+      //    - Steps onto & squishes any pin jumped over on intermediate cells!
+      //    - Fires physical body-contact knockback on the final hop BEFORE the two pins ever overlap!
+      let knockbackPromise: Promise<void> | null = null;
       await sc.animateTokenMove(
         move.tokenId,
         move.seatIndex,
@@ -380,12 +383,17 @@ export default function App() {
           onLand: (stepIdx) => {
             voiceEngine.playPinLand(stepIdx);
           },
+          onHeadStomp: (stompedCharId) => {
+            voiceEngine.playHeadStomp(stompedCharId);
+          },
           onCountCue: (stepIdx) => {
             if (!move.isDeploy) {
               const cnt = stepIdx + 1;
               setStepCount(cnt);
               voiceEngine.speakStepCount(mover.characterId, cnt, mult, 0.018);
-              sayLine(mover.seatIndex, `${COUNT_WORDS[(cnt - 1) % COUNT_WORDS.length]}`);
+              if (!knockbackPromise) {
+                sayLine(mover.seatIndex, `${COUNT_WORDS[(cnt - 1) % COUNT_WORDS.length]}`);
+              }
             }
           },
           onDieKick: () => {
@@ -394,17 +402,40 @@ export default function App() {
           onDieLift: (liftCharId, setDownDelay) => {
             voiceEngine.playDieLift(liftCharId, setDownDelay);
           },
-        }
+          onCaptureImpact: (impactDirX, impactDirZ) => {
+            if (move.capturedTokenIds.length === 0 || knockbackPromise) return;
+            voiceEngine.playKnockBounce();
+            voiceEngine.playVoice(mover.characterId, 'capture');
+            sayLine(mover.seatIndex, `💥 ${moverChar.lines.capture}`);
+
+            const firstVictimTok = tokensRef.current.find((t) => t.id === move.capturedTokenIds[0]);
+            if (firstVictimTok) {
+              const victimPlayer = playersRef.current.find((p) => p.seatIndex === firstVictimTok.seatIndex);
+              if (victimPlayer) {
+                setTimeout(() => {
+                  if (sid === sessionIdRef.current) {
+                    // Play victim's surprised voice WITHOUT overwriting the active mover's speech bubble!
+                    voiceEngine.playVoice(victimPlayer.characterId, 'captured');
+                  }
+                }, Math.round(220 / mult));
+              }
+            }
+
+            knockbackPromise = sc.animateKnockbackToHome(
+              move.capturedTokenIds,
+              mult,
+              () => voiceEngine.playHomeLand(),
+              { x: impactDirX, z: impactDirZ }
+            );
+          },
+        },
+        move.capturedTokenIds
       );
       if (sid !== sessionIdRef.current) return;
 
-      // Hold the final counted number briefly so it's easy to read & hear before the next beat
-      if (!move.isDeploy) {
-        const finalHoldMs =
-          move.capturedTokenIds.length > 0
-            ? Math.round(280 / Math.max(0.9, Math.min(1.3, mult)))
-            : Math.round(520 / Math.max(0.9, Math.min(1.3, mult)));
-        await sleep(finalHoldMs);
+      // Hold the final counted number briefly when no capture occurred (captures already hold during knockback flight!)
+      if (!move.isDeploy && move.capturedTokenIds.length === 0) {
+        await sleep(Math.round(520 / Math.max(0.9, Math.min(1.3, mult))));
         if (sid !== sessionIdRef.current) return;
       }
       setStepCount(null);
@@ -425,28 +456,14 @@ export default function App() {
       setTokens(nextTokens);
       tokensRef.current = nextTokens;
 
-      // 3. Collision knockback animation! Knocked pin(s) spin & fly back to waiting base!
+      // 3. Wait for the already-launched physical collision knockback flight to finish landing at home!
       if (move.capturedTokenIds.length > 0) {
-        voiceEngine.playKnockBounce();
-        voiceEngine.playVoice(mover.characterId, 'capture');
-        sayLine(mover.seatIndex, `💥 ${moverChar.lines.capture}`);
-
-        const firstVictimTok = tokensRef.current.find((t) => t.id === move.capturedTokenIds[0]);
-        if (firstVictimTok) {
-          const victimPlayer = playersRef.current.find((p) => p.seatIndex === firstVictimTok.seatIndex);
-          if (victimPlayer) {
-            setTimeout(() => {
-              if (sid === sessionIdRef.current) {
-                // Play victim's surprised voice WITHOUT overwriting the active mover's speech bubble!
-                voiceEngine.playVoice(victimPlayer.characterId, 'captured');
-              }
-            }, Math.round(240 / mult));
-          }
+        if (!knockbackPromise) {
+          knockbackPromise = sc.animateKnockbackToHome(move.capturedTokenIds, mult, () => {
+            voiceEngine.playHomeLand();
+          });
         }
-
-        await sc.animateKnockbackToHome(move.capturedTokenIds, mult, () => {
-          voiceEngine.playHomeLand();
-        });
+        await knockbackPromise;
         if (sid !== sessionIdRef.current) return;
       }
 
@@ -572,10 +589,10 @@ export default function App() {
     voiceEngine.playVoice(p.characterId, 'roll');
 
     await sc.animateDiceRoll(rolledValues, seat, mult, {
-      onBounce: (bounceIdx) => {
-        const intensities = [1.25, 0.85, 0.52];
-        const pitches = [0.94, 1.08, 1.22];
-        voiceEngine.playWoodTap(0, intensities[bounceIdx] ?? 0.6, pitches[bounceIdx] ?? 1.0);
+      onBounce: (bounceIdx, intensity) => {
+        const vol = intensity ?? Math.max(0.3, 1.25 - bounceIdx * 0.22);
+        const pitch = Math.min(1.42, 0.92 + bounceIdx * 0.11);
+        voiceEngine.playWoodTap(0, vol, pitch);
       },
       onPinDeflect: (hitCharId) => {
         voiceEngine.playPinDeflect(hitCharId);

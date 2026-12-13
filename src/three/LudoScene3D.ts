@@ -1388,14 +1388,15 @@ export class LudoScene3D {
 
   /**
    * Ultra-smooth physics-inspired 3D wooden dice throw (supports 1 die or 2 simultaneous dice!).
-   * Every throw randomizes angle, throw power/strength, loft arc, curve, bounce timings, and spin!
+   * Uses real gravity + restitution pre-simulated bounce segments so bounce count varies naturally
+   * (1–2 bounces on soft drops, 3–4 on normal tosses, 5–6 on high strong lobs!) with every throw.
    */
   public animateDiceRoll(
     values: number[],
     fromSeatIndex: number,
     speedMult = 1,
     callbacks?: {
-      onBounce?: (bounceIdx: number) => void;
+      onBounce?: (bounceIdx: number, intensity?: number) => void;
       onPinDeflect?: (charId: CharacterId) => void;
       onPinDodge?: () => void;
       onDiceCollide?: (strength: number) => void;
@@ -1416,8 +1417,8 @@ export class LudoScene3D {
     const dieMinDist = baseScale * 1.18; // Accurate 3D rigid collision diameter
 
     // Randomize this throw's base strength, loft arc style, and aim fan angle!
-    const basePower = 0.55 + Math.random() * 0.85; // 0.55 (soft toss) .. 1.40 (strong throw!)
-    const baseLoft = 0.65 + Math.random() * 0.85;  // 0.65 (low fast skim) .. 1.50 (high playful lob!)
+    const basePower = 0.50 + Math.random() * 0.95; // 0.50 (soft drop) .. 1.45 (strong throw!)
+    const baseLoft = 0.55 + Math.random() * 0.98;  // 0.55 (low skim) .. 1.53 (high bouncy lob!)
     const baseFanOffset = (Math.random() - 0.5) * 1.12; // ±32° random throw angle spread!
 
     let deflectSoundCount = 0;
@@ -1425,6 +1426,7 @@ export class LudoScene3D {
 
     const speedClamp = Math.max(0.85, Math.min(1.25, speedMult));
     const count = isDual ? 2 : 1;
+    const gravity = 29.0;
 
     const states = Array.from({ length: count }, (_, dIdx) => {
       const die = this.dieObjs[dIdx];
@@ -1432,18 +1434,18 @@ export class LudoScene3D {
 
       // Launch directly from the recalled die's exact current hand position (zero teleport!)
       const startX = die.position.x;
-      const startY = Math.max(restY + 1.4, die.position.y);
+      const startY = Math.max(restY + 1.25, die.position.y);
       const startZ = die.position.z;
 
       const toCenterAng = Math.atan2(-startZ, -startX);
       const distToCenter = Math.max(2.2, Math.hypot(startX, startZ));
 
-      // Per-die slight variation so dual dice have organic independent trajectories
-      const power = THREE.MathUtils.clamp(basePower + (isDual ? (Math.random() - 0.5) * 0.24 : 0), 0.50, 1.48);
-      const loft = THREE.MathUtils.clamp(baseLoft + (isDual ? (Math.random() - 0.5) * 0.26 : 0), 0.58, 1.58);
+      // Per-die slight variation so dual dice have organic independent trajectories & bounce counts
+      const power = THREE.MathUtils.clamp(basePower + (isDual ? (Math.random() - 0.5) * 0.26 : 0), 0.45, 1.50);
+      const loft = THREE.MathUtils.clamp(baseLoft + (isDual ? (Math.random() - 0.5) * 0.28 : 0), 0.50, 1.60);
       const spread = isDual ? (dIdx === 0 ? -0.14 : 0.14) + (Math.random() - 0.5) * 0.16 : 0;
       const throwAng = toCenterAng + baseFanOffset + spread;
-      const travelDist = distToCenter * (0.56 + power * 0.64);
+      const travelDist = distToCenter * (0.54 + power * 0.66);
 
       const endX = THREE.MathUtils.clamp(startX + Math.cos(throwAng) * travelDist, -3.95, 3.95);
       const endZ = THREE.MathUtils.clamp(startZ + Math.sin(throwAng) * travelDist, -3.95, 3.95);
@@ -1456,16 +1458,52 @@ export class LudoScene3D {
       const perpZ = dxBase / dLen;
       const curveAmt = (Math.random() - 0.5) * (0.65 + power * 0.55);
 
-      // Randomized bounce timings & heights driven by throw strength & loft!
-      const t1 = THREE.MathUtils.clamp(0.30 + loft * 0.095 + (Math.random() - 0.5) * 0.04, 0.28, 0.45);
-      const t2 = THREE.MathUtils.clamp(t1 + 0.23 + power * 0.05, t1 + 0.20, 0.75);
-      const t3 = THREE.MathUtils.clamp(t2 + 0.15 + power * 0.035, t2 + 0.13, 0.91);
-      const peakLift = 1.7 + loft * 2.1 + (dIdx * 0.24);
-      const bounce1H = 1.15 + loft * 0.85 + power * 0.40;
-      const bounce2H = bounce1H * (0.34 + Math.random() * 0.15);
-      const bounce3H = bounce2H * (0.24 + Math.random() * 0.14);
+      // Pre-simulate true gravity + restitution vertical bounces (naturally produces 1 to 6 bounces!)
+      const vy0 = (loft - 0.45) * 7.8 + (power - 0.6) * 2.2 + dIdx * 0.45;
+      const restitution = THREE.MathUtils.clamp(0.34 + power * 0.14 + loft * 0.10 + (Math.random() - 0.5) * 0.06, 0.34, 0.65);
+      const bounceSegs: { tStart: number; tEnd: number; yStart: number; vyStart: number }[] = [];
+      const bounceEvents: { tImpact: number; intensity: number; fired: boolean }[] = [];
 
-      const dur = (1.68 + power * 0.44 + loft * 0.12) / speedClamp;
+      const dt0 = (vy0 + Math.sqrt(Math.max(0.01, vy0 * vy0 + 2 * gravity * Math.max(0.05, startY - restY)))) / gravity;
+      bounceSegs.push({ tStart: 0, tEnd: dt0, yStart: startY, vyStart: vy0 });
+      let curT = dt0;
+      let vImpact = gravity * dt0 - vy0;
+
+      // First tabletop impact always happens at curT
+      bounceEvents.push({
+        tImpact: curT,
+        intensity: THREE.MathUtils.clamp(vImpact / 10.5, 0.38, 1.35),
+        fired: false,
+      });
+
+      // Subsequent physical bounces continue until rebound velocity drops below wooden settle threshold!
+      const minReboundVy = 1.45;
+      while (bounceSegs.length < 7) {
+        const vyNext = vImpact * restitution * (0.91 + Math.random() * 0.16);
+        if (vyNext < minReboundVy) break;
+        const dtB = (2 * vyNext) / gravity;
+        bounceSegs.push({ tStart: curT, tEnd: curT + dtB, yStart: restY, vyStart: vyNext });
+        curT += dtB;
+        vImpact = vyNext;
+        bounceEvents.push({
+          tImpact: curT,
+          intensity: THREE.MathUtils.clamp(vImpact / 10.5, 0.22, 1.15),
+          fired: false,
+        });
+      }
+
+      // Brief smooth tabletop slide-out tail after the final bounce
+      const rollTail = 0.16 + power * 0.18;
+      const rawTotalT = curT + rollTail;
+      // Normalize bounce times into [0..1] and compute silky playback duration
+      for (const seg of bounceSegs) {
+        seg.tStart /= rawTotalT;
+        seg.tEnd /= rawTotalT;
+      }
+      for (const ev of bounceEvents) {
+        ev.tImpact /= rawTotalT;
+      }
+      const dur = THREE.MathUtils.clamp(rawTotalT * 1.18, 1.35, 2.38) / speedClamp;
       const startDelay = dIdx * (0.04 + Math.random() * 0.045);
 
       const targetQ = getDieTargetQuaternion(values[dIdx]);
@@ -1490,15 +1528,11 @@ export class LudoScene3D {
         perpX,
         perpZ,
         curveAmt,
-        t1,
-        t2,
-        t3,
-        peakLift,
-        bounce1H,
-        bounce2H,
-        bounce3H,
+        bounceSegs,
+        bounceEvents,
+        rawTotalT,
         dur,
-        hPow: 1.75 + power * 0.45, // softer toss decelerates sooner; stronger toss rolls farther!
+        hPow: 1.70 + power * 0.48,
         targetQ,
         axisA,
         axisB,
@@ -1508,7 +1542,6 @@ export class LudoScene3D {
         elapsed: -startDelay,
         t: 0,
         done: false,
-        firedBounce: [false, false, false],
         midSparkFired: false,
         trailHistory: [] as { pos: THREE.Vector3; quat: THREE.Quaternion }[],
         deflectOffset: new THREE.Vector3(),
@@ -1533,7 +1566,7 @@ export class LudoScene3D {
           const safeDt = Math.max(dt, 0.001);
           if (dieCollideCooldown > 0) dieCollideCooldown = Math.max(0, dieCollideCooldown - dt);
 
-          // Step A: Advance each die's randomized base trajectory + deflection physics
+          // Step A: Advance each die's variable-bounce gravity trajectory + deflection physics
           for (const st of states) {
             if (st.done) continue;
             st.elapsed += dt;
@@ -1548,38 +1581,34 @@ export class LudoScene3D {
             const baseX = THREE.MathUtils.lerp(st.startX, st.endX, hEase) + st.perpX * curveArc;
             const baseZ = THREE.MathUtils.lerp(st.startZ, st.endZ, hEase) + st.perpZ * curveArc;
 
+            // Evaluate exact gravity parabola for whichever bounce segment we're currently in
             let baseY = restY;
-            if (t < st.t1) {
-              const p = t / st.t1;
-              baseY = restY + (1 - p) * (st.startY - restY) + 4 * p * (1 - p) * st.peakLift;
-              if (!st.midSparkFired && p > 0.45) {
-                st.midSparkFired = true;
-                this.spawnBurst(st.die.position.clone(), '#FFF4C2', 3);
+            for (let sIdx = 0; sIdx < st.bounceSegs.length; sIdx++) {
+              const seg = st.bounceSegs[sIdx];
+              if (t >= seg.tStart && t <= seg.tEnd) {
+                const uReal = (t - seg.tStart) * st.rawTotalT;
+                baseY = Math.max(restY, seg.yStart + seg.vyStart * uReal - 0.5 * gravity * uReal * uReal);
+                if (sIdx === 0 && !st.midSparkFired && t > seg.tEnd * 0.45) {
+                  st.midSparkFired = true;
+                  this.spawnBurst(st.die.position.clone(), '#FFF4C2', 3);
+                }
+                break;
               }
-            } else if (t < st.t2) {
-              if (!st.firedBounce[0]) {
-                st.firedBounce[0] = true;
-                callbacks?.onBounce?.(0);
-                this.spawnShockwave(new THREE.Vector3(st.currPos.x, BOARD_TOP_Y + 0.05, st.currPos.z), '#F2C97D');
-                this.spawnBurst(new THREE.Vector3(st.currPos.x, BOARD_TOP_Y + 0.25, st.currPos.z), '#FFE066', 8);
+            }
+
+            // Fire dynamic bounce clacks & sparks at each exact wood contact!
+            for (let bIdx = 0; bIdx < st.bounceEvents.length; bIdx++) {
+              const ev = st.bounceEvents[bIdx];
+              if (!ev.fired && t >= ev.tImpact) {
+                ev.fired = true;
+                callbacks?.onBounce?.(bIdx, ev.intensity);
+                if (ev.intensity >= 0.48) {
+                  this.spawnShockwave(new THREE.Vector3(st.currPos.x, BOARD_TOP_Y + 0.05, st.currPos.z), '#F2C97D');
+                }
+                if (bIdx === 0 && ev.intensity >= 0.65) {
+                  this.spawnBurst(new THREE.Vector3(st.currPos.x, BOARD_TOP_Y + 0.25, st.currPos.z), '#FFE066', 7);
+                }
               }
-              const p = (t - st.t1) / Math.max(0.01, st.t2 - st.t1);
-              baseY = restY + 4 * p * (1 - p) * st.bounce1H;
-            } else if (t < st.t3) {
-              if (!st.firedBounce[1]) {
-                st.firedBounce[1] = true;
-                callbacks?.onBounce?.(1);
-                this.spawnShockwave(new THREE.Vector3(st.currPos.x, BOARD_TOP_Y + 0.05, st.currPos.z), '#F2C97D');
-              }
-              const p = (t - st.t2) / Math.max(0.01, st.t3 - st.t2);
-              baseY = restY + 4 * p * (1 - p) * st.bounce2H;
-            } else {
-              if (!st.firedBounce[2]) {
-                st.firedBounce[2] = true;
-                callbacks?.onBounce?.(2);
-              }
-              const p = (t - st.t3) / Math.max(0.01, 1 - st.t3);
-              baseY = restY + 4 * p * (1 - p) * st.bounce3H;
             }
 
             // Integrate deflection velocity with friction & gravity
@@ -1803,7 +1832,11 @@ export class LudoScene3D {
               }
             });
 
-            const bDist = Math.min(Math.abs(t - st.t1), Math.abs(t - st.t2) * 1.4, Math.abs(t - st.t3) * 2.2);
+            let bDist = 1;
+            for (const ev of st.bounceEvents) {
+              const d = Math.abs(t - ev.tImpact) / Math.max(0.35, ev.intensity);
+              if (d < bDist) bDist = d;
+            }
             const impact = Math.max(0, 1 - bDist / 0.035);
             const sq = 1 - impact * 0.08;
             st.die.scale.set(baseScale / Math.sqrt(sq), baseScale * sq, baseScale / Math.sqrt(sq));
@@ -2298,10 +2331,44 @@ export class LudoScene3D {
     });
   }
 
+  /** Cute elastic head-squish bounce when another passing pin steps on this pin's head! */
+  private animateHeadStompSquish(victim: TokenVisual, speedMult: number) {
+    if (victim.isAnimating) return;
+    const dur = 0.36 / Math.max(0.85, Math.min(1.4, speedMult));
+    let elapsed = 0;
+    this.spawnBurst(
+      new THREE.Vector3(victim.basePos.x, BOARD_TOP_Y + 1.02, victim.basePos.z),
+      '#FFE066',
+      7
+    );
+    this.anims.push({
+      update: (dt) => {
+        if (victim.isAnimating) return true;
+        elapsed += dt;
+        const p = Math.min(1, elapsed / dur);
+        // Immediate flat squish -> elastic springy rebound back to 1.0!
+        const sy =
+          p < 0.25
+            ? THREE.MathUtils.lerp(1.0, 0.54, p / 0.25)
+            : 1.0 - Math.exp(-(p - 0.25) * 6.0) * 0.46 * Math.cos(((p - 0.25) / 0.75) * Math.PI * 2.2);
+        const safeSy = Math.max(0.5, sy);
+        const sxz = 1 / Math.sqrt(safeSy);
+        const sc = PIN_SCALE * victim.targetScale;
+        victim.model.scale.set(sc * sxz, sc * safeSy, sc * sxz);
+        if (p >= 1) {
+          victim.model.scale.setScalar(sc);
+          return true;
+        }
+        return false;
+      },
+    });
+  }
+
   /**
-   * Single continuous frame-accurate step-by-step hop animation.
-   * Fires `onLand` right at landing contact (with a tiny crisp landing beat before the next hop)
-   * and kicks any blocking wooden die cleanly out of the pin's path!
+   * Single continuous frame-accurate step-by-step hop animation:
+   * - Stepping over an occupied intermediate cell hops onto & squishes that pin's head!
+   * - Final-step capture triggers physical body-contact knockback BEFORE the two pins ever overlap!
+   * - Gently slides (or lifts) blocking dice without rotating them!
    */
   public async animateTokenMove(
     tokenId: string,
@@ -2315,19 +2382,40 @@ export class LudoScene3D {
       onLand?: (stepIdx: number) => void;
       onDieKick?: () => void;
       onDieLift?: (charId: CharacterId, setDownDelay: number) => void;
-    }
+      onHeadStomp?: (charId: CharacterId) => void;
+      onCaptureImpact?: (impactDirX: number, impactDirZ: number) => void;
+    },
+    captureTargetIds: string[] = []
   ): Promise<void> {
     const tv = this.tokenVisuals.get(tokenId);
     if (!tv || pathProgresses.length === 0) return;
     tv.isAnimating = true;
     tv.ringMesh.visible = false;
 
-    // Precompute exact world waypoints so transitions have zero frame-gap stutter
+    const captureSet = new Set(captureTargetIds);
+
+    // Precompute world waypoints AND detect intermediate occupied cells for cute head-stomp leaps!
     const waypoints: THREE.Vector3[] = [tv.root.position.clone()];
-    for (const nextP of pathProgresses) {
+    const stompedPinsPerStep: TokenVisual[][] = [];
+    for (let i = 0; i < pathProgresses.length; i++) {
+      const nextP = pathProgresses[i];
       const [nr, nc] = getTokenBoardRC(this.boardType, seatIndex, tokenIndex, nextP);
       const [nx, nz] = this.rcToXZ(nr, nc);
-      waypoints.push(new THREE.Vector3(nx, BOARD_TOP_Y + 0.025, nz));
+      const isIntermediate = i < pathProgresses.length - 1;
+
+      const occupying: TokenVisual[] = [];
+      if (isIntermediate) {
+        for (const other of this.tokenVisuals.values()) {
+          if (other.tokenId === tokenId || other.isAnimating || captureSet.has(other.tokenId)) continue;
+          if (Math.hypot(other.basePos.x - nx, other.basePos.z - nz) < 0.62) {
+            occupying.push(other);
+          }
+        }
+      }
+      stompedPinsPerStep.push(occupying);
+      // Land squarely on top of the occupying pin's head when jumping over it!
+      const wpY = occupying.length > 0 ? BOARD_TOP_Y + 1.06 : BOARD_TOP_Y + 0.025;
+      waypoints.push(new THREE.Vector3(nx, wpY, nz));
     }
 
     const longPaceBoost = pathProgresses.length >= 7 ? 0.82 : 1.0;
@@ -2335,30 +2423,73 @@ export class LudoScene3D {
     const hopDur = ((isDeploy ? 0.34 : 0.22) * longPaceBoost) / spd;
     const pauseDur = ((isDeploy ? 0.05 : 0.11) * longPaceBoost) / spd;
     const stepTotal = hopDur + pauseDur;
-    const arcH = isDeploy ? 2.15 : 0.82;
+    const baseArcH = isDeploy ? 2.15 : 0.82;
 
     await new Promise<void>((resolve) => {
       let stepIdx = 0;
       let stepElapsed = 0;
       let landFired = false;
+      let captureImpactFired = false;
+      let hitStopRemain = 0;
 
       this.anims.push({
         update: (dt) => {
+          // Crisp physical hit-stop pause on shoulder-tackle impact!
+          if (hitStopRemain > 0) {
+            hitStopRemain -= dt;
+            return false;
+          }
+
           stepElapsed += dt;
 
           const fromPos = waypoints[stepIdx];
           const toPos = waypoints[stepIdx + 1];
           const dx = toPos.x - fromPos.x;
           const dz = toPos.z - fromPos.z;
-          if (Math.hypot(dx, dz) > 0.05) {
+          const stepDist = Math.hypot(dx, dz);
+          if (stepDist > 0.05) {
             tv.model.rotation.y = Math.atan2(dx, dz);
           }
+
+          const isFinalCaptureStep = stepIdx === pathProgresses.length - 1 && captureTargetIds.length > 0;
+          const stompTargets = stompedPinsPerStep[stepIdx] ?? [];
+          const stepArcH = stompTargets.length > 0 ? Math.max(baseArcH, 1.15) : baseArcH;
 
           if (stepElapsed < hopDur) {
             const p = stepElapsed / hopDur;
             tv.root.position.x = THREE.MathUtils.lerp(fromPos.x, toPos.x, p);
             tv.root.position.z = THREE.MathUtils.lerp(fromPos.z, toPos.z, p);
-            tv.root.position.y = THREE.MathUtils.lerp(fromPos.y, toPos.y, p) + 4 * p * (1 - p) * arcH;
+            tv.root.position.y = THREE.MathUtils.lerp(fromPos.y, toPos.y, p) + 4 * p * (1 - p) * stepArcH;
+
+            // Physical body-to-body collision capture: blast the opponent BEFORE overlapping!
+            if (isFinalCaptureStep && !captureImpactFired) {
+              const pContact = THREE.MathUtils.clamp(1 - 0.78 / Math.max(0.85, stepDist), 0.28, 0.68);
+              // Lean eagerly forward like a playful body-check as we close in
+              tv.model.rotation.x = 0.28 * Math.min(1, p / Math.max(0.05, pContact));
+
+              if (p >= pContact) {
+                captureImpactFired = true;
+                const inv = stepDist > 0.01 ? 1 / stepDist : 1;
+                const dirX = stepDist > 0.01 ? dx * inv : 1;
+                const dirZ = stepDist > 0.01 ? dz * inv : 0;
+                // Spawn collision impact burst right at the physical boundary between the two pins!
+                const hitPoint = new THREE.Vector3(
+                  (tv.root.position.x + toPos.x) * 0.5,
+                  BOARD_TOP_Y + 0.55,
+                  (tv.root.position.z + toPos.z) * 0.5
+                );
+                this.spawnShockwave(new THREE.Vector3(hitPoint.x, BOARD_TOP_Y + 0.09, hitPoint.z), '#FF922B');
+                this.spawnBurst(hitPoint, '#FFE066', 14);
+                callbacks.onCaptureImpact?.(dirX, dirZ);
+                // Tiny 55ms physical impact hit-stop recoil on attacker!
+                hitStopRemain = 0.055;
+                tv.model.scale.set(PIN_SCALE * 1.14, PIN_SCALE * 0.84, PIN_SCALE * 1.14);
+                tv.model.rotation.x = -0.18;
+                return false;
+              }
+            } else {
+              tv.model.rotation.x *= Math.max(0, 1 - dt * 14);
+            }
 
             // Check if any wooden die is blocking this step's path or landing cell -> gently slide aside (or lift if boxed in!)
             for (let dIdx = 0; dIdx < this.dieObjs.length; dIdx++) {
@@ -2390,6 +2521,23 @@ export class LudoScene3D {
             if (!landFired) {
               landFired = true;
               tv.root.position.copy(toPos);
+              tv.model.rotation.x = 0;
+
+              // Safety fallback if capture didn't fire mid-hop (e.g. very short distance)
+              if (isFinalCaptureStep && !captureImpactFired) {
+                captureImpactFired = true;
+                const inv = stepDist > 0.01 ? 1 / stepDist : 1;
+                callbacks.onCaptureImpact?.(stepDist > 0.01 ? dx * inv : 1, stepDist > 0.01 ? dz * inv : 0);
+              }
+
+              // Head-stomp feedback when landing on top of another pin's head!
+              if (stompTargets.length > 0) {
+                stompTargets.forEach((stomped) => this.animateHeadStompSquish(stomped, speedMult));
+                callbacks.onHeadStomp?.(stompTargets[0].characterId);
+              } else {
+                callbacks.onLand?.(stepIdx);
+              }
+
               // Safety check: if a die is still overlapping this landed cell, slide or lift it cleanly out without rotating!
               for (let dIdx = 0; dIdx < this.dieObjs.length; dIdx++) {
                 const die = this.dieObjs[dIdx];
@@ -2409,8 +2557,7 @@ export class LudoScene3D {
                   );
                 }
               }
-              // Fire landing wood clack AND voice count locked to exact landing contact!
-              callbacks.onLand?.(stepIdx);
+              // Fire voice count locked to exact landing contact!
               callbacks.onCountCue?.(stepIdx);
             }
             // Brief crisp landing squash & recovery before next hop
@@ -2434,7 +2581,7 @@ export class LudoScene3D {
               tv.dodgeJumpY = 0;
               tv.dodgeJumpVel = 0;
               tv.root.position.copy(dest);
-              tv.model.rotation.y = tv.facingYaw;
+              tv.model.rotation.set(0, tv.facingYaw, 0);
               tv.model.scale.setScalar(PIN_SCALE);
               resolve();
               return true;
@@ -2449,16 +2596,20 @@ export class LudoScene3D {
   }
 
   /**
-   * Dramatic & adorable knockback animation when two pins collide!
-   * The knocked pin gets bumped up, tumbles spinning through the air in a high arc,
-   * and lands with a cute double-bounce back inside its home waiting spot!
+   * Dramatic physical collision knockback animation!
+   * Blasts the knocked pin immediately outward along `impactDir` (away from the colliding attacker)
+   * while tumbling through the air in a high arc back into its corner waiting base!
    */
   public animateKnockbackToHome(
     tokenIds: string[],
     speedMult: number,
-    onLand?: () => void
+    onLand?: () => void,
+    impactDir?: { x: number; z: number }
   ): Promise<void> {
     if (tokenIds.length === 0) return Promise.resolve();
+
+    const impX = impactDir?.x ?? 0;
+    const impZ = impactDir?.z ?? 0;
 
     return Promise.all(
       tokenIds.map((tid) => {
@@ -2473,7 +2624,7 @@ export class LudoScene3D {
         const homePos = new THREE.Vector3(hx, BOARD_TOP_Y + 0.045, hz);
 
         // Spawn impact shockwave & colorful sparkles at collision point!
-        this.spawnBurst(startPos.clone().add(new THREE.Vector3(0, 0.5, 0)), spec.teamColors[tv.seatIndex].hex, 20);
+        this.spawnBurst(startPos.clone().add(new THREE.Vector3(0, 0.5, 0)), spec.teamColors[tv.seatIndex].hex, 18);
         this.spawnShockwave(startPos.clone().add(new THREE.Vector3(0, 0.08, 0)), spec.teamColors[tv.seatIndex].hex);
 
         return new Promise<void>((resolve) => {
@@ -2488,15 +2639,16 @@ export class LudoScene3D {
               t += dt;
               if (t < flyDur) {
                 const p = t / flyDur;
-                // Slightly curved lateral knockback path
-                tv.root.position.x = THREE.MathUtils.lerp(startPos.x, homePos.x, p);
-                tv.root.position.z = THREE.MathUtils.lerp(startPos.z, homePos.z, p);
+                // Initial physical collision impulse shoots the victim outward along impactDir before curving home!
+                const punch = Math.sin(p * Math.PI) * (1 - p) * 2.8;
+                tv.root.position.x = THREE.MathUtils.lerp(startPos.x, homePos.x, p) + impX * punch;
+                tv.root.position.z = THREE.MathUtils.lerp(startPos.z, homePos.z, p) + impZ * punch;
                 tv.root.position.y =
-                  THREE.MathUtils.lerp(startPos.y, homePos.y, p) + Math.sin(p * Math.PI) * 4.4;
+                  THREE.MathUtils.lerp(startPos.y, homePos.y, p) + Math.sin(p * Math.PI) * 4.5;
 
-                // Hilarious cartoon pin tumbling spin!
-                tv.model.rotation.x = p * Math.PI * 4;
-                tv.model.rotation.z = p * Math.PI * 2;
+                // Hilarious cartoon pin tumbling spin driven by collision impact!
+                tv.model.rotation.x = p * Math.PI * 4.5;
+                tv.model.rotation.z = p * Math.PI * 2.5;
                 tv.model.rotation.y = p * Math.PI * 3;
               } else {
                 if (!landed) {

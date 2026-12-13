@@ -505,6 +505,29 @@ class CuteVoiceEngine {
     this.playTone(620, 0, 0.065, 'sine', 0.09, 920);
   }
 
+  /** Cute squishy "poyon!" sound + tiny squeak when a passing pin steps on another pin's head! */
+  public playHeadStomp(charId?: CharacterId) {
+    this.playTone(540, 0, 0.085, 'sine', 0.18, 240);
+    this.playTone(250, 0.075, 0.11, 'sine', 0.15, 660);
+    if (charId) {
+      const baseMap: Record<CharacterId, number> = {
+        dog: 560, cat: 720, rabbit: 900, frog: 460,
+        ghost: 660, bear: 380, chick: 990, panda: 520,
+      };
+      const b = baseMap[charId];
+      this.playFormant({
+        delay: 0.015,
+        dur: 0.10,
+        fStart: b * 1.18,
+        fMid: b * 0.85,
+        fEnd: b * 1.28,
+        vStart: 'u',
+        vEnd: 'e',
+        vol: 0.42,
+      });
+    }
+  }
+
   /** Crisp playful zip/whoosh as resting dice fly from the board into the active roller's hands */
   public playDiceRecall() {
     this.playTone(320, 0, 0.16, 'sine', 0.11, 780);
