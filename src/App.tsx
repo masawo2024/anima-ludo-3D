@@ -644,9 +644,9 @@ export default function App() {
       mult,
       {
         onBounce: (bounceIdx, intensity) => {
-          const vol = intensity ?? Math.max(0.3, 1.25 - bounceIdx * 0.22);
-          const pitch = Math.min(1.42, 0.92 + bounceIdx * 0.11);
-          voiceEngine.playWoodTap(0, vol, pitch);
+          const vol = intensity ?? Math.max(0.32, 1.15 - bounceIdx * 0.18);
+          const pitch = Math.min(1.22, 0.92 + bounceIdx * 0.06 + (Math.random() - 0.5) * 0.06);
+          voiceEngine.playWoodBoardKnock(0, vol, pitch);
         },
         onPinDeflect: (hitCharId) => {
           voiceEngine.playPinDeflect(hitCharId);
@@ -713,14 +713,14 @@ export default function App() {
       handleRollDice(swipe);
     });
     sceneRef.current?.setOnDieGrab(() => {
-      voiceEngine.playWoodTap(0, 0.36, 1.38);
+      voiceEngine.playWoodBoardKnock(0, 0.46, 1.12);
     });
     sceneRef.current?.setOnRimTap(
       (strength) => {
         voiceEngine.playBoardRimKnock(strength);
       },
       (dieStrength) => {
-        voiceEngine.playWoodTap(0, 0.42 + dieStrength * 0.36, 1.12 + dieStrength * 0.22);
+        voiceEngine.playWoodBoardKnock(0, 0.48 + dieStrength * 0.42, 0.96 + dieStrength * 0.14);
       },
       (pinImpactSpeed) => {
         voiceEngine.playRimPinLand(pinImpactSpeed);

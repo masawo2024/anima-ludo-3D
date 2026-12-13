@@ -294,9 +294,9 @@ class CuteVoiceEngine {
   }
 
   public playDiceRattle() {
-    // Initial wooden shake in hand before toss
-    this.playWoodTap(0.0, 0.72, 1.15);
-    this.playWoodTap(0.065, 0.85, 1.32);
+    // Initial resonant wooden shake in hand before toss
+    this.playWoodBoardKnock(0.0, 0.62, 1.08);
+    this.playWoodBoardKnock(0.068, 0.72, 1.18);
   }
 
   /**
@@ -354,10 +354,24 @@ class CuteVoiceEngine {
     });
   }
 
-  /** Pin lands on a board tile: bright high-pitched wooden clack rising subtly with each step */
+  /**
+   * Warm, resonant hollow wooden board knock ("kon!") combining carved wood body resonance
+   * with a crisp hardwood-on-hardwood attack — unified across rim taps, dice bounces, and pin landings!
+   */
+  public playWoodBoardKnock(delay = 0, strength = 1.0, pitchMult = 1.0) {
+    const s = Math.max(0.22, Math.min(1.3, strength));
+    const p = Math.max(0.75, Math.min(1.45, pitchMult));
+    // Resonant hollow wooden board body thump
+    this.playTone(235 * p, delay, 0.085, 'triangle', 0.28 * s, 132 * p);
+    this.playTone(510 * p, delay, 0.048, 'sine', 0.16 * s, 310 * p);
+    // Crisp wood-on-wood attack
+    this.playWoodTap(delay, 0.82 * s, 0.96 * p);
+  }
+
+  /** Pin lands on a board tile while moving: warm resonant wood knock rising subtly with each step */
   public playPinLand(stepIdx: number) {
-    const pitchBoost = 1.04 + Math.min(stepIdx, 6) * 0.045;
-    this.playWoodTap(0, 1.1, pitchBoost);
+    const pitchBoost = 0.98 + Math.min(stepIdx, 6) * 0.032 + (Math.random() - 0.5) * 0.04;
+    this.playWoodBoardKnock(0, 0.96, pitchBoost);
   }
 
   /**
@@ -472,8 +486,7 @@ class CuteVoiceEngine {
   }
 
   public playHomeLand() {
-    this.playWoodTap(0, 0.95, 1.05);
-    this.playTone(320, 0.02, 0.09, 'sine', 0.14, 420);
+    this.playWoodBoardKnock(0, 0.92, 1.02 + (Math.random() - 0.5) * 0.08);
   }
 
   /** Crisp wood-on-wood bounce + tiny playful boing when a pin deflects a rolling die! */
@@ -536,13 +549,13 @@ class CuteVoiceEngine {
 
   /** Gentle wooden nudge/slide sound when a moving pin slides a blocking die aside without flipping it */
   public playDieKick() {
-    this.playWoodTap(0, 0.72, 1.06);
-    this.playConsonantPuff(0.015, 1150, 0.085, 0.14);
+    this.playWoodBoardKnock(0, 0.68, 1.04);
+    this.playConsonantPuff(0.015, 1150, 0.085, 0.12);
   }
 
   /** Cute "yoisho!" lift & gentle wooden set-down sound when a pin lifts a trapped die to an open spot */
   public playDieLift(charId?: CharacterId, setDownDelay = 0.34) {
-    this.playWoodTap(0, 0.65, 1.15);
+    this.playWoodBoardKnock(0, 0.60, 1.08);
     this.playTone(390, 0.01, 0.14, 'sine', 0.14, 720);
     if (charId) {
       const baseMap: Record<CharacterId, number> = {
@@ -561,36 +574,28 @@ class CuteVoiceEngine {
         vol: 0.42,
       });
     }
-    // Gentle wooden set-down tap as the die lands cleanly on the open space
-    this.playWoodTap(setDownDelay, 0.78, 1.05);
+    // Warm wooden set-down knock as the die lands cleanly on the open space
+    this.playWoodBoardKnock(setDownDelay, 0.80, 1.0);
   }
 
-  /** Crisp high-pitched hardwood-on-hardwood clack ("kachi!") when two wooden dice collide mid-roll! */
+  /** Crisp wooden knock when two wooden dice collide mid-roll! */
   public playDiceCollide(strength = 1.0) {
     const s = Math.max(0.5, Math.min(1.4, strength));
-    this.playWoodTap(0, 1.3 * s, 1.48);
-    this.playTone(2350, 0, 0.028, 'triangle', 0.24 * s, 1820);
-    this.playTone(3950, 0.004, 0.018, 'sine', 0.16 * s, 3200);
+    this.playWoodBoardKnock(0, 0.95 * s, 1.18 + Math.random() * 0.10);
   }
 
   /** Warm resonant hollow wooden board rim knock ("kon!") when tapping the board edge */
   public playBoardRimKnock(strength = 1.0) {
-    const s = Math.max(0.5, Math.min(1.25, strength));
     const jitter = 0.92 + Math.random() * 0.16;
-    // Resonant hollow wooden board body thump
-    this.playTone(235 * jitter, 0, 0.085, 'triangle', 0.28 * s, 132 * jitter);
-    this.playTone(510 * jitter, 0, 0.048, 'sine', 0.16 * s, 310 * jitter);
-    // Crisp fingertip-on-wood attack (piece landing clacks are triggered physically as pins & dice land!)
-    this.playWoodTap(0, 0.82 * s, 0.96 * jitter);
+    this.playWoodBoardKnock(0, strength, jitter);
   }
 
-  /** Crisp high hardwood clack ("kotsu!") synced to each rim-hopped pin landing back on the wooden board */
+  /** Warm resonant wood knock synced to each rim-hopped pin landing back on the wooden board */
   public playRimPinLand(impactSpeed = 5.0) {
-    const norm = Math.max(0.18, Math.min(1.0, (impactSpeed - 1.2) / 7.5));
-    const pitch = 1.32 + Math.random() * 0.34;
-    const vol = (0.28 + norm * 0.62);
-    this.playWoodTap(0, vol, pitch);
-    this.playTone(1750 * (0.94 + Math.random() * 0.12), 0, 0.022, 'triangle', 0.12 * norm, 1280);
+    const norm = Math.max(0.24, Math.min(1.0, (impactSpeed - 1.2) / 7.2));
+    const pitch = 0.96 + Math.random() * 0.18;
+    const strength = 0.36 + norm * 0.62;
+    this.playWoodBoardKnock(0, strength, pitch);
   }
 
   public playWinFanfare() {
