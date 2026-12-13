@@ -216,6 +216,7 @@ export default function App() {
   } | null>(null);
   const [followPlayerView, setFollowPlayerView] = useState(true);
   const [boardRotationDeg, setBoardRotationDeg] = useState(0);
+  const [showExitConfirm, setShowExitConfirm] = useState(false);
   const [installPromptEvent, setInstallPromptEvent] = useState<{
     prompt: () => Promise<void>;
     userChoice: Promise<{ outcome: 'accepted' | 'dismissed' }>;
@@ -223,6 +224,12 @@ export default function App() {
 
   // Refs to avoid stale closures inside async turn animations
   const sessionIdRef = useRef(0);
+  const exitGuardPushedRef = useRef(false);
+  const allowRealExitRef = useRef(false);
+  const showExitConfirmRef = useRef(showExitConfirm);
+  showExitConfirmRef.current = showExitConfirm;
+  const hasActiveGameRef = useRef(hasActiveGame);
+  hasActiveGameRef.current = hasActiveGame;
   const tokensRef = useRef(tokens);
   tokensRef.current = tokens;
   const playersRef = useRef(players);
@@ -326,6 +333,88 @@ export default function App() {
       window.removeEventListener('keydown', unlock);
     };
   }, []);
+
+  // Mobile/Tablet Back-Button & Browser Back Guard ("ほんとうにおわっていい？")
+  useEffect(() => {
+    try {
+      const currState = window.history.state as Record<string, unknown> | null;
+      if (currState?.animaludoExitGuard) {
+        exitGuardPushedRef.current = true;
+      } else {
+        window.history.replaceState(
+          { ...(currState ?? {}), animaludoBase: true },
+          '',
+          window.location.href
+        );
+      }
+    } catch {
+      // Ignore history API restrictions
+    }
+
+    // Arm the history guard on genuine user gesture (required by Chrome/Android Back-Button Intervention!)
+    const armExitGuard = () => {
+      if (exitGuardPushedRef.current || showExitConfirmRef.current || allowRealExitRef.current) return;
+      try {
+        window.history.pushState({ animaludoExitGuard: true }, '', window.location.href);
+        exitGuardPushedRef.current = true;
+      } catch {
+        // Ignore history API restrictions
+      }
+    };
+
+    const onPopState = () => {
+      if (allowRealExitRef.current) return;
+      if (exitGuardPushedRef.current) {
+        exitGuardPushedRef.current = false;
+        setShowExitConfirm(true);
+        voiceEngine.playStepHop(2);
+      }
+    };
+
+    const onBeforeUnload = (e: BeforeUnloadEvent) => {
+      if (!allowRealExitRef.current && hasActiveGameRef.current) {
+        e.preventDefault();
+        e.returnValue = '';
+      }
+    };
+
+    window.addEventListener('pointerdown', armExitGuard, { passive: true });
+    window.addEventListener('keydown', armExitGuard, { passive: true });
+    window.addEventListener('popstate', onPopState);
+    window.addEventListener('beforeunload', onBeforeUnload);
+    return () => {
+      window.removeEventListener('pointerdown', armExitGuard);
+      window.removeEventListener('keydown', armExitGuard);
+      window.removeEventListener('popstate', onPopState);
+      window.removeEventListener('beforeunload', onBeforeUnload);
+    };
+  }, []);
+
+  const handleCancelExit = () => {
+    setShowExitConfirm(false);
+    // Re-arm inside this click gesture so the next back press is caught again!
+    if (!exitGuardPushedRef.current && !allowRealExitRef.current) {
+      try {
+        window.history.pushState({ animaludoExitGuard: true }, '', window.location.href);
+        exitGuardPushedRef.current = true;
+      } catch {
+        // Ignore
+      }
+    }
+  };
+
+  const handleConfirmExit = () => {
+    allowRealExitRef.current = true;
+    setShowExitConfirm(false);
+    window.history.back();
+    setTimeout(() => {
+      try {
+        window.close();
+      } catch {
+        // Ignore if browser disallows window.close()
+      }
+    }, 180);
+  };
 
   // Initialize Three.js 3D scene and load Blender GLB models
   useEffect(() => {
@@ -2801,6 +2890,125 @@ export default function App() {
                 >
                   <Home size={16} />
                   設定・キャラ変更
+                </button>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
+
+      {/* ================================================================= */}
+      {/* BACK-BUTTON EXIT CONFIRMATION MODAL ("ほんとうにおわっていい？")  */}
+      {/* ================================================================= */}
+      {showExitConfirm && (() => {
+        const mascotId: CharacterId = currentPlayer?.characterId ?? 'cat';
+        const mascotPortrait = portraits.right[mascotId];
+        return (
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="exit-confirm-title"
+            onClick={handleCancelExit}
+            style={{
+              position: 'absolute',
+              inset: 0,
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              background: 'rgba(46, 30, 16, 0.56)',
+              backdropFilter: 'blur(3px)',
+              padding: 18,
+              zIndex: 60,
+            }}
+          >
+            <div
+              className="wood-panel animate-pop-in"
+              onClick={(e) => e.stopPropagation()}
+              style={{
+                width: '100%',
+                maxWidth: 340,
+                borderRadius: 26,
+                padding: '22px 22px 20px',
+                textAlign: 'center',
+              }}
+            >
+              <div
+                style={{
+                  width: 78,
+                  height: 78,
+                  margin: '0 auto 10px',
+                  borderRadius: 999,
+                  background: '#FFF5E1',
+                  border: '3px solid #E2BA7B',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  overflow: 'hidden',
+                }}
+              >
+                {mascotPortrait ? (
+                  <img
+                    src={mascotPortrait}
+                    alt="確認キャラクター"
+                    style={{ width: '106%', height: '106%', objectFit: 'contain' }}
+                  />
+                ) : (
+                  <span style={{ fontSize: 40 }}>{getCharacter(mascotId).emoji}</span>
+                )}
+              </div>
+              <h2
+                id="exit-confirm-title"
+                style={{
+                  margin: '0 0 6px',
+                  fontSize: 20,
+                  fontWeight: 900,
+                  color: '#3E2A1B',
+                }}
+              >
+                ほんとうにおわっていい？
+              </h2>
+              <p
+                style={{
+                  margin: '0 0 18px',
+                  fontSize: 12.5,
+                  fontWeight: 700,
+                  color: '#7A5E43',
+                  lineHeight: 1.5,
+                }}
+              >
+                {hasActiveGame
+                  ? 'いま遊んでいるとちゅうのゲームはリセットされちゃうよ！'
+                  : 'あにまるどうをしゅうりょうするよ。'}
+              </p>
+              <div style={{ display: 'flex', gap: 10, justifyContent: 'center' }}>
+                <button
+                  onClick={handleCancelExit}
+                  className="wood-btn"
+                  style={{
+                    flex: 1,
+                    padding: '12px 14px',
+                    borderRadius: 15,
+                    fontSize: 14.5,
+                    fontWeight: 900,
+                  }}
+                >
+                  つづける
+                </button>
+                <button
+                  onClick={handleConfirmExit}
+                  className="pill-btn"
+                  style={{
+                    flex: 1,
+                    padding: '12px 14px',
+                    borderRadius: 15,
+                    fontSize: 14,
+                    fontWeight: 900,
+                    color: '#B42318',
+                    borderColor: '#E8B4AE',
+                    background: '#FFF5F4',
+                  }}
+                >
+                  おわる
                 </button>
               </div>
             </div>
