@@ -64,7 +64,7 @@ export const CHARACTERS: CharacterDef[] = [
     name: 'またろう',
     species: 'スコティッシュフォールド',
     emoji: '🐱',
-    modelUrl: './models/cat.glb',
+    modelUrl: './models/cat.glb?v=2',
     accentHex: '#6B5F55',
     softHex: '#F5F2EE',
     lines: {
