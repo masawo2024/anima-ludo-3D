@@ -539,7 +539,8 @@ button {
     border-radius: 20px;
   }
   .roller-spotlight.is-rolling .roller-spotlight-inner {
-    padding: 9px 11px;
+    gap: 14px;
+    padding: 9px 12px;
     border-radius: 22px;
   }
   .roller-portrait-box {

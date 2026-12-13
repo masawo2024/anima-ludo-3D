@@ -185,7 +185,6 @@ export class LudoScene3D {
   private camPosCurr = new THREE.Vector3(0, 15.1, 11.4);
   private camLookTarget = new THREE.Vector3(0, 0.2, 0);
   private camLookCurr = new THREE.Vector3(0, 0.2, 0);
-  private activeSpotlightAvoid: { slot: number; isRolling: boolean } | null = null;
 
   // Touch & pointer gesture state (Mobile/Tablet: 1-finger = pan board, 2-finger = rotate & pinch zoom)
   private activePointers = new Map<number, { x: number; y: number }>();
@@ -281,8 +280,9 @@ export class LudoScene3D {
   private getAspectDistScale(): number {
     const aspect = this.camera.aspect || 1;
     if (aspect < 1.02) {
-      // Exact projective fit (~94% of viewport width) so all 4 outer board edges stay 100% visible on phones & portrait tablets
-      return Math.min(2.35, 1.03 / Math.max(0.42, aspect));
+      // Exact projective fit (~94% of viewport width) so all 4 outer board edges stay 100% visible
+      // while remaining centered cleanly between the top/bottom spotlight cards!
+      return Math.min(2.35, Math.max(1.06, 1.03 / Math.max(0.42, aspect)));
     }
     return 0.96;
   }
@@ -324,29 +324,10 @@ export class LudoScene3D {
     // Perspective centering shift so near & far board edges stay evenly framed at any tilt angle
     const centerShift = leanHoriz * (0.09 + 0.04 * sinT);
 
-    // Automatically shift the 3D board into open vertical/horizontal screen margin away from the active spotlight card!
-    let avoidUp = 0;
-    let avoidRight = 0;
-    if (this.activeSpotlightAvoid) {
-      const { slot, isRolling } = this.activeSpotlightAvoid;
-      const aspect = this.camera.aspect || 1;
-      const isTopCard = slot === 0 || slot === 1;
-      const isLeftCard = slot === 0 || slot === 3;
-      if (aspect < 1.05) {
-        // Portrait phone / portrait tablet: center board cleanly in the open vertical zone between spotlight card and 3-button dock
-        // so even the expanded rolling character card has ZERO overlap with the 3D board!
-        const vShift = THREE.MathUtils.clamp((1.05 - aspect) * 5.2, 1.55, 3.15) + (isRolling ? 0.30 : 0);
-        // Looking north (+up) shifts the board DOWN away from top cards; looking south (-up) shifts board UP away from bottom cards!
-        avoidUp = isTopCard ? vShift : -vShift;
-      } else if (aspect < 1.55) {
-        // Landscape tablet: shift board cleanly away from the left/right card side
-        const hShift = isRolling ? 1.45 : 0.95;
-        avoidRight = isLeftCard ? -hShift : hShift;
-      }
-    }
-
-    const totalUp = THREE.MathUtils.clamp(avoidUp + this.userPanUp, -6.8, 6.8);
-    const totalRight = THREE.MathUtils.clamp(avoidRight + this.userPanRight, -5.2, 5.2);
+    // Keep the 3D board stably centered on screen (never shift automatically on turn switches or expanded rolling character);
+    // only apply explicit manual pan offsets from the user's 1-finger swipe!
+    const totalUp = THREE.MathUtils.clamp(this.userPanUp, -6.8, 6.8);
+    const totalRight = THREE.MathUtils.clamp(this.userPanRight, -5.2, 5.2);
     this.camLookTarget.set(
       dirX * centerShift + up.x * totalUp + right.x * totalRight,
       0.2,
@@ -360,9 +341,9 @@ export class LudoScene3D {
     return { pos, up };
   }
 
-  /** Tell the camera which corner holds the active spotlight card so the board glides smoothly into open space */
-  public setSpotlightAvoidance(visualSeatSlot: number | null, isRolling = false) {
-    this.activeSpotlightAvoid = visualSeatSlot === null ? null : { slot: visualSeatSlot, isRolling };
+  /** Kept for API compatibility; board stays stably centered instead of auto-shifting away from spotlight cards */
+  public setSpotlightAvoidance(_visualSeatSlot: number | null, _isRolling = false) {
+    // Intentionally a no-op so the 3D board never shifts away from center when spotlight cards appear or expand
   }
 
   public setLobbyMode(enabled: boolean) {
