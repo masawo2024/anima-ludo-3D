@@ -5,6 +5,7 @@ import {
   Compass,
   Crown,
   Dices,
+  Download,
   FastForward,
   Flame,
   Home,
@@ -153,6 +154,10 @@ export default function App() {
   const [showAnglePopover, setShowAnglePopover] = useState(false);
   const [followPlayerView, setFollowPlayerView] = useState(true);
   const [boardRotationDeg, setBoardRotationDeg] = useState(0);
+  const [installPromptEvent, setInstallPromptEvent] = useState<{
+    prompt: () => Promise<void>;
+    userChoice: Promise<{ outcome: 'accepted' | 'dismissed' }>;
+  } | null>(null);
 
   // Refs to avoid stale closures inside async turn animations
   const sessionIdRef = useRef(0);
@@ -194,6 +199,35 @@ export default function App() {
   );
 
   const isTwoDiceActive = accelTurnThreshold > 0 && turnCount >= accelTurnThreshold;
+
+  // Listen for PWA installability (Android Chrome / Desktop Chrome / Edge)
+  useEffect(() => {
+    const onBeforeInstall = (e: Event) => {
+      e.preventDefault();
+      setInstallPromptEvent(
+        e as unknown as {
+          prompt: () => Promise<void>;
+          userChoice: Promise<{ outcome: 'accepted' | 'dismissed' }>;
+        }
+      );
+    };
+    const onInstalled = () => setInstallPromptEvent(null);
+    window.addEventListener('beforeinstallprompt', onBeforeInstall);
+    window.addEventListener('appinstalled', onInstalled);
+    return () => {
+      window.removeEventListener('beforeinstallprompt', onBeforeInstall);
+      window.removeEventListener('appinstalled', onInstalled);
+    };
+  }, []);
+
+  const handleInstallApp = async () => {
+    if (!installPromptEvent) return;
+    await installPromptEvent.prompt();
+    const res = await installPromptEvent.userChoice;
+    if (res.outcome === 'accepted') {
+      setInstallPromptEvent(null);
+    }
+  };
 
   // Preload & unlock Web Audio on first user gesture
   useEffect(() => {
@@ -944,14 +978,27 @@ export default function App() {
                 </p>
               </div>
 
-              <button
-                onClick={toggleMute}
-                className="pill-btn"
-                style={{ display: 'flex', alignItems: 'center', gap: 6, padding: '7px 12px', borderRadius: 12, fontSize: 12, fontWeight: 700 }}
-              >
-                {muted ? <VolumeX size={15} /> : <Volume2 size={15} />}
-                {muted ? '音声 OFF' : '音声 ON'}
-              </button>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                {installPromptEvent && (
+                  <button
+                    onClick={handleInstallApp}
+                    className="wood-btn"
+                    style={{ display: 'flex', alignItems: 'center', gap: 5, padding: '7px 12px', borderRadius: 12, fontSize: 12, fontWeight: 800 }}
+                    title="ホーム画面にアプリとして追加（フルスクリーン・オフライン対応）"
+                  >
+                    <Download size={15} />
+                    アプリを入れる
+                  </button>
+                )}
+                <button
+                  onClick={toggleMute}
+                  className="pill-btn"
+                  style={{ display: 'flex', alignItems: 'center', gap: 6, padding: '7px 12px', borderRadius: 12, fontSize: 12, fontWeight: 700 }}
+                >
+                  {muted ? <VolumeX size={15} /> : <Volume2 size={15} />}
+                  {muted ? '音声 OFF' : '音声 ON'}
+                </button>
+              </div>
             </div>
 
             {/* Board Type Selector (3 Wooden Boards — Octagon Default!) */}
