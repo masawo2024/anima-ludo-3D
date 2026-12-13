@@ -277,12 +277,12 @@ export class LudoScene3D {
     }
   }
 
-  /** Camera distance multiplier so the 3D board fills portrait smartphones & tablets as large as possible! */
+  /** Camera distance multiplier so the 3D board fills portrait smartphones & tablets as large as possible without clipping edges! */
   private getAspectDistScale(): number {
     const aspect = this.camera.aspect || 1;
     if (aspect < 1.02) {
-      // Maximize board width cleanly edge-to-edge (~95% of viewport width) on phones & portrait tablets
-      return Math.min(1.74, 0.96 / Math.max(0.50, aspect));
+      // Exact projective fit (~94% of viewport width) so all 4 outer board edges stay 100% visible on phones & portrait tablets
+      return Math.min(2.35, 1.03 / Math.max(0.42, aspect));
     }
     return 0.96;
   }
@@ -333,9 +333,9 @@ export class LudoScene3D {
       const isTopCard = slot === 0 || slot === 1;
       const isLeftCard = slot === 0 || slot === 3;
       if (aspect < 1.05) {
-        // Portrait phone / portrait tablet: push board cleanly into the open upper or lower table area
+        // Portrait phone / portrait tablet: center board cleanly in the open vertical zone between spotlight card and 3-button dock
         // so even the expanded rolling character card has ZERO overlap with the 3D board!
-        const vShift = THREE.MathUtils.clamp((1.06 - aspect) * 6.8, 1.85, 3.95) + (isRolling ? 0.35 : 0);
+        const vShift = THREE.MathUtils.clamp((1.05 - aspect) * 5.2, 1.55, 3.15) + (isRolling ? 0.30 : 0);
         // Looking north (+up) shifts the board DOWN away from top cards; looking south (-up) shifts board UP away from bottom cards!
         avoidUp = isTopCard ? vShift : -vShift;
       } else if (aspect < 1.55) {
