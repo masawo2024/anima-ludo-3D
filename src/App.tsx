@@ -47,6 +47,7 @@ type TurnPhase = 'waiting_roll' | 'rolling' | 'choosing_move' | 'animating';
 type SpeedMode = 'normal' | 'fast' | 'turbo';
 
 const TILT_STORAGE_KEY = 'animaludo_tilt_deg';
+const WINS_STORAGE_KEY = 'animaludo_seat_wins_v1';
 const TILT_PRESETS: { deg: number; label: string }[] = [
   { deg: 0, label: '真上 0°' },
   { deg: 18, label: 'ゆるめ 18°' },
@@ -67,12 +68,53 @@ function loadSavedTiltDeg(): number {
   return 34;
 }
 
+function loadSavedWins(): Record<number, number> {
+  try {
+    const raw = window.localStorage.getItem(WINS_STORAGE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as Record<string, unknown>;
+      const out: Record<number, number> = { 0: 0, 1: 0, 2: 0, 3: 0 };
+      for (const k of [0, 1, 2, 3]) {
+        const v = Number(parsed[String(k)]);
+        if (Number.isFinite(v) && v >= 0) out[k] = Math.floor(v);
+      }
+      return out;
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return { 0: 0, 1: 0, 2: 0, 3: 0 };
+}
+
 const ORIENTATION_OPTIONS: { deg: SeatOrientation; label: string; short: string }[] = [
   { deg: 0, label: '👇 下向き', short: '👇下' },
-  { deg: 90, label: '👈 左向き', short: '👈左' },
   { deg: 180, label: '👆 上向き', short: '👆上' },
-  { deg: 270, label: '👉 右向き', short: '👉右' },
 ];
+
+// Deterministic colorful confetti particles exploding out of the breaking Kusudama!
+const CONFETTI_PIECES = Array.from({ length: 56 }, (_, i) => {
+  const colors = ['#FF595E', '#FFCA3A', '#8AC926', '#1982C4', '#FF7AA2', '#FF924C', '#9B5DE5', '#FFD700'];
+  const angle = -Math.PI + ((i + 0.5) / 56) * Math.PI * 2;
+  const distX = Math.cos(angle) * (120 + ((i * 37) % 240));
+  const distY = 240 + ((i * 53) % 440);
+  const delay = ((i * 19) % 28) * 0.012;
+  const dur = 2.1 + ((i * 23) % 14) * 0.09;
+  const spin = (i % 2 === 0 ? 1 : -1) * (360 + ((i * 71) % 540));
+  const isRibbon = i % 4 === 0;
+  const isStar = i % 7 === 0;
+  return {
+    id: i,
+    color: colors[i % colors.length],
+    dx: Math.round(distX),
+    dy: Math.round(distY),
+    delay,
+    dur,
+    spin,
+    w: isRibbon ? 6 : isStar ? 14 : 9 + (i % 4) * 2,
+    h: isRibbon ? 22 : isStar ? 14 : 7 + (i % 3) * 2,
+    isStar,
+  };
+});
 
 const SPEED_MULT: Record<SpeedMode, number> = {
   normal: 1.0,
@@ -158,6 +200,17 @@ export default function App() {
   const [muted, setMuted] = useState(false);
   const [cameraTiltDeg, setCameraTiltDeg] = useState<number>(() => loadSavedTiltDeg());
   const [showAnglePopover, setShowAnglePopover] = useState(false);
+  const [showHudMenu, setShowHudMenu] = useState<boolean>(() =>
+    typeof window !== 'undefined' ? window.innerWidth > 1020 : true
+  );
+  const [seatWins, setSeatWins] = useState<Record<number, number>>(() => loadSavedWins());
+  const [kusudamaEvent, setKusudamaEvent] = useState<{
+    id: number;
+    winnerName: string;
+    rank: number;
+    teamHex: string;
+    charId: CharacterId;
+  } | null>(null);
   const [followPlayerView, setFollowPlayerView] = useState(true);
   const [boardRotationDeg, setBoardRotationDeg] = useState(0);
   const [installPromptEvent, setInstallPromptEvent] = useState<{
@@ -522,7 +575,6 @@ export default function App() {
       let updatedRankings = rankingsRef.current;
       if (move.isGoal) {
         sc.celebrateGoal(move.seatIndex, move.toProgress);
-        voiceEngine.playVoice(mover.characterId, 'goal');
         sayLine(mover.seatIndex, `👑 ${moverChar.lines.goal}`);
 
         const finishedCount = nextTokens.filter(
@@ -533,15 +585,56 @@ export default function App() {
           updatedRankings = [...updatedRankings, move.seatIndex];
           setRankings(updatedRankings);
           rankingsRef.current = updatedRankings;
-          voiceEngine.playWinFanfare();
+
+          // Record 1st-place win star (persisted across games; 5 wins = 1 big star!)
+          if (updatedRankings.length === 1) {
+            setSeatWins((prev) => {
+              const next = { ...prev, [move.seatIndex]: (prev[move.seatIndex] ?? 0) + 1 };
+              try {
+                window.localStorage.setItem(WINS_STORAGE_KEY, JSON.stringify(next));
+              } catch {
+                // ignore storage errors
+              }
+              return next;
+            });
+          }
+
+          // Grand 4-pin victory fanfare + 3D confetti fountain + breaking Kusudama & fluttering confetti!
+          voiceEngine.playGrandWinFanfare();
+          setTimeout(() => {
+            if (sid === sessionIdRef.current) {
+              voiceEngine.playVoice(mover.characterId, 'goal');
+            }
+          }, 260);
+          sc.celebrateGrandVictory(move.seatIndex);
+          const teamHex = getBoardTeamColors(boardTypeRef.current)[move.seatIndex].hex;
+          const kId = Date.now();
+          setKusudamaEvent({
+            id: kId,
+            winnerName: mover.name,
+            rank: updatedRankings.length,
+            teamHex,
+            charId: mover.characterId,
+          });
+          setTimeout(() => {
+            setKusudamaEvent((curr) => (curr && curr.id === kId ? null : curr));
+          }, 3900);
+
           sayLine(
             move.seatIndex,
             `🎉 ${updatedRankings.length}位であがりっ！${moverChar.lines.goal}`
           );
-          await sleep(Math.round(700 / mult));
+          await sleep(Math.round(2150 / Math.max(0.9, Math.min(1.35, mult))));
           if (sid !== sessionIdRef.current) return;
         } else {
-          await sleep(Math.round(350 / mult));
+          // Single-pin goal: cheerful short fanfare + happy character voice!
+          voiceEngine.playPinGoalFanfare();
+          setTimeout(() => {
+            if (sid === sessionIdRef.current) {
+              voiceEngine.playVoice(mover.characterId, 'goal');
+            }
+          }, 120);
+          await sleep(Math.round(520 / Math.max(0.9, Math.min(1.35, mult))));
           if (sid !== sessionIdRef.current) return;
         }
       }
@@ -740,6 +833,12 @@ export default function App() {
         voiceEngine.playRimPinLand(pinImpactSpeed);
       }
     );
+    sceneRef.current?.setOnBoardEdgeOrOutsideTap(() => {
+      setShowHudMenu((prev) => {
+        if (prev) setShowAnglePopover(false);
+        return !prev;
+      });
+    });
   }, [handleRollDice]);
 
   // Automatic CPU turn driver
@@ -793,6 +892,9 @@ export default function App() {
     setPhase('waiting_roll');
     setHasActiveGame(true);
     setActiveGameBoardType(boardType);
+    setKusudamaEvent(null);
+    setShowAnglePopover(false);
+    setShowHudMenu(window.innerWidth > 1020);
     setScreen('playing');
 
     const firstP = activePlayers[0];
@@ -864,6 +966,8 @@ export default function App() {
     setLegalMoves([]);
     setStepCount(null);
     setPhase('waiting_roll');
+    setShowAnglePopover(false);
+    setShowHudMenu(window.innerWidth > 1020);
     setScreen('playing');
 
     const useTwo = accelTurnThreshold > 0 && turnCountRef.current >= accelTurnThreshold;
@@ -942,20 +1046,25 @@ export default function App() {
     setBoardRotationDeg((prev) => (prev + deltaDeg + 360) % 360);
   };
 
-  const applyTabletopPreset = (preset: 'same' | 'face_to_face' | 'around_4') => {
+  const applyTabletopPreset = (preset: 'same' | 'face_to_face') => {
     if (preset === 'same') {
       setPlayers((prev) => prev.map((p) => ({ ...p, facingDeg: 0 })));
       setFollowPlayerView(true);
-    } else if (preset === 'face_to_face') {
+    } else {
       // Top two seats face Top (180°), bottom two seats face Bottom (0°); board never auto-rotates!
       const dirs: SeatOrientation[] = [180, 180, 0, 0];
       setPlayers((prev) => prev.map((p) => ({ ...p, facingDeg: dirs[p.seatIndex] })));
       setFollowPlayerView(true);
-    } else {
-      // 4 players seated around all 4 edges of the tablet: TL->Left(90), TR->Top(180), BR->Right(270), BL->Bottom(0)
-      const dirs: SeatOrientation[] = [90, 180, 270, 0];
-      setPlayers((prev) => prev.map((p) => ({ ...p, facingDeg: dirs[p.seatIndex] })));
-      setFollowPlayerView(true);
+    }
+  };
+
+  const resetSeatWins = () => {
+    const cleared: Record<number, number> = { 0: 0, 1: 0, 2: 0, 3: 0 };
+    setSeatWins(cleared);
+    try {
+      window.localStorage.setItem(WINS_STORAGE_KEY, JSON.stringify(cleared));
+    } catch {
+      // ignore storage errors
     }
   };
 
@@ -1185,7 +1294,7 @@ export default function App() {
               <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
                 <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 6, fontSize: 11, fontWeight: 800, color: '#5A3E24' }}>
                   <Users size={14} />
-                  <span>タブレット囲み・向きプリセット:</span>
+                  <span>向きプリセット:</span>
                   <button
                     onClick={() => applyTabletopPreset('same')}
                     className="pill-btn"
@@ -1200,13 +1309,16 @@ export default function App() {
                   >
                     👥 対面 (上下)
                   </button>
-                  <button
-                    onClick={() => applyTabletopPreset('around_4')}
-                    className="pill-btn"
-                    style={{ padding: '4px 9px', borderRadius: 9, fontSize: 11, fontWeight: 800 }}
-                  >
-                    🪑 4辺で囲む
-                  </button>
+                  {Object.values(seatWins).some((w) => w > 0) && (
+                    <button
+                      onClick={resetSeatWins}
+                      className="pill-btn"
+                      style={{ padding: '4px 9px', borderRadius: 9, fontSize: 11, fontWeight: 800 }}
+                      title="勝利★カウントをリセット"
+                    >
+                      ★リセット
+                    </button>
+                  )}
                 </div>
 
                 <div style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: 11, fontWeight: 800, color: '#5A3E24' }}>
@@ -1279,6 +1391,9 @@ export default function App() {
                       {pr.label}
                     </button>
                   ))}
+                  <span style={{ fontSize: 10.5, color: '#7D6046', marginLeft: 4 }}>
+                    ※プレイ中は盤面の縁・外側タップでメニュー表示切替
+                  </span>
                 </div>
               </div>
             </div>
@@ -1643,7 +1758,7 @@ export default function App() {
       {/* ================================================================= */}
       {assetsLoaded && (screen === 'playing' || screen === 'finished') && (
         <>
-          {/* Top-Left: Compact Player Status Strip (touch scrollable on phones!) */}
+          {/* Top-Left: Compact Player Status Strip (flips upside-down per player's facing + displays win ★ stars above!) */}
           <div className="top-player-strip">
             {activePlayers.map((p) => {
               const tc = teamColors[p.seatIndex];
@@ -1653,86 +1768,130 @@ export default function App() {
                 (t) => t.seatIndex === p.seatIndex && t.finished
               ).length;
               const rankIdx = rankings.indexOf(p.seatIndex);
+              const wins = seatWins[p.seatIndex] ?? 0;
+              const bigStars = Math.floor(wins / 5);
+              const smallStars = wins % 5;
+              const isFlipped = p.facingDeg === 180;
 
               return (
                 <div
                   key={p.seatIndex}
-                  className="wood-panel"
+                  className={`player-hud-unit ${isFlipped ? 'is-flipped' : ''}`}
                   style={{
                     pointerEvents: 'auto',
                     display: 'flex',
+                    flexDirection: 'column',
                     alignItems: 'center',
-                    gap: 8,
-                    padding: '7px 11px',
-                    borderRadius: 16,
-                    borderColor: isTurn ? tc.hex : '#DEC8A6',
-                    borderWidth: isTurn ? 3 : 2,
-                    transform: isTurn ? 'scale(1.04)' : 'scale(1)',
-                    transition: 'all 0.2s ease',
-                    background: isTurn ? '#FFFDF8' : 'rgba(255, 250, 240, 0.86)',
+                    transform: `${isFlipped ? 'rotate(180deg) ' : ''}${isTurn ? 'scale(1.04)' : 'scale(1)'}`,
+                    transition: 'transform 0.25s ease',
                   }}
                 >
+                  {/* Win ★ stars above player badge (5 wins = 1 big gleaming ★!) */}
                   <div
+                    className="win-stars-bar"
+                    aria-label={`${p.name} ${wins}勝`}
                     style={{
-                      width: 34,
-                      height: 34,
-                      borderRadius: 999,
-                      background: tc.softHex,
-                      border: `2px solid ${tc.hex}`,
                       display: 'flex',
                       alignItems: 'center',
                       justifyContent: 'center',
-                      overflow: 'hidden',
-                      fontSize: 16,
+                      gap: 1,
+                      minHeight: wins > 0 ? 17 : 0,
+                      marginBottom: wins > 0 ? 2 : 0,
+                      padding: wins > 0 ? '0 6px' : 0,
+                      borderRadius: 999,
+                      background: wins > 0 ? 'rgba(255, 250, 236, 0.90)' : 'transparent',
+                      boxShadow: wins > 0 ? '0 1px 4px rgba(80, 48, 12, 0.16)' : 'none',
+                      lineHeight: 1,
                     }}
                   >
-                    {portraits.right[p.characterId] ? (
-                      <img
-                        src={portraits.right[p.characterId]}
-                        alt={p.name}
-                        style={{ width: '110%', height: '110%', objectFit: 'contain' }}
-                      />
-                    ) : (
-                      ch.emoji
-                    )}
-                  </div>
-                  <div>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: 12, fontWeight: 800 }}>
-                      <span>{p.name}</span>
-                      <span style={{ color: '#8A6F56', display: 'inline-flex', alignItems: 'center' }}>
-                        {p.type === 'human' ? <User size={11} /> : <Bot size={11} />}
+                    {Array.from({ length: bigStars }, (_, bi) => (
+                      <span key={`b-${bi}`} className="win-star-big" title="5勝★">
+                        ★
                       </span>
-                      {rankIdx >= 0 && (
-                        <span
-                          style={{
-                            fontSize: 10,
-                            padding: '1px 6px',
-                            borderRadius: 999,
-                            background: '#FFD84D',
-                            color: '#5C3B00',
-                            fontWeight: 900,
-                          }}
-                        >
-                          {rankIdx + 1}位!
-                        </span>
+                    ))}
+                    {Array.from({ length: smallStars }, (_, si) => (
+                      <span key={`s-${si}`} className="win-star-small" title="1勝★">
+                        ★
+                      </span>
+                    ))}
+                  </div>
+
+                  <div
+                    className="wood-panel"
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: 8,
+                      padding: '6px 10px',
+                      borderRadius: 16,
+                      borderColor: isTurn ? tc.hex : '#DEC8A6',
+                      borderWidth: isTurn ? 3 : 2,
+                      transition: 'border-color 0.2s ease, background 0.2s ease',
+                      background: isTurn ? '#FFFDF8' : 'rgba(255, 250, 240, 0.86)',
+                    }}
+                  >
+                    <div
+                      style={{
+                        width: 34,
+                        height: 34,
+                        borderRadius: 999,
+                        background: tc.softHex,
+                        border: `2px solid ${tc.hex}`,
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        overflow: 'hidden',
+                        fontSize: 16,
+                      }}
+                    >
+                      {portraits.right[p.characterId] ? (
+                        <img
+                          src={portraits.right[p.characterId]}
+                          alt={p.name}
+                          style={{ width: '110%', height: '110%', objectFit: 'contain' }}
+                        />
+                      ) : (
+                        ch.emoji
                       )}
                     </div>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 3, marginTop: 3 }}>
-                      {[0, 1, 2, 3].map((i) => (
-                        <span
-                          key={i}
-                          style={{
-                            width: 9,
-                            height: 9,
-                            borderRadius: 999,
-                            background: i < goalCount ? tc.hex : '#E6D8C3',
-                            border: `1px solid ${i < goalCount ? tc.deepHex : '#CEBC9F'}`,
-                          }}
-                        />
-                      ))}
-                      <span style={{ fontSize: 10, color: '#7D6046', marginLeft: 3, fontWeight: 700 }}>
-                        {goalCount}/4
-                      </span>
+                    <div>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: 12, fontWeight: 800 }}>
+                        <span>{p.name}</span>
+                        <span style={{ color: '#8A6F56', display: 'inline-flex', alignItems: 'center' }}>
+                          {p.type === 'human' ? <User size={11} /> : <Bot size={11} />}
+                        </span>
+                        {rankIdx >= 0 && (
+                          <span
+                            style={{
+                              fontSize: 10,
+                              padding: '1px 6px',
+                              borderRadius: 999,
+                              background: '#FFD84D',
+                              color: '#5C3B00',
+                              fontWeight: 900,
+                            }}
+                          >
+                            {rankIdx + 1}位!
+                          </span>
+                        )}
+                      </div>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 3, marginTop: 3 }}>
+                        {[0, 1, 2, 3].map((i) => (
+                          <span
+                            key={i}
+                            style={{
+                              width: 9,
+                              height: 9,
+                              borderRadius: 999,
+                              background: i < goalCount ? tc.hex : '#E6D8C3',
+                              border: `1px solid ${i < goalCount ? tc.deepHex : '#CEBC9F'}`,
+                            }}
+                          />
+                        ))}
+                        <span style={{ fontSize: 10, color: '#7D6046', marginLeft: 3, fontWeight: 700 }}>
+                          {goalCount}/4
+                        </span>
+                      </div>
                     </div>
                   </div>
                 </div>
@@ -1740,8 +1899,8 @@ export default function App() {
             })}
           </div>
 
-          {/* Top-Right (Desktop) / Minimal 3-Button Bottom Dock on Mobile & Tablet (Speed / Audio / Settings) */}
-          <div className="top-toolbar">
+          {/* Top-Right (Desktop) / Minimal 3-Button Bottom Dock on Mobile & Tablet (toggled by tapping rim or outside board!) */}
+          <div className={`top-toolbar ${showHudMenu ? '' : 'hud-menu-hidden'}`}>
             {/* Turn & 2-Dice Acceleration Indicator (Desktop only) */}
             <div
               className="touch-pill desktop-only-tool"
@@ -2122,6 +2281,75 @@ export default function App() {
             );
           })()}
         </>
+      )}
+
+      {/* ================================================================= */}
+      {/* KUSUDAMA BREAKING OPEN & CONFETTI SHOWER (All 4 Pins Goal!)       */}
+      {/* ================================================================= */}
+      {kusudamaEvent && (
+        <div key={kusudamaEvent.id} className="kusudama-stage" aria-live="polite">
+          {/* Hanging cord + Golden Kusudama splitting into Left & Right Halves */}
+          <div className="kusudama-hanger">
+            <div className="kusudama-cord" />
+            <div className="kusudama-shell-wrap">
+              <div className="kusudama-half kusudama-half-left" />
+              <div className="kusudama-half kusudama-half-right" />
+              <div className="kusudama-burst-flash" />
+            </div>
+
+            {/* Unfurling vertical celebratory Japanese banner ribbon */}
+            <div
+              className="kusudama-banner"
+              style={{ borderColor: kusudamaEvent.teamHex }}
+            >
+              <div className="kusudama-banner-top">🎊 祝・全ピンゴール！ 🎊</div>
+              <div className="kusudama-banner-name" style={{ color: kusudamaEvent.teamHex }}>
+                {portraits.right[kusudamaEvent.charId] && (
+                  <img
+                    src={portraits.right[kusudamaEvent.charId]}
+                    alt={kusudamaEvent.winnerName}
+                    style={{ width: 34, height: 34, objectFit: 'contain' }}
+                  />
+                )}
+                <span>
+                  {kusudamaEvent.winnerName} {kusudamaEvent.rank}位あがり！！
+                </span>
+              </div>
+              <div className="kusudama-tassels">
+                <span style={{ background: '#FF595E' }} />
+                <span style={{ background: '#FFCA3A' }} />
+                <span style={{ background: '#8AC926' }} />
+                <span style={{ background: '#1982C4' }} />
+                <span style={{ background: '#FF7AA2' }} />
+              </div>
+            </div>
+
+            {/* 56 fluttering confetti pieces exploding out of the split Kusudama! */}
+            <div className="kusudama-confetti-origin">
+              {CONFETTI_PIECES.map((c) => (
+                <span
+                  key={c.id}
+                  className={c.isStar ? 'confetti-piece confetti-star' : 'confetti-piece'}
+                  style={
+                    {
+                      background: c.isStar ? 'transparent' : c.color,
+                      color: c.color,
+                      width: c.w,
+                      height: c.h,
+                      '--cx': `${c.dx}px`,
+                      '--cy': `${c.dy}px`,
+                      '--crot': `${c.spin}deg`,
+                      animationDelay: `${0.38 + c.delay}s`,
+                      animationDuration: `${c.dur}s`,
+                    } as React.CSSProperties
+                  }
+                >
+                  {c.isStar ? '★' : ''}
+                </span>
+              ))}
+            </div>
+          </div>
+        </div>
       )}
 
       {/* ================================================================= */}

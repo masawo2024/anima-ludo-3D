@@ -643,11 +643,58 @@ class CuteVoiceEngine {
     this.playWoodBoardKnock(0, strength, pitch);
   }
 
+  /** Bright, snappy short fanfare when a single pin reaches the goal! */
+  public playPinGoalFanfare() {
+    // Cheerful ascending C-major triad fanfare + sparkling finish bell
+    const notes = [523.25, 659.25, 783.99, 1046.5];
+    const times = [0.0, 0.085, 0.17, 0.27];
+    const durs = [0.11, 0.11, 0.13, 0.42];
+    notes.forEach((f, i) => {
+      this.playTone(f, times[i], durs[i], 'triangle', i === 3 ? 0.24 : 0.18);
+      this.playTone(f * 2, times[i] + 0.005, durs[i] * 0.72, 'sine', i === 3 ? 0.11 : 0.07);
+    });
+    // Warm supporting harmony chord on the final note
+    this.playTone(659.25, 0.27, 0.38, 'sine', 0.12);
+    this.playTone(783.99, 0.27, 0.38, 'sine', 0.12);
+  }
+
+  /** Grand festive fanfare + kusudama crack-pop ("pan!") + glittering chimes when all 4 pins reach Goal! */
+  public playGrandWinFanfare() {
+    // 1. Crisp festive kusudama / party-popper crack ("pan!")
+    this.playWoodBoardKnock(0.06, 1.15, 0.92);
+    this.playConsonantPuff(0.065, 2200, 0.12, 0.42);
+    this.playConsonantPuff(0.085, 4200, 0.16, 0.32);
+
+    // 2. Heroic brassy triumph fanfare melody (ta-ta-ta-TAAA, ta-ta-TAAAAAA!)
+    const melody = [
+      { f: 523.25, t: 0.00, d: 0.11, v: 0.20 }, // C5
+      { f: 523.25, t: 0.12, d: 0.11, v: 0.20 }, // C5
+      { f: 523.25, t: 0.24, d: 0.11, v: 0.22 }, // C5
+      { f: 783.99, t: 0.36, d: 0.26, v: 0.26 }, // G5
+      { f: 659.25, t: 0.64, d: 0.12, v: 0.22 }, // E5
+      { f: 783.99, t: 0.78, d: 0.14, v: 0.24 }, // G5
+      { f: 880.00, t: 0.94, d: 0.14, v: 0.24 }, // A5
+      { f: 1046.5, t: 1.12, d: 0.82, v: 0.28 }, // C6!!
+    ];
+    melody.forEach((n) => {
+      this.playTone(n.f, n.t, n.d, 'triangle', n.v);
+      this.playTone(n.f * 0.5, n.t, n.d * 0.9, 'sawtooth', n.v * 0.28);
+      this.playTone(n.f * 2.0, n.t + 0.006, n.d * 0.65, 'sine', n.v * 0.30);
+    });
+
+    // 3. Lush festive major chord & sparkling glockenspiel confetti chimes!
+    this.playTone(523.25, 1.12, 0.78, 'triangle', 0.16);
+    this.playTone(659.25, 1.12, 0.78, 'triangle', 0.16);
+    this.playTone(783.99, 1.12, 0.78, 'triangle', 0.16);
+
+    const chimes = [1318.5, 1567.98, 1760.0, 2093.0, 2637.0];
+    chimes.forEach((f, idx) => {
+      this.playTone(f, 1.16 + idx * 0.065, 0.26, 'sine', 0.11);
+    });
+  }
+
   public playWinFanfare() {
-    const melody = [523.25, 659.25, 783.99, 1046.5, 783.99, 1046.5];
-    const times = [0, 0.1, 0.2, 0.32, 0.48, 0.6];
-    const durs = [0.1, 0.1, 0.12, 0.16, 0.12, 0.45];
-    melody.forEach((f, i) => this.playTone(f, times[i], durs[i], 'triangle', 0.18));
+    this.playGrandWinFanfare();
   }
 }
 

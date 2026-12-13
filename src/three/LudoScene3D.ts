@@ -191,6 +191,7 @@ export class LudoScene3D {
   private onRimTap: ((strength: number) => void) | null = null;
   private onRimDieClack: ((strength: number) => void) | null = null;
   private onRimPinLand: ((impactSpeed: number) => void) | null = null;
+  private onBoardEdgeOrOutsideTap: (() => void) | null = null;
   private lastRimPinClackMs = 0;
   private onBoardRotateChange: ((deg: number) => void) | null = null;
   private diceClickable = false;
@@ -419,6 +420,10 @@ export class LudoScene3D {
     this.onRimTap = cb;
     this.onRimDieClack = onDieClack ?? null;
     this.onRimPinLand = onPinLand ?? null;
+  }
+
+  public setOnBoardEdgeOrOutsideTap(cb: () => void) {
+    this.onBoardEdgeOrOutsideTap = cb;
   }
 
   public setOnBoardRotateChange(cb: (deg: number) => void) {
@@ -3039,6 +3044,30 @@ export class LudoScene3D {
     this.spawnBurst(new THREE.Vector3(gx, BOARD_TOP_Y + 1.05, gz), '#FFD84D', 18);
   }
 
+  /** Grand 3D confetti & shockwave celebration when a player gets ALL 4 pins into Goal! */
+  public celebrateGrandVictory(seatIndex: number) {
+    const spec = getBoardSpec(this.boardType);
+    const teamHex = spec.teamColors[seatIndex].hex;
+    const palette = [teamHex, '#FFD84D', '#FF7AA2', '#64C98B', '#74C0FC', '#FFA94D', '#FFFFFF'];
+
+    // Expanding concentric golden & team-colored shockwaves across the wooden board
+    this.spawnShockwave(new THREE.Vector3(0, BOARD_TOP_Y + 0.09, 0), '#FFD84D');
+    this.spawnShockwave(new THREE.Vector3(0, BOARD_TOP_Y + 0.10, 0), teamHex);
+
+    // Multi-wave high-altitude 3D confetti bursts raining down onto the board!
+    const origins = [
+      new THREE.Vector3(0, BOARD_TOP_Y + 3.2, 0),
+      new THREE.Vector3(-2.1, BOARD_TOP_Y + 2.6, -1.6),
+      new THREE.Vector3(2.1, BOARD_TOP_Y + 2.6, 1.6),
+      new THREE.Vector3(-1.8, BOARD_TOP_Y + 2.8, 1.8),
+      new THREE.Vector3(1.8, BOARD_TOP_Y + 2.8, -1.8),
+    ];
+    origins.forEach((orig, idx) => {
+      this.spawnBurst(orig, palette[idx % palette.length], 16);
+      this.spawnBurst(orig.clone().add(new THREE.Vector3(0, 0.45, 0)), '#FFD84D', 10);
+    });
+  }
+
   private spawnShockwave(pos: THREE.Vector3, hex: string) {
     const geo = new THREE.RingGeometry(0.18, 0.34, 28);
     const mat = new THREE.MeshBasicMaterial({
@@ -3499,11 +3528,31 @@ export class LudoScene3D {
 
     if (wasCleanTap) {
       const pt = this.raycastBoardPlane(ev, BOARD_TOP_Y + 0.12);
-      if (pt && this.isPointOnBoardRim(pt.x, pt.z)) {
+      const onRim = pt ? this.isPointOnBoardRim(pt.x, pt.z) : false;
+      const outside = !pt || this.isPointOutsideBoard(pt.x, pt.z);
+      if (onRim && pt) {
         this.triggerRimTapVibration(pt.x, pt.z);
+      }
+      if (onRim || outside) {
+        this.onBoardEdgeOrOutsideTap?.();
       }
     }
   };
+
+  /** Check whether a tapped point on the board plane lies outside the wooden playing area */
+  private isPointOutsideBoard(x: number, z: number): boolean {
+    const ax = Math.abs(x);
+    const az = Math.abs(z);
+    const cheb = Math.max(ax, az);
+    if (this.boardType === 'octagon') {
+      const octNorm = Math.max(cheb / 6.45, (ax + az) / 9.16);
+      return octNorm > 1.01;
+    }
+    if (this.boardType === 'classic_box') {
+      return cheb > 7.20;
+    }
+    return cheb > 7.62;
+  }
 
   /** Check whether a tapped point on the board plane lies along the wooden rim/edge of the active board */
   private isPointOnBoardRim(x: number, z: number): boolean {
