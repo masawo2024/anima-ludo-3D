@@ -170,6 +170,7 @@ export class LudoScene3D {
   private elapsed = 0;
   private lobbyOrbit = true;
   private disposed = false;
+  private lastThrowStyle = '';
 
   // Fixed-board tabletop perspective-lean camera state:
   // `boardAzRad` ONLY changes when the user explicitly rotates the board (buttons or turntable drag).
@@ -369,9 +370,9 @@ export class LudoScene3D {
     sun.castShadow = true;
     // Tight frustum focused on board + lightweight 512px shadow map (used only by wooden die & frame -> locked 60fps!)
     sun.shadow.mapSize.set(512, 512);
-    sun.shadow.camera.near = 8;
-    sun.shadow.camera.far = 40;
-    const d = 10.5;
+    sun.shadow.camera.near = 6;
+    sun.shadow.camera.far = 46;
+    const d = 13.0;
     sun.shadow.camera.left = -d;
     sun.shadow.camera.right = d;
     sun.shadow.camera.top = d;
@@ -1416,10 +1417,16 @@ export class LudoScene3D {
     const baseScale = isDual ? 0.96 : 1.08;
     const dieMinDist = baseScale * 1.18; // Accurate 3D rigid collision diameter
 
-    // Randomize this throw's base strength, loft arc style, and aim fan angle!
-    const basePower = 0.50 + Math.random() * 0.95; // 0.50 (soft drop) .. 1.45 (strong throw!)
-    const baseLoft = 0.55 + Math.random() * 0.98;  // 0.55 (low skim) .. 1.53 (high bouncy lob!)
-    const baseFanOffset = (Math.random() - 0.5) * 1.12; // ±32° random throw angle spread!
+    // Choose one of 6 distinct throw styles (never repeating the exact same style twice in a row!)
+    const ALL_STYLES = ['sky_high', 'pop_drop', 'low_skim', 'curve_hook', 'gentle_plop', 'power_bank'] as const;
+    type ThrowStyle = (typeof ALL_STYLES)[number];
+    const pickStyle = (avoid?: string): ThrowStyle => {
+      const pool = avoid ? ALL_STYLES.filter((s) => s !== avoid) : ALL_STYLES;
+      return pool[Math.floor(Math.random() * pool.length)];
+    };
+    const primaryStyle = pickStyle(this.lastThrowStyle);
+    this.lastThrowStyle = primaryStyle;
+    const baseFanOffset = (Math.random() - 0.5) * 1.24; // ±35° random throw angle spread!
 
     let deflectSoundCount = 0;
     let dieCollideCooldown = 0;
@@ -1432,6 +1439,10 @@ export class LudoScene3D {
       const die = this.dieObjs[dIdx];
       const trails = this.dieTrailGroups[dIdx] ?? [];
 
+      // In 2-dice mode, ~35% of the time the 2nd die gets its own contrasting style (e.g. sky_high + low_skim!)
+      const style: ThrowStyle =
+        dIdx === 1 && Math.random() < 0.35 ? pickStyle(primaryStyle) : primaryStyle;
+
       // Launch directly from the recalled die's exact current hand position (zero teleport!)
       const startX = die.position.x;
       const startY = Math.max(restY + 1.25, die.position.y);
@@ -1440,27 +1451,82 @@ export class LudoScene3D {
       const toCenterAng = Math.atan2(-startZ, -startX);
       const distToCenter = Math.max(2.2, Math.hypot(startX, startZ));
 
-      // Per-die slight variation so dual dice have organic independent trajectories & bounce counts
-      const power = THREE.MathUtils.clamp(basePower + (isDual ? (Math.random() - 0.5) * 0.26 : 0), 0.45, 1.50);
-      const loft = THREE.MathUtils.clamp(baseLoft + (isDual ? (Math.random() - 0.5) * 0.28 : 0), 0.50, 1.60);
-      const spread = isDual ? (dIdx === 0 ? -0.14 : 0.14) + (Math.random() - 0.5) * 0.16 : 0;
+      // Configure expressive physical parameters per throw style
+      let power = 0.9;
+      let vy0 = 7.0;
+      let restitution = 0.48;
+      let curveAmt = (Math.random() - 0.5) * 0.9;
+      let rollTail = 0.22;
+      let spinMult = 1.0;
+
+      if (style === 'sky_high') {
+        // Dramatic sky-high lob soaring 7.5..9.6 units above the wooden board!
+        power = 0.78 + Math.random() * 0.44;
+        vy0 = 16.5 + Math.random() * 4.0 + dIdx * 0.7;
+        restitution = 0.56 + Math.random() * 0.08;
+        curveAmt = (Math.random() - 0.5) * 1.1;
+        rollTail = 0.18 + Math.random() * 0.14;
+        spinMult = 1.35;
+      } else if (style === 'pop_drop') {
+        // High near-vertical pop-up that spins briskly at apex and cascades down near the thrower
+        power = 0.42 + Math.random() * 0.34;
+        vy0 = 14.0 + Math.random() * 3.5 + dIdx * 0.6;
+        restitution = 0.50 + Math.random() * 0.10;
+        curveAmt = (Math.random() - 0.5) * 0.8;
+        rollTail = 0.14 + Math.random() * 0.12;
+        spinMult = 1.45;
+      } else if (style === 'low_skim') {
+        // Low, fast skimming liner with crisp quick hops and a long brisk slide across the wood!
+        power = 1.05 + Math.random() * 0.45;
+        vy0 = 0.2 + Math.random() * 2.0;
+        restitution = 0.36 + Math.random() * 0.10;
+        curveAmt = (Math.random() - 0.5) * 0.85;
+        rollTail = 0.34 + Math.random() * 0.18;
+        spinMult = 0.95;
+      } else if (style === 'curve_hook') {
+        // Sweeping banana-curve wrist flick across the board!
+        power = 0.85 + Math.random() * 0.42;
+        vy0 = 7.5 + Math.random() * 4.2;
+        restitution = 0.45 + Math.random() * 0.10;
+        const side = (Math.random() > 0.5 ? 1 : -1) * (dIdx === 1 ? -1 : 1);
+        curveAmt = side * (1.85 + Math.random() * 1.05);
+        rollTail = 0.22 + Math.random() * 0.14;
+        spinMult = 1.25;
+      } else if (style === 'gentle_plop') {
+        // Soft, short gentle drop with just 1–2 cute wooden plops!
+        power = 0.38 + Math.random() * 0.30;
+        vy0 = 2.4 + Math.random() * 2.8;
+        restitution = 0.33 + Math.random() * 0.09;
+        curveAmt = (Math.random() - 0.5) * 0.55;
+        rollTail = 0.14 + Math.random() * 0.10;
+        spinMult = 0.72;
+      } else {
+        // 'power_bank': Strong long energetic throw flying deep across the board with lively bounces!
+        power = 1.28 + Math.random() * 0.38;
+        vy0 = 9.5 + Math.random() * 4.0;
+        restitution = 0.54 + Math.random() * 0.10;
+        curveAmt = (Math.random() - 0.5) * 1.4;
+        rollTail = 0.26 + Math.random() * 0.18;
+        spinMult = 1.30;
+      }
+
+      const spread = isDual ? (dIdx === 0 ? -0.16 : 0.16) + (Math.random() - 0.5) * 0.18 : 0;
       const throwAng = toCenterAng + baseFanOffset + spread;
-      const travelDist = distToCenter * (0.54 + power * 0.66);
+      const travelDist = distToCenter * (0.48 + power * 0.72);
 
-      const endX = THREE.MathUtils.clamp(startX + Math.cos(throwAng) * travelDist, -3.95, 3.95);
-      const endZ = THREE.MathUtils.clamp(startZ + Math.sin(throwAng) * travelDist, -3.95, 3.95);
+      // Allow strong bank throws to aim slightly past center/rim so the board edge deflects them naturally
+      const rawEndX = startX + Math.cos(throwAng) * travelDist;
+      const rawEndZ = startZ + Math.sin(throwAng) * travelDist;
+      const endX = THREE.MathUtils.clamp(rawEndX, -4.15, 4.15);
+      const endZ = THREE.MathUtils.clamp(rawEndZ, -4.15, 4.15);
 
-      // Slight curved lateral flick perpendicular to throw direction
       const dxBase = endX - startX;
       const dzBase = endZ - startZ;
       const dLen = Math.max(0.1, Math.hypot(dxBase, dzBase));
       const perpX = -dzBase / dLen;
       const perpZ = dxBase / dLen;
-      const curveAmt = (Math.random() - 0.5) * (0.65 + power * 0.55);
 
       // Pre-simulate true gravity + restitution vertical bounces (naturally produces 1 to 6 bounces!)
-      const vy0 = (loft - 0.45) * 7.8 + (power - 0.6) * 2.2 + dIdx * 0.45;
-      const restitution = THREE.MathUtils.clamp(0.34 + power * 0.14 + loft * 0.10 + (Math.random() - 0.5) * 0.06, 0.34, 0.65);
       const bounceSegs: { tStart: number; tEnd: number; yStart: number; vyStart: number }[] = [];
       const bounceEvents: { tImpact: number; intensity: number; fired: boolean }[] = [];
 
@@ -1472,7 +1538,7 @@ export class LudoScene3D {
       // First tabletop impact always happens at curT
       bounceEvents.push({
         tImpact: curT,
-        intensity: THREE.MathUtils.clamp(vImpact / 10.5, 0.38, 1.35),
+        intensity: THREE.MathUtils.clamp(vImpact / 11.5, 0.36, 1.45),
         fired: false,
       });
 
@@ -1487,13 +1553,11 @@ export class LudoScene3D {
         vImpact = vyNext;
         bounceEvents.push({
           tImpact: curT,
-          intensity: THREE.MathUtils.clamp(vImpact / 10.5, 0.22, 1.15),
+          intensity: THREE.MathUtils.clamp(vImpact / 11.5, 0.22, 1.25),
           fired: false,
         });
       }
 
-      // Brief smooth tabletop slide-out tail after the final bounce
-      const rollTail = 0.16 + power * 0.18;
       const rawTotalT = curT + rollTail;
       // Normalize bounce times into [0..1] and compute silky playback duration
       for (const seg of bounceSegs) {
@@ -1503,8 +1567,8 @@ export class LudoScene3D {
       for (const ev of bounceEvents) {
         ev.tImpact /= rawTotalT;
       }
-      const dur = THREE.MathUtils.clamp(rawTotalT * 1.18, 1.35, 2.38) / speedClamp;
-      const startDelay = dIdx * (0.04 + Math.random() * 0.045);
+      const dur = THREE.MathUtils.clamp(rawTotalT * 1.04, 1.32, 2.68) / speedClamp;
+      const startDelay = dIdx * (0.04 + Math.random() * 0.055);
 
       const targetQ = getDieTargetQuaternion(values[dIdx]);
       const axisA = new THREE.Vector3(
@@ -1532,13 +1596,13 @@ export class LudoScene3D {
         bounceEvents,
         rawTotalT,
         dur,
-        hPow: 1.70 + power * 0.48,
+        hPow: style === 'low_skim' ? 2.4 : 1.65 + power * 0.45,
         targetQ,
         axisA,
         axisB,
-        totalAngleA: Math.PI * 2 * (3 + Math.round(power * 2.4)),
-        totalAngleB: Math.PI * 2 * (1 + Math.floor(Math.random() * 3)),
-        totalAngleY: (Math.random() > 0.5 ? 1 : -1) * Math.PI * 2 * (1.0 + Math.random() * 1.4),
+        totalAngleA: Math.PI * 2 * Math.max(2, Math.round((3 + power * 2.2) * spinMult)),
+        totalAngleB: Math.PI * 2 * Math.max(1, Math.round((1 + Math.random() * 2.2) * spinMult)),
+        totalAngleY: (Math.random() > 0.5 ? 1 : -1) * Math.PI * 2 * (1.0 + Math.random() * 1.6) * spinMult,
         elapsed: -startDelay,
         t: 0,
         done: false,
