@@ -180,17 +180,20 @@ export class LudoScene3D {
   private viewLeanFacingDeg: SeatOrientation = 0;
   private cameraTiltDeg = 34; // User-adjustable 0° (flat top-down) .. 55° (steep angled)
   private userZoomScale = 1.0;
+  private userPanUp = 0; // 2-finger vertical swipe offset (+ = board moves down, - = board moves up)
   private camPosCurr = new THREE.Vector3(0, 15.1, 11.4);
   private camLookTarget = new THREE.Vector3(0, 0.2, 0);
   private camLookCurr = new THREE.Vector3(0, 0.2, 0);
   private activeSpotlightAvoid: { slot: number; isRolling: boolean } | null = null;
 
-  // Touch & pointer turntable drag / 2-finger pinch zoom state
+  // Touch & pointer turntable drag / 2-finger pinch zoom + vertical pan state
   private activePointers = new Map<number, { x: number; y: number }>();
   private dragStartX = 0;
   private dragStartY = 0;
   private isDraggingBoard = false;
+  private suppressDragUntilRelease = false;
   private lastPinchDist = 0;
+  private lastPinchCenterY = 0;
 
   constructor(container: HTMLElement) {
     this.container = container;
@@ -341,10 +344,11 @@ export class LudoScene3D {
       }
     }
 
+    const totalUp = THREE.MathUtils.clamp(avoidUp + this.userPanUp, -6.8, 6.8);
     this.camLookTarget.set(
-      dirX * centerShift + up.x * avoidUp + right.x * avoidRight,
+      dirX * centerShift + up.x * totalUp + right.x * avoidRight,
       0.2,
-      dirZ * centerShift + up.z * avoidUp + right.z * avoidRight
+      dirZ * centerShift + up.z * totalUp + right.z * avoidRight
     );
     const pos = new THREE.Vector3(
       this.camLookTarget.x + dirX * leanHoriz,
@@ -395,7 +399,14 @@ export class LudoScene3D {
 
   public resetCamera(tiltDeg = 34) {
     this.userZoomScale = 1.0;
+    this.userPanUp = 0;
     this.setCameraTilt(tiltDeg);
+  }
+
+  /** Reset manual 2-finger vertical pan & pinch zoom back to automatic framing */
+  public resetBoardPosition() {
+    this.userZoomScale = 1.0;
+    this.userPanUp = 0;
   }
 
   private setupLights() {
@@ -2897,7 +2908,11 @@ export class LudoScene3D {
     if (prev) {
       const nextPos = { x: ev.clientX, y: ev.clientY };
       if (!this.lobbyOrbit) {
-        if (this.activePointers.size === 1 && (ev.pointerType !== 'mouse' || (ev.buttons & 1) !== 0)) {
+        if (
+          this.activePointers.size === 1 &&
+          !this.suppressDragUntilRelease &&
+          (ev.pointerType !== 'mouse' || (ev.buttons & 1) !== 0)
+        ) {
           const moved = Math.hypot(ev.clientX - this.dragStartX, ev.clientY - this.dragStartY);
           if (moved > 8) this.isDraggingBoard = true;
           if (this.isDraggingBoard) {
@@ -2925,6 +2940,9 @@ export class LudoScene3D {
           this.activePointers.set(ev.pointerId, nextPos);
           const pts = Array.from(this.activePointers.values());
           const dist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
+          const midY = (pts[0].y + pts[1].y) * 0.5;
+
+          // 1. 2-finger pinch zoom
           if (this.lastPinchDist > 10 && dist > 10) {
             this.userZoomScale = THREE.MathUtils.clamp(
               this.userZoomScale * (this.lastPinchDist / dist),
@@ -2932,7 +2950,19 @@ export class LudoScene3D {
               1.55
             );
           }
+
+          // 2. 2-finger vertical swipe pan (1:1 tactile movement: swipe down -> board moves down!)
+          if (this.lastPinchCenterY !== 0) {
+            const dyPx = midY - this.lastPinchCenterY;
+            const rect = this.renderer.domElement.getBoundingClientRect();
+            const boardScale = this.boardType === 'octagon' ? 1 / 1.2 : 1.0;
+            const s = boardScale * this.getAspectDistScale() * this.userZoomScale;
+            const worldPerPx = (17.0 * s) / Math.max(300, rect.height);
+            this.userPanUp = THREE.MathUtils.clamp(this.userPanUp + dyPx * worldPerPx, -5.8, 5.8);
+          }
+
           this.lastPinchDist = dist;
+          this.lastPinchCenterY = midY;
           return;
         }
       }
@@ -2965,10 +2995,13 @@ export class LudoScene3D {
       this.dragStartX = ev.clientX;
       this.dragStartY = ev.clientY;
       this.isDraggingBoard = false;
+      this.suppressDragUntilRelease = false;
     } else if (this.activePointers.size === 2) {
       this.isDraggingBoard = false;
+      this.suppressDragUntilRelease = true;
       const pts = Array.from(this.activePointers.values());
       this.lastPinchDist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
+      this.lastPinchCenterY = (pts[0].y + pts[1].y) * 0.5;
     }
   };
 
@@ -2976,9 +3009,11 @@ export class LudoScene3D {
     this.activePointers.delete(ev.pointerId);
     if (this.activePointers.size < 2) {
       this.lastPinchDist = 0;
+      this.lastPinchCenterY = 0;
     }
     if (this.activePointers.size === 0) {
       this.isDraggingBoard = false;
+      this.suppressDragUntilRelease = false;
       this.renderer.domElement.style.cursor = 'grab';
     }
   };

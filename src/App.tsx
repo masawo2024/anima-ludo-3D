@@ -1628,11 +1628,35 @@ export default function App() {
                   alignItems: 'center',
                   justifyContent: 'center',
                   gap: 5,
+                  marginBottom: 6,
                 }}
               >
                 <Compass size={13} />
                 手番プレイヤー側へ視点連動: {followPlayerView ? 'ON' : 'OFF'}
               </button>
+
+              <button
+                onClick={() => sceneRef.current?.resetBoardPosition()}
+                className="pill-btn"
+                style={{
+                  width: '100%',
+                  padding: '5px 10px',
+                  borderRadius: 10,
+                  fontSize: 11,
+                  fontWeight: 800,
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  gap: 5,
+                }}
+                title="2本指スワイプで動かした上下位置やズームを初期位置へ戻します"
+              >
+                <RotateCcw size={12} />
+                盤面の位置・ズームをリセット
+              </button>
+              <div style={{ fontSize: 10, color: '#7D6046', textAlign: 'center', marginTop: 5, fontWeight: 700 }}>
+                💡 1本指で回転 / 2本指で上下移動＆ズーム
+              </div>
             </div>
           )}
 
