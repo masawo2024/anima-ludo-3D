@@ -505,6 +505,12 @@ class CuteVoiceEngine {
     this.playTone(620, 0, 0.065, 'sine', 0.09, 920);
   }
 
+  /** Crisp playful zip/whoosh as resting dice fly from the board into the active roller's hands */
+  public playDiceRecall() {
+    this.playTone(320, 0, 0.16, 'sine', 0.11, 780);
+    this.playConsonantPuff(0.02, 1650, 0.08, 0.10);
+  }
+
   /** Gentle wooden nudge/slide sound when a moving pin slides a blocking die aside without flipping it */
   public playDieKick() {
     this.playWoodTap(0, 0.72, 1.06);

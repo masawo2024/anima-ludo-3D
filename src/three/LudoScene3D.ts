@@ -1245,11 +1245,150 @@ export class LudoScene3D {
   }
 
   /**
+   * Flies the resting 3D wooden die(s) from wherever they currently sit on the board
+   * directly into the active roller's hands/corner, then rattles them briefly in sync with the windup!
+   */
+  public animateDiceRecallToSeat(
+    seatIndex: number,
+    diceCount: 1 | 2,
+    speedMult = 1
+  ): Promise<void> {
+    if (this.dieObjs.length === 0) return Promise.resolve();
+    const isDual = diceCount >= 2 && this.dieObjs.length >= 2;
+    const count = isDual ? 2 : 1;
+    const baseScale = isDual ? 0.96 : 1.08;
+
+    // Aim toward the active seat's throwing pin (home pin if available, else corner home center)
+    const spec = getBoardSpec(this.boardType);
+    const [hr, hc] = spec.homeFocusRC[seatIndex] ?? [1.5, 1.5];
+    let targetBaseX = this.rcToXZ(hr, hc)[0];
+    let targetBaseZ = this.rcToXZ(hr, hc)[1];
+    const seatPins = Array.from(this.tokenVisuals.values()).filter(
+      (tv) => tv.seatIndex === seatIndex && !tv.isAnimating
+    );
+    const homePins = seatPins.filter(
+      (tv) => Math.hypot(tv.basePos.x - targetBaseX, tv.basePos.z - targetBaseZ) < 2.2
+    );
+    if (homePins.length > 0) {
+      // Average position of waiting pins in that corner tray
+      targetBaseX = homePins.reduce((s, p) => s + p.basePos.x, 0) / homePins.length;
+      targetBaseZ = homePins.reduce((s, p) => s + p.basePos.z, 0) / homePins.length;
+    } else if (seatPins.length > 0) {
+      targetBaseX = seatPins[0].basePos.x;
+      targetBaseZ = seatPins[0].basePos.z;
+    }
+
+    const handY = BOARD_TOP_Y + 1.85;
+    const spd = Math.max(0.85, Math.min(1.4, speedMult));
+    const flyDur = 0.30 / spd;
+    const rattleDur = 0.22 / spd;
+    const totalDur = flyDur + rattleDur;
+
+    const recallStates = Array.from({ length: count }, (_, dIdx) => {
+      const die = this.dieObjs[dIdx];
+      die.visible = true;
+      this.dieKickAnimating[dIdx] = false;
+      const startPos = die.position.clone();
+      const startQ = die.quaternion.clone();
+      const startScale = die.scale.x;
+      const offsetX = isDual ? (dIdx === 0 ? -0.44 : 0.44) : 0;
+      const offsetZ = isDual ? (dIdx === 0 ? -0.26 : 0.26) : 0;
+      const handPos = new THREE.Vector3(targetBaseX + offsetX, handY, targetBaseZ + offsetZ);
+      const dist = Math.hypot(handPos.x - startPos.x, handPos.z - startPos.z);
+      const arcPeak = Math.max(2.6, Math.min(4.2, 2.2 + dist * 0.22));
+      const spinAxis = new THREE.Vector3(
+        (dIdx === 0 ? 1 : -1) * 0.7,
+        0.55,
+        (dIdx === 0 ? -1 : 1) * 0.6
+      ).normalize();
+      return {
+        die,
+        trails: this.dieTrailGroups[dIdx] ?? [],
+        startPos,
+        startQ,
+        startScale,
+        handPos,
+        arcPeak,
+        spinAxis,
+        trailHistory: [] as { pos: THREE.Vector3; quat: THREE.Quaternion }[],
+      };
+    });
+
+    if (!isDual && this.dieObjs[1]) {
+      this.dieObjs[1].visible = false;
+      this.dieTrailGroups[1]?.forEach((g) => (g.visible = false));
+    }
+
+    const qSpin = new THREE.Quaternion();
+    let elapsed = 0;
+
+    return new Promise<void>((resolve) => {
+      this.anims.push({
+        update: (dt) => {
+          elapsed += dt;
+          if (elapsed < flyDur) {
+            const p = Math.min(1, elapsed / flyDur);
+            // Snappy ease-out flight right into the character's hands
+            const hEase = 1 - Math.pow(1 - p, 2.6);
+            for (const st of recallStates) {
+              st.die.position.x = THREE.MathUtils.lerp(st.startPos.x, st.handPos.x, hEase);
+              st.die.position.z = THREE.MathUtils.lerp(st.startPos.z, st.handPos.z, hEase);
+              st.die.position.y =
+                THREE.MathUtils.lerp(st.startPos.y, st.handPos.y, hEase) +
+                4 * p * (1 - p) * (st.arcPeak - Math.max(st.startPos.y, st.handPos.y) * 0.45);
+              st.die.scale.setScalar(THREE.MathUtils.lerp(st.startScale, baseScale, hEase));
+              qSpin.setFromAxisAngle(st.spinAxis, p * Math.PI * 2.4);
+              st.die.quaternion.copy(st.startQ).premultiply(qSpin);
+
+              st.trailHistory.unshift({ pos: st.die.position.clone(), quat: st.die.quaternion.clone() });
+              if (st.trailHistory.length > 4) st.trailHistory.pop();
+              st.trails.forEach((ghost, idx) => {
+                const snap = st.trailHistory[idx + 1];
+                if (snap && p > 0.08 && p < 0.92) {
+                  ghost.visible = true;
+                  ghost.scale.setScalar(baseScale * 0.92);
+                  ghost.position.copy(snap.pos);
+                  ghost.quaternion.copy(snap.quat);
+                } else {
+                  ghost.visible = false;
+                }
+              });
+            }
+          } else {
+            // Brief energetic rattle right in front of the throwing character before release!
+            const rp = Math.min(1, (elapsed - flyDur) / Math.max(0.001, rattleDur));
+            const shake = Math.sin(rp * Math.PI * 5);
+            for (const st of recallStates) {
+              st.trails.forEach((g) => (g.visible = false));
+              st.die.position.set(
+                st.handPos.x + shake * 0.22,
+                st.handPos.y + Math.abs(shake) * 0.18 + rp * 0.35,
+                st.handPos.z - shake * 0.16
+              );
+              qSpin.setFromAxisAngle(st.spinAxis, Math.PI * 2.4 + rp * Math.PI * 2.0);
+              st.die.quaternion.copy(st.startQ).premultiply(qSpin);
+              st.die.scale.setScalar(baseScale);
+            }
+          }
+
+          if (elapsed >= totalDur) {
+            for (const st of recallStates) {
+              st.trails.forEach((g) => (g.visible = false));
+              st.die.position.set(st.handPos.x, st.handPos.y + 0.35, st.handPos.z);
+              st.die.scale.setScalar(baseScale);
+            }
+            resolve();
+            return true;
+          }
+          return false;
+        },
+      });
+    });
+  }
+
+  /**
    * Ultra-smooth physics-inspired 3D wooden dice throw (supports 1 die or 2 simultaneous dice!).
-   * Full tabletop physics interactions:
-   * - Real 3D elastic die-to-die collision (position separation + impulse rebound + spin exchange + wood clack!)
-   * - Pins near a die's path nimbly sidestep & hop to dodge!
-   * - Direct die-to-pin collisions deflect the die away while the pin wobbles back adorably!
+   * Every throw randomizes angle, throw power/strength, loft arc, curve, bounce timings, and spin!
    */
   public animateDiceRoll(
     values: number[],
@@ -1272,46 +1411,71 @@ export class LudoScene3D {
       if (!isDual) this.dieTrailGroups[1]?.forEach((g) => (g.visible = false));
     }
 
-    const spec = getBoardSpec(this.boardType);
-    const [hr, hc] = spec.homeFocusRC[fromSeatIndex] ?? [1.5, 1.5];
-    const [ox, oz] = this.rcToXZ(hr, hc);
     const restY = BOARD_TOP_Y + 0.58;
     const baseScale = isDual ? 0.96 : 1.08;
     const dieMinDist = baseScale * 1.18; // Accurate 3D rigid collision diameter
 
-    // Slightly closer converging paths on 2-dice throws so exciting mid-air / tabletop die-to-die clacks happen naturally!
-    const angleScatter = Math.random() * Math.PI * 2;
-    const sep = 0.72;
-    const landingTargets: [number, number][] = isDual
-      ? [
-          [Math.cos(angleScatter) * sep, Math.sin(angleScatter) * sep],
-          [-Math.cos(angleScatter) * sep, -Math.sin(angleScatter) * sep],
-        ]
-      : [[(Math.random() - 0.5) * 1.9, (Math.random() - 0.5) * 1.9]];
+    // Randomize this throw's base strength, loft arc style, and aim fan angle!
+    const basePower = 0.55 + Math.random() * 0.85; // 0.55 (soft toss) .. 1.40 (strong throw!)
+    const baseLoft = 0.65 + Math.random() * 0.85;  // 0.65 (low fast skim) .. 1.50 (high playful lob!)
+    const baseFanOffset = (Math.random() - 0.5) * 1.12; // ±32° random throw angle spread!
 
     let deflectSoundCount = 0;
     let dieCollideCooldown = 0;
 
-    const dur = 2.05 / Math.max(0.85, Math.min(1.25, speedMult));
+    const speedClamp = Math.max(0.85, Math.min(1.25, speedMult));
     const count = isDual ? 2 : 1;
 
     const states = Array.from({ length: count }, (_, dIdx) => {
       const die = this.dieObjs[dIdx];
       const trails = this.dieTrailGroups[dIdx] ?? [];
-      const [endX, endZ] = landingTargets[dIdx];
-      const startX = ox + (isDual ? (dIdx === 0 ? -0.52 : 0.52) : 0);
-      const startZ = oz + (isDual ? (dIdx === 0 ? -0.32 : 0.32) : 0);
-      const startDelay = dIdx * 0.055;
+
+      // Launch directly from the recalled die's exact current hand position (zero teleport!)
+      const startX = die.position.x;
+      const startY = Math.max(restY + 1.4, die.position.y);
+      const startZ = die.position.z;
+
+      const toCenterAng = Math.atan2(-startZ, -startX);
+      const distToCenter = Math.max(2.2, Math.hypot(startX, startZ));
+
+      // Per-die slight variation so dual dice have organic independent trajectories
+      const power = THREE.MathUtils.clamp(basePower + (isDual ? (Math.random() - 0.5) * 0.24 : 0), 0.50, 1.48);
+      const loft = THREE.MathUtils.clamp(baseLoft + (isDual ? (Math.random() - 0.5) * 0.26 : 0), 0.58, 1.58);
+      const spread = isDual ? (dIdx === 0 ? -0.14 : 0.14) + (Math.random() - 0.5) * 0.16 : 0;
+      const throwAng = toCenterAng + baseFanOffset + spread;
+      const travelDist = distToCenter * (0.56 + power * 0.64);
+
+      const endX = THREE.MathUtils.clamp(startX + Math.cos(throwAng) * travelDist, -3.95, 3.95);
+      const endZ = THREE.MathUtils.clamp(startZ + Math.sin(throwAng) * travelDist, -3.95, 3.95);
+
+      // Slight curved lateral flick perpendicular to throw direction
+      const dxBase = endX - startX;
+      const dzBase = endZ - startZ;
+      const dLen = Math.max(0.1, Math.hypot(dxBase, dzBase));
+      const perpX = -dzBase / dLen;
+      const perpZ = dxBase / dLen;
+      const curveAmt = (Math.random() - 0.5) * (0.65 + power * 0.55);
+
+      // Randomized bounce timings & heights driven by throw strength & loft!
+      const t1 = THREE.MathUtils.clamp(0.30 + loft * 0.095 + (Math.random() - 0.5) * 0.04, 0.28, 0.45);
+      const t2 = THREE.MathUtils.clamp(t1 + 0.23 + power * 0.05, t1 + 0.20, 0.75);
+      const t3 = THREE.MathUtils.clamp(t2 + 0.15 + power * 0.035, t2 + 0.13, 0.91);
+      const peakLift = 1.7 + loft * 2.1 + (dIdx * 0.24);
+      const bounce1H = 1.15 + loft * 0.85 + power * 0.40;
+      const bounce2H = bounce1H * (0.34 + Math.random() * 0.15);
+      const bounce3H = bounce2H * (0.24 + Math.random() * 0.14);
+
+      const dur = (1.68 + power * 0.44 + loft * 0.12) / speedClamp;
+      const startDelay = dIdx * (0.04 + Math.random() * 0.045);
 
       const targetQ = getDieTargetQuaternion(values[dIdx]);
       const axisA = new THREE.Vector3(
-        (Math.random() > 0.5 ? 1 : -1) * (0.9 + Math.random() * 0.28),
-        0.32 + Math.random() * 0.22,
-        (Math.random() > 0.5 ? 1 : -1) * (0.85 + Math.random() * 0.28)
+        (Math.random() > 0.5 ? 1 : -1) * (0.85 + Math.random() * 0.35),
+        0.25 + Math.random() * 0.32,
+        (Math.random() > 0.5 ? 1 : -1) * (0.80 + Math.random() * 0.35)
       ).normalize();
       const axisB = new THREE.Vector3(-axisA.z, 0.28, axisA.x).normalize();
 
-      die.position.set(startX, restY + 3.6, startZ);
       die.scale.setScalar(baseScale);
 
       return {
@@ -1319,15 +1483,28 @@ export class LudoScene3D {
         die,
         trails,
         startX,
+        startY,
         startZ,
         endX,
         endZ,
+        perpX,
+        perpZ,
+        curveAmt,
+        t1,
+        t2,
+        t3,
+        peakLift,
+        bounce1H,
+        bounce2H,
+        bounce3H,
+        dur,
+        hPow: 1.75 + power * 0.45, // softer toss decelerates sooner; stronger toss rolls farther!
         targetQ,
         axisA,
         axisB,
-        totalAngleA: Math.PI * 2 * 5,
-        totalAngleB: Math.PI * 2 * 2,
-        totalAngleY: (Math.random() > 0.5 ? 1 : -1) * Math.PI * 2 * 1.5,
+        totalAngleA: Math.PI * 2 * (3 + Math.round(power * 2.4)),
+        totalAngleB: Math.PI * 2 * (1 + Math.floor(Math.random() * 3)),
+        totalAngleY: (Math.random() > 0.5 ? 1 : -1) * Math.PI * 2 * (1.0 + Math.random() * 1.4),
         elapsed: -startDelay,
         t: 0,
         done: false,
@@ -1338,8 +1515,8 @@ export class LudoScene3D {
         deflectVel: new THREE.Vector3(),
         deflectSpinAxis: new THREE.Vector3(0, 1, 0),
         deflectSpinTotal: 0,
-        prevPos: new THREE.Vector3(startX, restY + 3.6, startZ),
-        currPos: new THREE.Vector3(startX, restY + 3.6, startZ),
+        prevPos: new THREE.Vector3(startX, startY, startZ),
+        currPos: new THREE.Vector3(startX, startY, startZ),
         realVel: new THREE.Vector3(),
       };
     });
@@ -1356,52 +1533,53 @@ export class LudoScene3D {
           const safeDt = Math.max(dt, 0.001);
           if (dieCollideCooldown > 0) dieCollideCooldown = Math.max(0, dieCollideCooldown - dt);
 
-          // Step A: Advance each die's base trajectory + deflection physics
+          // Step A: Advance each die's randomized base trajectory + deflection physics
           for (const st of states) {
             if (st.done) continue;
             st.elapsed += dt;
             if (st.elapsed < 0) continue;
 
             st.prevPos.copy(st.currPos);
-            st.t = Math.min(1, st.elapsed / dur);
+            st.t = Math.min(1, st.elapsed / st.dur);
             const t = st.t;
 
-            const hEase = 1 - Math.pow(1 - t, 2.0);
-            const baseX = THREE.MathUtils.lerp(st.startX, st.endX, hEase);
-            const baseZ = THREE.MathUtils.lerp(st.startZ, st.endZ, hEase);
+            const hEase = 1 - Math.pow(1 - t, st.hPow);
+            const curveArc = Math.sin(hEase * Math.PI) * st.curveAmt;
+            const baseX = THREE.MathUtils.lerp(st.startX, st.endX, hEase) + st.perpX * curveArc;
+            const baseZ = THREE.MathUtils.lerp(st.startZ, st.endZ, hEase) + st.perpZ * curveArc;
 
             let baseY = restY;
-            if (t < 0.38) {
-              const p = t / 0.38;
-              baseY = restY + (1 - p) * (1 - p) * 3.6 + 4 * p * (1 - p) * (4.1 + st.dIdx * 0.28);
+            if (t < st.t1) {
+              const p = t / st.t1;
+              baseY = restY + (1 - p) * (st.startY - restY) + 4 * p * (1 - p) * st.peakLift;
               if (!st.midSparkFired && p > 0.45) {
                 st.midSparkFired = true;
                 this.spawnBurst(st.die.position.clone(), '#FFF4C2', 3);
               }
-            } else if (t < 0.67) {
+            } else if (t < st.t2) {
               if (!st.firedBounce[0]) {
                 st.firedBounce[0] = true;
                 callbacks?.onBounce?.(0);
                 this.spawnShockwave(new THREE.Vector3(st.currPos.x, BOARD_TOP_Y + 0.05, st.currPos.z), '#F2C97D');
                 this.spawnBurst(new THREE.Vector3(st.currPos.x, BOARD_TOP_Y + 0.25, st.currPos.z), '#FFE066', 8);
               }
-              const p = (t - 0.38) / 0.29;
-              baseY = restY + 4 * p * (1 - p) * 2.25;
-            } else if (t < 0.87) {
+              const p = (t - st.t1) / Math.max(0.01, st.t2 - st.t1);
+              baseY = restY + 4 * p * (1 - p) * st.bounce1H;
+            } else if (t < st.t3) {
               if (!st.firedBounce[1]) {
                 st.firedBounce[1] = true;
                 callbacks?.onBounce?.(1);
                 this.spawnShockwave(new THREE.Vector3(st.currPos.x, BOARD_TOP_Y + 0.05, st.currPos.z), '#F2C97D');
               }
-              const p = (t - 0.67) / 0.20;
-              baseY = restY + 4 * p * (1 - p) * 0.88;
+              const p = (t - st.t2) / Math.max(0.01, st.t3 - st.t2);
+              baseY = restY + 4 * p * (1 - p) * st.bounce2H;
             } else {
               if (!st.firedBounce[2]) {
                 st.firedBounce[2] = true;
                 callbacks?.onBounce?.(2);
               }
-              const p = (t - 0.87) / 0.13;
-              baseY = restY + 4 * p * (1 - p) * 0.24;
+              const p = (t - st.t3) / Math.max(0.01, 1 - st.t3);
+              baseY = restY + 4 * p * (1 - p) * st.bounce3H;
             }
 
             // Integrate deflection velocity with friction & gravity
@@ -1625,7 +1803,7 @@ export class LudoScene3D {
               }
             });
 
-            const bDist = Math.min(Math.abs(t - 0.38), Math.abs(t - 0.67) * 1.4, Math.abs(t - 0.87) * 2.2);
+            const bDist = Math.min(Math.abs(t - st.t1), Math.abs(t - st.t2) * 1.4, Math.abs(t - st.t3) * 2.2);
             const impact = Math.max(0, 1 - bDist / 0.035);
             const sq = 1 - impact * 0.08;
             st.die.scale.set(baseScale / Math.sqrt(sq), baseScale * sq, baseScale / Math.sqrt(sq));

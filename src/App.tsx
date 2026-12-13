@@ -552,13 +552,21 @@ export default function App() {
     setStepCount(null);
     setRollAnimSeq((n) => n + 1);
 
-    // Character shakes dice in hand -> tosses right on the "Ei!!" swing!
-    voiceEngine.playDiceRattle();
-    sc.animateCharacterThrowPose(seat, mult);
+    // 1. Recall the resting die(s) from the board right into the active character's hands, then rattle & toss!
     sayLine(seat, ch.lines.roll);
+    voiceEngine.playDiceRecall();
+    const recallPromise = sc.animateDiceRecallToSeat(seat, useTwoDice ? 2 : 1, mult);
 
-    const windupMs = Math.round(230 / Math.max(0.85, Math.min(1.35, mult)));
-    await sleep(windupMs);
+    // Start the character's energetic rattle & throw pose right as the die arrives in their hands!
+    const flyDelayMs = Math.round(290 / Math.max(0.85, Math.min(1.4, mult)));
+    setTimeout(() => {
+      if (sid === sessionIdRef.current) {
+        voiceEngine.playDiceRattle();
+        sc.animateCharacterThrowPose(seat, mult);
+      }
+    }, flyDelayMs);
+
+    await recallPromise;
     if (sid !== sessionIdRef.current) return;
 
     voiceEngine.playVoice(p.characterId, 'roll');
