@@ -188,8 +188,60 @@ export class LudoScene3D {
   private onTokenClick: ((tokenId: string) => void) | null = null;
   private onDiceClick: ((swipe?: DiceSwipeThrowInput) => void) | null = null;
   private onDieGrab: (() => void) | null = null;
+  private onRimTap: ((strength: number) => void) | null = null;
+  private onRimDieClack: ((strength: number) => void) | null = null;
   private onBoardRotateChange: ((deg: number) => void) | null = null;
   private diceClickable = false;
+
+  // Playful board-rim tap vibration state (shudders board, ripples pins & hops resting dice without changing face!)
+  private pointerDownTimeMs = 0;
+  private boardShakeTime = 0;
+  private boardShakeDur = 0.30;
+  private boardShakeDirX = 0;
+  private boardShakeDirZ = 0;
+  private pendingRimPinImpulses: {
+    tv: TokenVisual;
+    delay: number;
+    jumpVel: number;
+    wobble: number;
+    dirX: number;
+    dirZ: number;
+    jiggleX: number;
+    jiggleZ: number;
+  }[] = [];
+  private dieRimHops: {
+    active: boolean;
+    delay: number;
+    elapsed: number;
+    dur: number;
+    startX: number;
+    startZ: number;
+    endX: number;
+    endZ: number;
+    baseY: number;
+    peakH: number;
+    baseQuat: THREE.Quaternion;
+    tiltAxis: THREE.Vector3;
+    maxTilt: number;
+    yawJitter: number;
+    strength: number;
+  }[] = [0, 1].map(() => ({
+    active: false,
+    delay: 0,
+    elapsed: 0,
+    dur: 0.26,
+    startX: 0,
+    startZ: 0,
+    endX: 0,
+    endZ: 0,
+    baseY: BOARD_TOP_Y + 0.58,
+    peakH: 0.4,
+    baseQuat: new THREE.Quaternion(),
+    tiltAxis: new THREE.Vector3(1, 0, 0),
+    maxTilt: 0.3,
+    yawJitter: 0,
+    strength: 0.6,
+  }));
 
   // Tactile human die grab & swipe-velocity throw state
   private isHoldingDie = false;
@@ -352,6 +404,11 @@ export class LudoScene3D {
 
   public setOnDieGrab(cb: () => void) {
     this.onDieGrab = cb;
+  }
+
+  public setOnRimTap(cb: (strength: number) => void, onDieClack?: (strength: number) => void) {
+    this.onRimTap = cb;
+    this.onRimDieClack = onDieClack ?? null;
   }
 
   public setOnBoardRotateChange(cb: (deg: number) => void) {
@@ -1551,6 +1608,7 @@ export class LudoScene3D {
 
     this.dieReadyRingMesh.visible = false;
     this.dieSwipeGuideGroup.visible = false;
+    for (const h of this.dieRimHops) h.active = false;
 
     const isDual = values.length >= 2 && this.dieObjs.length >= 2;
     this.dieObjs[0].visible = true;
@@ -3287,6 +3345,7 @@ export class LudoScene3D {
       });
 
       this.dieReadyRingMesh.visible = false;
+      for (const h of this.dieRimHops) h.active = false;
       this.dieSwipeGuideGroup.visible = true;
       this.dieSwipeGuideGroup.position.set(wx, BOARD_TOP_Y + 0.06, wz);
       this.dieSwipeArrowShaft.visible = false;
@@ -3300,6 +3359,7 @@ export class LudoScene3D {
     if (this.activePointers.size === 1) {
       this.dragStartX = ev.clientX;
       this.dragStartY = ev.clientY;
+      this.pointerDownTimeMs = performance.now();
       this.isDraggingBoard = false;
       this.suppressDragUntilRelease = false;
     } else if (this.activePointers.size === 2) {
@@ -3392,6 +3452,15 @@ export class LudoScene3D {
       return;
     }
 
+    const wasCleanTap =
+      ev.type === 'pointerup' &&
+      !this.lobbyOrbit &&
+      !this.isDraggingBoard &&
+      !this.suppressDragUntilRelease &&
+      this.activePointers.size === 1 &&
+      Math.hypot(ev.clientX - this.dragStartX, ev.clientY - this.dragStartY) < 12 &&
+      performance.now() - this.pointerDownTimeMs < 380;
+
     this.activePointers.delete(ev.pointerId);
     if (this.activePointers.size < 2) {
       this.lastPinchDist = 0;
@@ -3403,7 +3472,142 @@ export class LudoScene3D {
       this.suppressDragUntilRelease = false;
       this.renderer.domElement.style.cursor = 'grab';
     }
+
+    if (wasCleanTap) {
+      const pt = this.raycastBoardPlane(ev, BOARD_TOP_Y + 0.12);
+      if (pt && this.isPointOnBoardRim(pt.x, pt.z)) {
+        this.triggerRimTapVibration(pt.x, pt.z);
+      }
+    }
   };
+
+  /** Check whether a tapped point on the board plane lies along the wooden rim/edge of the active board */
+  private isPointOnBoardRim(x: number, z: number): boolean {
+    const ax = Math.abs(x);
+    const az = Math.abs(z);
+    const cheb = Math.max(ax, az);
+    if (this.boardType === 'octagon') {
+      const octNorm = Math.max(cheb / 6.45, (ax + az) / 9.16);
+      return octNorm >= 0.78 && octNorm <= 1.20;
+    }
+    if (this.boardType === 'classic_box') {
+      return cheb >= 6.45 && cheb <= 8.45;
+    }
+    // square_classic (15x15 walnut frame)
+    return cheb >= 7.05 && cheb <= 8.95;
+  }
+
+  /**
+   * Playful Easter egg: tapping the wooden board rim sends a real physical vibration ripple
+   * across the board, hopping & wobbling nearby pins and rattling resting dice (preserving die faces!).
+   */
+  public triggerRimTapVibration(tapX: number, tapZ: number) {
+    // 1. Tactile wood knock sound + warm ripple ring right where the user tapped the rim!
+    this.onRimTap?.(0.95 + Math.random() * 0.18);
+    this.spawnShockwave(new THREE.Vector3(tapX, BOARD_TOP_Y + 0.08, tapZ), '#F7D08A');
+    this.spawnBurst(new THREE.Vector3(tapX, BOARD_TOP_Y + 0.22, tapZ), '#FFE8A3', 4);
+
+    // 2. Subtle damped micro-shudder on the wooden board itself!
+    const tapLen = Math.max(0.1, Math.hypot(tapX, tapZ));
+    this.boardShakeDirX = tapX / tapLen;
+    this.boardShakeDirZ = tapZ / tapLen;
+    this.boardShakeDur = 0.28;
+    this.boardShakeTime = this.boardShakeDur;
+
+    // 3. Wave-propagated rattle-hop & cute wobble across every stationary 3D pin!
+    for (const tv of this.tokenVisuals.values()) {
+      if (tv.isAnimating || tv.isThrowingPose) continue;
+      const dx = tv.basePos.x - tapX;
+      const dz = tv.basePos.z - tapZ;
+      const dist = Math.hypot(dx, dz);
+      const prox = THREE.MathUtils.clamp(1.16 - dist / 14.5, 0.24, 1.0);
+      const inv = dist > 0.05 ? 1 / dist : 1;
+      const nx = dist > 0.05 ? dx * inv : Math.cos(tv.tokenIndex * 1.6);
+      const nz = dist > 0.05 ? dz * inv : Math.sin(tv.tokenIndex * 1.6);
+      const jitterAng = (Math.random() - 0.5) * 0.65;
+      const cA = Math.cos(jitterAng);
+      const sA = Math.sin(jitterAng);
+      const jx = nx * cA - nz * sA;
+      const jz = nx * sA + nz * cA;
+
+      this.pendingRimPinImpulses.push({
+        tv,
+        delay: dist * 0.019,
+        jumpVel: 2.5 + prox * 3.9 + Math.random() * 1.0,
+        wobble: 0.34 + prox * 0.44,
+        dirX: jx,
+        dirZ: jz,
+        jiggleX: jx * (0.06 + prox * 0.12),
+        jiggleZ: jz * (0.06 + prox * 0.12),
+      });
+    }
+
+    // 4. Rattle-hop & tiny playful scoot on resting wooden dice (ALWAYS preserves exact top face value!)
+    if (!this.isHoldingDie && this.anims.length === 0) {
+      this.dieObjs.forEach((die, idx) => {
+        if (!die.visible || this.dieKickAnimating[idx]) return;
+        const hop = this.dieRimHops[idx];
+        // Snap any in-progress hop cleanly to its base before re-hopping on rapid drumming!
+        if (hop.active) {
+          die.quaternion.copy(hop.baseQuat);
+        }
+        const dx = die.position.x - tapX;
+        const dz = die.position.z - tapZ;
+        const dist = Math.hypot(dx, dz);
+        const prox = THREE.MathUtils.clamp(1.18 - dist / 14.0, 0.28, 1.0);
+        const inv = dist > 0.05 ? 1 / dist : 1;
+        const nx = dist > 0.05 ? dx * inv : 0;
+        const nz = dist > 0.05 ? dz * inv : 1;
+
+        const scootDist = 0.09 + prox * 0.24;
+        let endX = THREE.MathUtils.clamp(die.position.x + nx * scootDist + (Math.random() - 0.5) * 0.08, -4.35, 4.35);
+        let endZ = THREE.MathUtils.clamp(die.position.z + nz * scootDist + (Math.random() - 0.5) * 0.08, -4.35, 4.35);
+
+        // Keep resting die safely clear of stationary pins and the sibling die
+        for (const tv of this.tokenVisuals.values()) {
+          const pdx = endX - tv.basePos.x;
+          const pdz = endZ - tv.basePos.z;
+          const pd = Math.hypot(pdx, pdz);
+          if (pd < DIE_PIN_MIN_DIST) {
+            const pInv = pd > 0.01 ? 1 / pd : 1;
+            endX = tv.basePos.x + (pd > 0.01 ? pdx * pInv : nx) * (DIE_PIN_MIN_DIST + 0.04);
+            endZ = tv.basePos.z + (pd > 0.01 ? pdz * pInv : nz) * (DIE_PIN_MIN_DIST + 0.04);
+          }
+        }
+        const otherIdx = idx === 0 ? 1 : 0;
+        if (this.dieObjs[otherIdx]?.visible) {
+          const odx = endX - this.dieObjs[otherIdx].position.x;
+          const odz = endZ - this.dieObjs[otherIdx].position.z;
+          const od = Math.hypot(odx, odz);
+          if (od < DIE_DIE_MIN_DIST) {
+            const oInv = od > 0.01 ? 1 / od : 1;
+            endX = this.dieObjs[otherIdx].position.x + (od > 0.01 ? odx * oInv : 1) * (DIE_DIE_MIN_DIST + 0.05);
+            endZ = this.dieObjs[otherIdx].position.z + (od > 0.01 ? odz * oInv : 0) * (DIE_DIE_MIN_DIST + 0.05);
+          }
+        }
+        endX = THREE.MathUtils.clamp(endX, -4.35, 4.35);
+        endZ = THREE.MathUtils.clamp(endZ, -4.35, 4.35);
+
+        const yawJitter = (Math.random() - 0.5) * 0.34 * prox;
+        const yawQ = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), yawJitter);
+        hop.baseQuat.copy(yawQ.multiply(die.quaternion.clone()));
+        hop.tiltAxis.set(-nz + (Math.random() - 0.5) * 0.4, 0, nx + (Math.random() - 0.5) * 0.4).normalize();
+        hop.startX = die.position.x;
+        hop.startZ = die.position.z;
+        hop.endX = endX;
+        hop.endZ = endZ;
+        hop.baseY = BOARD_TOP_Y + 0.58;
+        hop.peakH = 0.28 + prox * 0.58 + Math.random() * 0.12;
+        hop.maxTilt = (0.20 + prox * 0.28) * (Math.random() > 0.5 ? 1 : -1);
+        hop.yawJitter = yawJitter;
+        hop.delay = dist * 0.017;
+        hop.elapsed = 0;
+        hop.dur = 0.24 + prox * 0.11;
+        hop.strength = prox;
+        hop.active = true;
+      });
+    }
+  }
 
   private handleWheel = (ev: WheelEvent) => {
     if (this.lobbyOrbit) return;
@@ -3453,6 +3657,71 @@ export class LudoScene3D {
       this.camera.up.copy(targetUp);
       this.camera.position.set(this.camPosCurr.x, this.camPosCurr.y + arcLift, this.camPosCurr.z);
       this.camera.lookAt(this.camLookCurr);
+    }
+
+    // Board rim-tap micro-shudder & wave-propagated pin/die vibration!
+    if (this.boardGroup && this.boardShakeTime > 0) {
+      this.boardShakeTime = Math.max(0, this.boardShakeTime - dt);
+      const u = 1 - this.boardShakeTime / this.boardShakeDur;
+      const damp = Math.exp(-u * 6.5);
+      const wave = Math.sin(u * Math.PI * 3.5) * damp;
+      this.boardGroup.position.y = -Math.sin(u * Math.PI) * 0.035 * damp;
+      // Dip slightly toward the tapped rim then spring back cleanly!
+      this.boardGroup.rotation.x = this.boardShakeDirZ * wave * 0.016;
+      this.boardGroup.rotation.z = -this.boardShakeDirX * wave * 0.016;
+      if (this.boardShakeTime === 0) {
+        this.boardGroup.position.y = 0;
+        this.boardGroup.rotation.set(0, 0, 0);
+      }
+    }
+
+    for (let i = this.pendingRimPinImpulses.length - 1; i >= 0; i--) {
+      const imp = this.pendingRimPinImpulses[i];
+      imp.delay -= dt;
+      if (imp.delay <= 0) {
+        this.pendingRimPinImpulses.splice(i, 1);
+        if (!imp.tv.isAnimating && !imp.tv.isThrowingPose) {
+          imp.tv.dodgeJumpVel = Math.max(imp.tv.dodgeJumpVel, imp.jumpVel);
+          imp.tv.hitWobble = Math.max(imp.tv.hitWobble, imp.wobble);
+          imp.tv.hitDirX = imp.dirX;
+          imp.tv.hitDirZ = imp.dirZ;
+          imp.tv.dodgeCurr.x += imp.jiggleX;
+          imp.tv.dodgeCurr.z += imp.jiggleZ;
+        }
+      }
+    }
+
+    for (let idx = 0; idx < this.dieRimHops.length; idx++) {
+      const hop = this.dieRimHops[idx];
+      if (!hop.active) continue;
+      const die = this.dieObjs[idx];
+      if (!die || !die.visible || this.isHoldingDie || this.anims.length > 0) {
+        hop.active = false;
+        continue;
+      }
+      if (hop.delay > 0) {
+        hop.delay -= dt;
+        continue;
+      }
+      hop.elapsed += dt;
+      const u = Math.min(1, hop.elapsed / hop.dur);
+      const easeX = 1 - Math.pow(1 - u, 2.2);
+      const y = hop.baseY + 4 * hop.peakH * u * (1 - u);
+      die.position.set(
+        THREE.MathUtils.lerp(hop.startX, hop.endX, easeX),
+        y,
+        THREE.MathUtils.lerp(hop.startZ, hop.endZ, easeX)
+      );
+      const tiltAngle = Math.sin(u * Math.PI * 2.0) * (1 - u * 0.3) * hop.maxTilt;
+      const qTilt = new THREE.Quaternion().setFromAxisAngle(hop.tiltAxis, tiltAngle);
+      die.quaternion.copy(qTilt.multiply(hop.baseQuat.clone()));
+
+      if (u >= 1) {
+        hop.active = false;
+        die.position.set(hop.endX, hop.baseY, hop.endZ);
+        die.quaternion.copy(hop.baseQuat);
+        this.onRimDieClack?.(hop.strength);
+      }
     }
 
     // Update active tween animations

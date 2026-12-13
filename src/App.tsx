@@ -715,6 +715,14 @@ export default function App() {
     sceneRef.current?.setOnDieGrab(() => {
       voiceEngine.playWoodTap(0, 0.36, 1.38);
     });
+    sceneRef.current?.setOnRimTap(
+      (strength) => {
+        voiceEngine.playBoardRimKnock(strength);
+      },
+      (dieStrength) => {
+        voiceEngine.playWoodTap(0, 0.42 + dieStrength * 0.36, 1.12 + dieStrength * 0.22);
+      }
+    );
   }, [handleRollDice]);
 
   // Automatic CPU turn driver
