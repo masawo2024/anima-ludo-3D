@@ -1124,10 +1124,11 @@ export class LudoScene3D {
       const tmpl = this.modelTemplates.get(ch.id);
       if (!tmpl) continue;
 
-      const isTall = ch.id === 'rabbit';
-      const camY = isTall ? 1.32 : 1.20;
-      const camZ = isTall ? 2.48 : 2.12;
-      const lookY = isTall ? 1.12 : 1.00;
+      const isTall = ch.id === 'rabbit' || ch.id === 'mouse';
+      const isEel = ch.id === 'eel';
+      const camY = isEel ? 1.42 : isTall ? 1.32 : 1.20;
+      const camZ = isEel ? 2.18 : isTall ? 2.48 : 2.12;
+      const lookY = isEel ? 1.24 : isTall ? 1.12 : 1.00;
 
       // 1. Facing LEFT (for right-side seats P2 & P3 looking inward toward center)
       const cloneL = tmpl.clone(true);

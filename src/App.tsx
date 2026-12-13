@@ -24,15 +24,19 @@ import { CHARACTERS, CharacterId, getCharacter } from './data/characters';
 import {
   BOARD_LIST,
   BoardType,
+  DEFAULT_OPTIONAL_RULES,
   MoveOption,
+  OptionalRules,
   PlayerConfig,
   PlayerType,
   SeatOrientation,
   TokenState,
   chooseCpuMove,
   createInitialTokens,
+  getBoardSpec,
   getBoardTeamColors,
   getLegalMoves,
+  getNextGoalSlot,
   isExtraRoll,
   promoteContiguousGoalTokens,
 } from './game/ludoRules';
@@ -131,6 +135,7 @@ export default function App() {
   const [sixStreak, setSixStreak] = useState<number>(0);
   const [turnCount, setTurnCount] = useState<number>(0);
   const [accelTurnThreshold, setAccelTurnThreshold] = useState<number>(20); // 0 = OFF
+  const [optionalRules, setOptionalRules] = useState<OptionalRules>(DEFAULT_OPTIONAL_RULES);
   const [accelNotice, setAccelNotice] = useState<boolean>(false);
   const [legalMoves, setLegalMoves] = useState<MoveOption[]>([]);
   const [rankings, setRankings] = useState<number[]>([]);
@@ -185,6 +190,8 @@ export default function App() {
   turnCountRef.current = turnCount;
   const accelThresholdRef = useRef(accelTurnThreshold);
   accelThresholdRef.current = accelTurnThreshold;
+  const optionalRulesRef = useRef(optionalRules);
+  optionalRulesRef.current = optionalRules;
   const boardTypeRef = useRef(boardType);
   boardTypeRef.current = boardType;
 
@@ -669,7 +676,13 @@ export default function App() {
     setDiceValues(rolledValues);
     diceRef.current = rolledValues;
 
-    const moves = getLegalMoves(boardTypeRef.current, tokensRef.current, seat, rolledValues);
+    const moves = getLegalMoves(
+      boardTypeRef.current,
+      tokensRef.current,
+      seat,
+      rolledValues,
+      optionalRulesRef.current
+    );
 
     if (moves.length === 0) {
       const sum = rolledValues.reduce((a, b) => a + b, 0);
@@ -812,6 +825,23 @@ export default function App() {
             progress: -1,
             finished: false,
           });
+        }
+      }
+    }
+
+    // If "instant goal on goal-zone entry" was toggled ON mid-game, immediately finish any pins already inside the goal zone!
+    if (optionalRulesRef.current.instantGoalOnEntry) {
+      const spec = getBoardSpec(boardTypeRef.current);
+      for (const p of activePlayers) {
+        const inZone = reconciled
+          .filter((t) => t.seatIndex === p.seatIndex && !t.finished && t.progress >= spec.homeStretchFirst)
+          .sort((a, b) => b.progress - a.progress);
+        for (const tok of inZone) {
+          const slot = getNextGoalSlot(boardTypeRef.current, reconciled, p.seatIndex);
+          if (slot >= spec.goalZoneMin) {
+            tok.progress = slot;
+            tok.finished = true;
+          }
         }
       }
     }
@@ -1185,52 +1215,104 @@ export default function App() {
               </div>
             </div>
 
-            {/* Rules + 2-Dice Acceleration Setting Strip */}
+            {/* Rules + 2-Dice Acceleration + Optional Rules Strip */}
             <div
               style={{
                 display: 'flex',
-                flexWrap: 'wrap',
-                alignItems: 'center',
-                justifyContent: 'space-between',
+                flexDirection: 'column',
                 gap: 8,
                 marginBottom: 14,
               }}
             >
-              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, fontSize: 11, fontWeight: 700, color: '#63462C' }}>
-                {[
-                  '🚀 5か6で出撃（2ダイス時は片方でOK）',
-                  '🔥 6でおかわり（2ダイス時は両方6）',
-                  '💥 衝突で待機へ弾き飛ばし',
-                  '👑 ゴール最後4マスに奥から詰め',
-                ].map((tag) => (
-                  <span
-                    key={tag}
-                    style={{
-                      background: '#F5E7CF',
-                      border: '1px solid #DFC6A1',
-                      padding: '4px 9px',
-                      borderRadius: 999,
-                    }}
-                  >
-                    {tag}
-                  </span>
-                ))}
+              <div
+                style={{
+                  display: 'flex',
+                  flexWrap: 'wrap',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  gap: 8,
+                }}
+              >
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, fontSize: 11, fontWeight: 700, color: '#63462C' }}>
+                  {[
+                    '🚀 5か6で出撃（2ダイス時は片方でOK）',
+                    '🔥 6でおかわり（2ダイス時は両方6）',
+                    '💥 衝突で待機へ弾き飛ばし',
+                    optionalRules.instantGoalOnEntry
+                      ? '⚡ ゴールゾーンに入ったら即ゴール'
+                      : '👑 ゴール最後4マスに奥から詰め',
+                  ].map((tag) => (
+                    <span
+                      key={tag}
+                      style={{
+                        background: '#F5E7CF',
+                        border: '1px solid #DFC6A1',
+                        padding: '4px 9px',
+                        borderRadius: 999,
+                      }}
+                    >
+                      {tag}
+                    </span>
+                  ))}
+                </div>
+
+                {/* Acceleration threshold selector */}
+                <div style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: 11, fontWeight: 800, color: '#63462C' }}>
+                  <Flame size={14} color="#D96B16" />
+                  <span>2ダイス加速:</span>
+                  {[12, 20, 30, 0].map((th) => (
+                    <button
+                      key={th}
+                      onClick={() => setAccelTurnThreshold(th)}
+                      className={`pill-btn ${accelTurnThreshold === th ? 'active' : ''}`}
+                      style={{ padding: '3px 8px', borderRadius: 8, fontSize: 11, fontWeight: 800 }}
+                    >
+                      {th === 0 ? 'なし' : `${th}T〜`}
+                    </button>
+                  ))}
+                </div>
               </div>
 
-              {/* Acceleration threshold selector */}
-              <div style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: 11, fontWeight: 800, color: '#63462C' }}>
-                <Flame size={14} color="#D96B16" />
-                <span>2ダイス加速:</span>
-                {[12, 20, 30, 0].map((th) => (
-                  <button
-                    key={th}
-                    onClick={() => setAccelTurnThreshold(th)}
-                    className={`pill-btn ${accelTurnThreshold === th ? 'active' : ''}`}
-                    style={{ padding: '3px 8px', borderRadius: 8, fontSize: 11, fontWeight: 800 }}
-                  >
-                    {th === 0 ? 'なし' : `${th}T〜`}
-                  </button>
-                ))}
+              {/* Optional Rules Toggles */}
+              <div
+                style={{
+                  display: 'flex',
+                  flexWrap: 'wrap',
+                  alignItems: 'center',
+                  gap: 6,
+                  padding: '7px 10px',
+                  borderRadius: 12,
+                  background: '#FAF1E2',
+                  border: '1.5px solid #E3CDA9',
+                  fontSize: 11,
+                  fontWeight: 800,
+                  color: '#5C3F24',
+                }}
+              >
+                <span>⚙️ オプションルール:</span>
+                <button
+                  onClick={() =>
+                    setOptionalRules((prev) => ({ ...prev, noStackOwnPins: !prev.noStackOwnPins }))
+                  }
+                  className={`pill-btn ${optionalRules.noStackOwnPins ? 'active' : ''}`}
+                  style={{ padding: '4px 10px', borderRadius: 9, fontSize: 11, fontWeight: 800 }}
+                  title="自分のピン同士が同じマスに重なる移動・出撃を禁止します"
+                >
+                  🚫 1マスに複数ピン不可: {optionalRules.noStackOwnPins ? 'ON' : 'OFF'}
+                </button>
+                <button
+                  onClick={() =>
+                    setOptionalRules((prev) => ({
+                      ...prev,
+                      instantGoalOnEntry: !prev.instantGoalOnEntry,
+                    }))
+                  }
+                  className={`pill-btn ${optionalRules.instantGoalOnEntry ? 'active' : ''}`}
+                  style={{ padding: '4px 10px', borderRadius: 9, fontSize: 11, fontWeight: 800 }}
+                  title="色付きのゴールゾーンに1マスでも入ったら即ゴールになります"
+                >
+                  ⚡ ゴールゾーン進入で即ゴール: {optionalRules.instantGoalOnEntry ? 'ON' : 'OFF'}
+                </button>
               </div>
             </div>
 

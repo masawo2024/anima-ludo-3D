@@ -26,6 +26,18 @@ export interface TokenState {
   finished: boolean;
 }
 
+export interface OptionalRules {
+  /** Disallow landing/deploying onto a square already occupied by one of your own pins */
+  noStackOwnPins: boolean;
+  /** Entering the colored goal zone immediately counts as reaching Goal */
+  instantGoalOnEntry: boolean;
+}
+
+export const DEFAULT_OPTIONAL_RULES: OptionalRules = {
+  noStackOwnPins: false,
+  instantGoalOnEntry: false,
+};
+
 export interface MoveOption {
   tokenId: string;
   seatIndex: number;
@@ -302,7 +314,8 @@ export function getLegalMoves(
   boardType: BoardType,
   tokens: TokenState[],
   seatIndex: number,
-  diceValues: number[]
+  diceValues: number[],
+  rules: OptionalRules = DEFAULT_OPTIONAL_RULES
 ): MoveOption[] {
   const spec = BOARD_SPECS[boardType];
   const myTokens = tokens.filter((t) => t.seatIndex === seatIndex);
@@ -319,6 +332,13 @@ export function getLegalMoves(
     if (tok.progress === -1) {
       if (canDeploy) {
         const destGlobal = toGlobalTrackIndex(boardType, seatIndex, 0)!;
+        // Optional rule: prevent deploying onto Start if another of your own pins already occupies it
+        if (rules.noStackOwnPins) {
+          const ownOnStart = myTokens.some(
+            (other) => other.id !== tok.id && !other.finished && other.progress === 0
+          );
+          if (ownOnStart) continue;
+        }
         const captured = tokens
           .filter(
             (other) =>
@@ -344,14 +364,29 @@ export function getLegalMoves(
     }
 
     const rawTarget = tok.progress + totalSteps;
-    const isGoal = rawTarget >= nextGoalSlot;
+    // Optional rule: entering the colored goal zone immediately finishes the pin in the deepest open goal slot!
+    const isGoal = rules.instantGoalOnEntry
+      ? rawTarget >= spec.homeStretchFirst
+      : rawTarget >= nextGoalSlot;
     const targetProgress = isGoal ? nextGoalSlot : rawTarget;
 
-    if (targetProgress >= spec.goalZoneMin && !isGoal) {
+    if (targetProgress >= spec.homeStretchFirst && !isGoal) {
       const occupiedInGoalZone = myTokens.some(
         (other) => other.id !== tok.id && other.progress === targetProgress
       );
       if (occupiedInGoalZone) continue;
+    }
+
+    // Optional rule: prevent landing on an outer-track square already occupied by one of your own pins
+    const destGlobal = toGlobalTrackIndex(boardType, seatIndex, targetProgress);
+    if (rules.noStackOwnPins && destGlobal !== null) {
+      const ownOnDest = myTokens.some(
+        (other) =>
+          other.id !== tok.id &&
+          !other.finished &&
+          toGlobalTrackIndex(boardType, other.seatIndex, other.progress) === destGlobal
+      );
+      if (ownOnDest) continue;
     }
 
     const pathProgresses: number[] = [];
@@ -361,7 +396,6 @@ export function getLegalMoves(
     if (pathProgresses.length === 0) continue;
 
     let captured: string[] = [];
-    const destGlobal = toGlobalTrackIndex(boardType, seatIndex, targetProgress);
     if (destGlobal !== null) {
       captured = tokens
         .filter(

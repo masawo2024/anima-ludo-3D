@@ -240,6 +240,10 @@ class CuteVoiceEngine {
       bear: { base: 340, shift: 0.92, wave: 'triangle' },
       chick: { base: 980, shift: 1.5, wave: 'triangle' },
       panda: { base: 480, shift: 1.08, wave: 'triangle', vibRate: 5, vibDepth: 8 },
+      sheep: { base: 610, shift: 1.24, wave: 'sawtooth', vibRate: 13.5, vibDepth: 22 },
+      monkey: { base: 760, shift: 1.38, wave: 'sawtooth', vibRate: 9, vibDepth: 16 },
+      mouse: { base: 1040, shift: 1.56, wave: 'triangle', vibRate: 8, vibDepth: 12 },
+      eel: { base: 540, shift: 1.18, wave: 'sine', vibRate: 6.5, vibDepth: 20, echo: true },
     };
 
     const P = profiles[charId];
@@ -263,6 +267,16 @@ class CuteVoiceEngine {
       } else if (charId === 'chick') {
         this.playFormant({ ...common, fStart: b * 0.9, fMid: b * 1.35, fEnd: b * 1.0, dur: 0.11, vStart: 'i', vEnd: 'o' });
         this.playFormant({ ...common, delay: 0.13, fStart: b * 1.0, fMid: b * 1.4, fEnd: b * 1.1, dur: 0.11, vStart: 'i', vEnd: 'o' });
+      } else if (charId === 'sheep') {
+        this.playFormant({ ...common, fStart: b * 0.96, fMid: b * 1.12, fEnd: b * 0.98, dur: 0.28, vStart: 'e', vEnd: 'e' });
+      } else if (charId === 'monkey') {
+        this.playFormant({ ...common, fStart: b * 0.92, fEnd: b * 1.38, dur: 0.10, vStart: 'u', vEnd: 'i' });
+        this.playFormant({ ...common, delay: 0.11, fStart: b * 1.08, fEnd: b * 1.48, dur: 0.11, vStart: 'i', vEnd: 'i' });
+      } else if (charId === 'mouse') {
+        this.playFormant({ ...common, fStart: b * 1.05, fMid: b * 1.32, fEnd: b * 1.15, dur: 0.09, vStart: 'i', vEnd: 'u' });
+        this.playFormant({ ...common, delay: 0.10, fStart: b * 1.12, fMid: b * 1.38, fEnd: b * 1.22, dur: 0.10, vStart: 'i', vEnd: 'u' });
+      } else if (charId === 'eel') {
+        this.playFormant({ ...common, fStart: b * 0.88, fMid: b * 1.24, fEnd: b * 1.06, dur: 0.25, vStart: 'o', vEnd: 'o' });
       } else {
         this.playFormant({ ...common, fStart: b * 0.92, fMid: b * 1.28, fEnd: b * 1.05, dur: 0.15, vStart: 'u', vEnd: 'a' });
       }
@@ -394,6 +408,10 @@ class CuteVoiceEngine {
       bear: { base: 360, shift: 0.94, wave: 'triangle' },
       chick: { base: 980, shift: 1.52, wave: 'triangle' },
       panda: { base: 500, shift: 1.10, wave: 'triangle', vibRate: 5, vibDepth: 8 },
+      sheep: { base: 620, shift: 1.26, wave: 'sawtooth', vibRate: 13, vibDepth: 20 },
+      monkey: { base: 770, shift: 1.40, wave: 'sawtooth', vibRate: 9, vibDepth: 15 },
+      mouse: { base: 1050, shift: 1.58, wave: 'triangle', vibRate: 8, vibDepth: 10 },
+      eel: { base: 550, shift: 1.20, wave: 'sine', vibRate: 6.5, vibDepth: 18, echo: true },
     };
 
     const P = profiles[charId];
@@ -499,6 +517,7 @@ class CuteVoiceEngine {
       const baseMap: Record<CharacterId, number> = {
         dog: 560, cat: 720, rabbit: 900, frog: 460,
         ghost: 660, bear: 380, chick: 990, panda: 520,
+        sheep: 630, monkey: 780, mouse: 1050, eel: 560,
       };
       const b = baseMap[charId];
       this.playFormant({
@@ -527,6 +546,7 @@ class CuteVoiceEngine {
       const baseMap: Record<CharacterId, number> = {
         dog: 560, cat: 720, rabbit: 900, frog: 460,
         ghost: 660, bear: 380, chick: 990, panda: 520,
+        sheep: 630, monkey: 780, mouse: 1050, eel: 560,
       };
       const b = baseMap[charId];
       this.playFormant({
@@ -562,6 +582,7 @@ class CuteVoiceEngine {
       const baseMap: Record<CharacterId, number> = {
         dog: 550, cat: 700, rabbit: 880, frog: 450,
         ghost: 650, bear: 370, chick: 960, panda: 500,
+        sheep: 620, monkey: 760, mouse: 1020, eel: 550,
       };
       const b = baseMap[charId];
       this.playFormant({

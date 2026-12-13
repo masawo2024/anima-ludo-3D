@@ -335,74 +335,150 @@ def build_character(char_id, mats):
         parts.append(tail)
 
     elif char_id == "cat":
-        # Matarou — Round-faced Scottish Fold Cat Ludo Pin!
-        coat = mats["scottish_coat"]
-        cream = mats["cream"]
-        tabby = mats["scottish_tabby"]
-        parts += create_ludo_pin_base("cat", coat, team, wood_base)
+        # Matarou — Fluffy Hachiware (White x Dark Charcoal-Brown) Scottish Fold Kitten Ludo Pin!
+        # Modeled faithfully after the user's adorable photo: inverted-V white blaze, dark charcoal-brown cap & saddle,
+        # tiny folded ears, soulful blue-grey kitten eyes, tiny pink nose, and fluffy white chest!
+        fur_white = mats["white"]
+        fur_dark = mats["matarou_dark"]
+        fur_warm = mats["matarou_warm"]
+        eye_blue = mats["kitten_eye_blue"]
+        parts += create_ludo_pin_base("cat", fur_white, team, wood_base)
 
-        # Cute cream tummy
-        belly = add_sphere("cat_belly", 0.19, (0, -0.15, 0.44), scale=(0.90, 0.55, 1.15), mat=cream)
-        parts.append(belly)
+        # Dark charcoal-brown saddle patch wrapping across the back & flanks of the fluffy white pin body
+        saddle_back = add_sphere("cat_saddle_back", 0.245, (0, 0.085, 0.43), scale=(1.02, 0.88, 1.18), mat=fur_dark, segs=26, rings=18)
+        saddle_l = add_sphere("cat_saddle_L", 0.175, (-0.13, 0.01, 0.39), scale=(0.82, 0.92, 1.15), mat=fur_dark, segs=20, rings=14)
+        saddle_r = add_sphere("cat_saddle_R", 0.175, (0.13, 0.01, 0.39), scale=(0.82, 0.92, 1.15), mat=fur_dark, segs=20, rings=14)
+        # Fluffy snow-white chest ruff in front
+        chest_fluff = add_sphere("cat_chest_fluff", 0.195, (0, -0.155, 0.49), scale=(0.95, 0.62, 1.05), mat=fur_white, segs=24, rings=16)
+        parts += [saddle_back, saddle_l, saddle_r, chest_fluff]
 
-        # Red collar + golden bell
+        # Red collar + golden bell (Matarou's signature accessory!)
         collar = add_torus("cat_collar", 0.205, 0.036, (0, 0, 0.73), scale=(1, 1.02, 0.9), mat=red)
-        bell = add_sphere("cat_bell", 0.068, (0, -0.24, 0.68), mat=gold)
+        bell = add_sphere("cat_bell", 0.066, (0, -0.245, 0.68), mat=gold)
         parts += [collar, bell]
 
-        # Extra-ROUND adorable Scottish Fold head (wider & chubbier cheeks!)
-        head = add_sphere("cat_head", 0.39, (0, 0, 1.04), scale=(1.12, 0.98, 0.93), mat=coat, segs=32, rings=22)
+        # Extra-ROUND fluffy kitten head (snow-white base for cheeks, muzzle, and center blaze!)
+        head = add_sphere("cat_head", 0.388, (0, 0, 1.045), scale=(1.12, 0.98, 0.93), mat=fur_white, segs=36, rings=24)
         parts.append(head)
 
-        # Soft forehead tabby stripe accent
-        for idx, x_o in enumerate((-0.075, 0.0, 0.075)):
-            stripe = add_sphere(f"cat_stripe_{idx}", 0.045, (x_o, -0.22, 1.32), scale=(0.45, 1.4, 0.55), rot=(math.radians(32), 0, 0), mat=tabby)
-            parts.append(stripe)
-
-        # Plump round muzzle pads (omega cat mouth look!)
+        # Signature Hachiware (inverted-V white blaze!) dark charcoal-brown cap & side temple markings:
+        # Back-top cap covering crown & occiput
+        cap_back = add_sphere("cat_cap_back", 0.382, (0, 0.045, 1.085), scale=(1.10, 0.96, 0.91), mat=fur_dark, segs=32, rings=20)
+        parts.append(cap_back)
+        # Left & Right angled Hachiware lobes parting cleanly in an inverted-V down between the eyes!
         for sgn in (-1, 1):
-            pad = add_sphere(f"cat_pad_{sgn}", 0.092, (sgn * 0.075, -0.34, 0.955), scale=(1.15, 0.75, 0.85), mat=cream)
-            parts.append(pad)
+            lobe_top = add_sphere(
+                f"cat_hachi_top_{sgn}", 0.255,
+                (sgn * 0.185, -0.075, 1.195),
+                scale=(1.02, 1.12, 0.80),
+                rot=(math.radians(18), sgn * math.radians(26), sgn * math.radians(-22)),
+                mat=fur_dark, segs=26, rings=18
+            )
+            lobe_eye = add_sphere(
+                f"cat_hachi_eye_{sgn}", 0.215,
+                (sgn * 0.225, -0.145, 1.095),
+                scale=(0.88, 0.98, 0.76),
+                rot=(math.radians(10), sgn * math.radians(18), sgn * math.radians(-28)),
+                mat=fur_dark, segs=24, rings=16
+            )
+            # Soft warm grey-brown tabby highlight near the temple/ear edge just like the kitten photo!
+            warm_tuft = add_sphere(
+                f"cat_warm_tuft_{sgn}", 0.115,
+                (sgn * 0.31, -0.09, 1.18),
+                scale=(0.85, 0.75, 0.65),
+                rot=(math.radians(14), sgn * math.radians(20), 0),
+                mat=fur_warm, segs=18, rings=12
+            )
+            parts += [lobe_top, lobe_eye, warm_tuft]
 
-        # Signature Scottish Fold FOLDED EARS! (soft rounded pillowy folded ears hugging the round head)
+        # Crisp snow-white inverted-V forehead blaze rising cleanly between the eyes!
+        blaze = add_cone(
+            "cat_white_blaze", 0.125, 0.015, 0.27,
+            (0, -0.325, 1.155),
+            scale=(0.95, 0.42, 1.0),
+            rot=(math.radians(24), 0, 0),
+            mat=fur_white, verts=22
+        )
+        parts.append(blaze)
+
+        # Plump snow-white chubby kitten cheeks & muzzle pads!
+        for sgn in (-1, 1):
+            pad = add_sphere(f"cat_pad_{sgn}", 0.094, (sgn * 0.075, -0.345, 0.955), scale=(1.16, 0.76, 0.86), mat=fur_white)
+            cheek_fluff = add_sphere(f"cat_cheek_fluff_{sgn}", 0.165, (sgn * 0.24, -0.175, 0.945), scale=(1.08, 0.80, 0.76), mat=fur_white)
+            parts += [pad, cheek_fluff]
+
+        # Signature TINY Scottish Fold folded ears tucked softly into the round head!
         for sgn in (-1, 1):
             ear_base = add_sphere(
-                f"cat_ear_base_{sgn}", 0.115,
-                (sgn * 0.255, 0.00, 1.305),
-                scale=(1.12, 0.88, 0.65),
-                rot=(math.radians(16), sgn * math.radians(26), sgn * math.radians(-14)),
-                mat=tabby
+                f"cat_ear_base_{sgn}", 0.108,
+                (sgn * 0.265, 0.01, 1.295),
+                scale=(1.10, 0.86, 0.58),
+                rot=(math.radians(18), sgn * math.radians(28), sgn * math.radians(-14)),
+                mat=fur_dark
             )
             ear_flap = add_sphere(
-                f"cat_ear_flap_{sgn}", 0.102,
-                (sgn * 0.315, -0.095, 1.245),
-                scale=(0.82, 0.48, 1.05),
-                rot=(math.radians(48), sgn * math.radians(-38), sgn * math.radians(18)),
-                mat=coat
+                f"cat_ear_flap_{sgn}", 0.094,
+                (sgn * 0.325, -0.078, 1.245),
+                scale=(0.82, 0.46, 0.96),
+                rot=(math.radians(46), sgn * math.radians(-38), sgn * math.radians(16)),
+                mat=fur_warm
             )
             parts += [ear_base, ear_flap]
 
-        # Cute pink triangle nose
-        nose = add_sphere("cat_nose", 0.040, (0, -0.405, 1.00), scale=(1.25, 0.7, 0.85), mat=pink)
+        # Tiny baby-pink nose
+        nose = add_sphere("cat_nose", 0.038, (0, -0.408, 0.995), scale=(1.22, 0.68, 0.82), mat=pink)
         parts.append(nose)
 
-        # Big round soulful Scottish Fold eyes
-        parts += add_cute_eyes("cat", -0.355, 1.06, x_off=0.15, eye_r=0.066, dark_mat=dark, white_mat=white, cheek_mat=cheek, cheek_z_off=-0.085, cheek_x_off=0.25)
+        # Big soulful blue-grey Scottish Fold kitten eyes with glossy dark pupil + white catchlight!
+        for side, sgn in (("L", -1), ("R", 1)):
+            iris = add_sphere(
+                f"cat_iris_{side}", 0.068,
+                (sgn * 0.148, -0.352, 1.055),
+                scale=(0.98, 0.58, 1.04),
+                mat=eye_blue, segs=22, rings=14
+            )
+            pupil = add_sphere(
+                f"cat_pupil_{side}", 0.048,
+                (sgn * 0.148, -0.376, 1.055),
+                scale=(0.95, 0.55, 1.02),
+                mat=dark, segs=18, rings=12
+            )
+            hi = add_sphere(
+                f"cat_eye_hi_{side}", 0.022,
+                (sgn * 0.148 - 0.018, -0.402, 1.078),
+                scale=(1, 0.55, 1),
+                mat=white, segs=12, rings=10
+            )
+            ch = add_sphere(
+                f"cat_cheek_{side}", 0.062,
+                (sgn * 0.245, -0.315, 0.965),
+                scale=(1.08, 0.42, 0.64),
+                rot=(0, 0, sgn * 0.35),
+                mat=cheek, segs=16, rings=10
+            )
+            parts += [iris, pupil, hi, ch]
 
-        # Whiskers (short cute toy pegs)
+        # Delicate white kitten whiskers!
         for sgn in (-1, 1):
-            for wi, (dz, ang) in enumerate(((0.015, 0.12), (-0.035, -0.10))):
+            for wi, (dz, ang) in enumerate(((0.015, 0.12), (-0.032, -0.10))):
                 wh = add_cylinder(
-                    f"cat_whisker_{sgn}_{wi}", 0.010, 0.16,
-                    (sgn * 0.36, -0.25, 0.96 + dz),
+                    f"cat_whisker_{sgn}_{wi}", 0.0085, 0.155,
+                    (sgn * 0.355, -0.255, 0.955 + dz),
                     rot=(0, math.radians(90) + sgn * ang, sgn * math.radians(16)),
-                    mat=dark, verts=10
+                    mat=fur_white, verts=10
                 )
                 parts.append(wh)
 
-        # Fluffy curved tail at back
-        tail = add_sphere("cat_tail", 0.095, (0, 0.28, 0.36), scale=(0.85, 1.2, 1.7), rot=(math.radians(28), 0, 0), mat=tabby)
-        parts.append(tail)
+        # Fluffy dark charcoal kitten tail peeking out behind!
+        tail = add_cylinder(
+            "cat_tail", 0.056, 0.32,
+            (0, 0.30, 0.30),
+            scale=(1.05, 1.05, 1.0),
+            rot=(math.radians(-58), 0, 0),
+            mat=fur_dark, verts=16
+        )
+        tail_tip = add_sphere("cat_tail_tip", 0.062, (0, 0.43, 0.39), mat=fur_dark, segs=16, rings=12)
+        parts += [tail, tail_tip]
 
     elif char_id == "rabbit":
         # Mochi — Cute Lop/Perky Bunny Ludo Pin
@@ -589,6 +665,301 @@ def build_character(char_id, mats):
         leaf = add_sphere("panda_leaf", 0.09, (0.06, -0.02, 1.39), scale=(1.4, 0.65, 0.28), rot=(0, math.radians(-20), math.radians(20)), mat=leaf_m)
         parts += [nose, leaf]
 
+    elif char_id == "sheep":
+        # Moko — Fluffy Cloud-Wool Sheep Ludo Pin!
+        wool = mats["sheep_wool"]
+        face_m = mats["sheep_face"]
+        horn_m = mats["sheep_horn"]
+        ribbon_m = mats["sky_ribbon"]
+        parts += create_ludo_pin_base("sheep", wool, team, wood_base)
+
+        # Fluffy cloud wool puffs ringing the pin body!
+        for i in range(8):
+            ang = (2.0 * math.pi * i) / 8.0
+            puff = add_sphere(
+                f"sheep_body_puff_{i}", 0.155,
+                (math.cos(ang) * 0.21, math.sin(ang) * 0.21, 0.44 + (i % 2) * 0.06),
+                scale=(1.05, 1.05, 0.95), mat=wool, segs=18, rings=12
+            )
+            parts.append(puff)
+
+        # Cute sky-blue neck ribbon + bow
+        collar = add_torus("sheep_collar", 0.21, 0.036, (0, 0, 0.73), mat=ribbon_m)
+        bow_c = add_sphere("sheep_bow_c", 0.045, (0, -0.23, 0.70), mat=ribbon_m)
+        bow_l = add_sphere("sheep_bow_l", 0.068, (-0.075, -0.22, 0.70), scale=(1.1, 0.45, 0.8), mat=ribbon_m)
+        bow_r = add_sphere("sheep_bow_r", 0.068, (0.075, -0.22, 0.70), scale=(1.1, 0.45, 0.8), mat=ribbon_m)
+        parts += [collar, bow_c, bow_l, bow_r]
+
+        # Warm peach-cream oval sheep face
+        head = add_sphere("sheep_head", 0.34, (0, -0.02, 1.03), scale=(1.02, 0.96, 0.96), mat=face_m, segs=30, rings=20)
+        parts.append(head)
+
+        # Fluffy cloud wool hair crown & back-of-head puffs!
+        crown_pts = [
+            (0.0, -0.14, 1.35, 0.175),
+            (-0.18, -0.08, 1.31, 0.165),
+            (0.18, -0.08, 1.31, 0.165),
+            (-0.27, 0.04, 1.19, 0.165),
+            (0.27, 0.04, 1.19, 0.165),
+            (0.0, 0.18, 1.24, 0.225),
+            (-0.16, 0.19, 1.07, 0.195),
+            (0.16, 0.19, 1.07, 0.195),
+            (0.0, 0.14, 0.93, 0.185),
+        ]
+        for ci, (cx, cy, cz, cr) in enumerate(crown_pts):
+            parts.append(add_sphere(f"sheep_crown_{ci}", cr, (cx, cy, cz), mat=wool, segs=18, rings=12))
+
+        # Cute droopy side ears + tiny golden baby horns
+        for sgn in (-1, 1):
+            ear = add_sphere(
+                f"sheep_ear_{sgn}", 0.135,
+                (sgn * 0.36, -0.02, 1.06),
+                scale=(1.15, 0.50, 0.56),
+                rot=(0, sgn * math.radians(-24), sgn * math.radians(-12)),
+                mat=face_m, segs=18, rings=12
+            )
+            ear_in = add_sphere(
+                f"sheep_ear_in_{sgn}", 0.085,
+                (sgn * 0.36, -0.06, 1.05),
+                scale=(1.05, 0.35, 0.45),
+                rot=(0, sgn * math.radians(-24), sgn * math.radians(-12)),
+                mat=pink, segs=14, rings=10
+            )
+            horn = add_torus(
+                f"sheep_horn_{sgn}", 0.095, 0.042,
+                (sgn * 0.24, -0.06, 1.34),
+                scale=(0.95, 0.72, 1.0),
+                rot=(math.radians(78), sgn * math.radians(22), sgn * math.radians(28)),
+                mat=horn_m
+            )
+            parts += [ear, ear_in, horn]
+
+        # Cute pink nose & bright gentle eyes
+        nose = add_sphere("sheep_nose", 0.038, (0, -0.355, 0.97), scale=(1.25, 0.65, 0.80), mat=pink)
+        parts.append(nose)
+        parts += add_cute_eyes("sheep", -0.33, 1.045, x_off=0.132, eye_r=0.056, dark_mat=dark, white_mat=white, cheek_mat=cheek, cheek_z_off=-0.08, cheek_x_off=0.22)
+        # Fluffy cotton-ball tail
+        parts.append(add_sphere("sheep_tail", 0.115, (0, 0.30, 0.36), mat=wool, segs=16, rings=12))
+
+    elif char_id == "monkey":
+        # Ukki — Cheeky Chestnut Monkey Ludo Pin!
+        fur = mats["monkey_fur"]
+        face_m = mats["monkey_face"]
+        scarf_m = mats["chick_yellow"]
+        parts += create_ludo_pin_base("monkey", fur, team, wood_base)
+
+        # Warm cream-peach belly patch & cheerful yellow collar
+        belly = add_sphere("monkey_belly", 0.19, (0, -0.15, 0.44), scale=(0.88, 0.54, 1.15), mat=face_m)
+        collar = add_torus("monkey_collar", 0.205, 0.038, (0, 0, 0.73), mat=scarf_m)
+        parts += [belly, collar]
+
+        # Round chestnut-brown head
+        head = add_sphere("monkey_head", 0.36, (0, 0, 1.05), scale=(1.04, 0.96, 0.96), mat=fur, segs=30, rings=20)
+        parts.append(head)
+
+        # Iconic heart-shaped light-peach monkey face mask (two eye lobes + wide chubby muzzle!)
+        for sgn in (-1, 1):
+            mask_eye = add_sphere(f"monkey_mask_{sgn}", 0.155, (sgn * 0.115, -0.245, 1.08), scale=(1.02, 0.66, 1.05), mat=face_m, segs=22, rings=16)
+            parts.append(mask_eye)
+        muzzle = add_sphere("monkey_muzzle", 0.225, (0, -0.275, 0.955), scale=(1.22, 0.72, 0.78), mat=face_m, segs=24, rings=16)
+        parts.append(muzzle)
+
+        # Big iconic round sticking-out monkey ears!
+        for sgn in (-1, 1):
+            ear = add_sphere(f"monkey_ear_{sgn}", 0.142, (sgn * 0.38, -0.01, 1.07), scale=(0.95, 0.45, 1.02), mat=fur, segs=22, rings=14)
+            ear_in = add_sphere(f"monkey_ear_in_{sgn}", 0.095, (sgn * 0.38, -0.048, 1.07), scale=(0.88, 0.36, 0.94), mat=face_m, segs=18, rings=12)
+            parts += [ear, ear_in]
+
+        # Cheeky hair tuft on top of head!
+        tuft1 = add_cone("monkey_tuft1", 0.075, 0.012, 0.20, (0.02, -0.02, 1.44), rot=(math.radians(16), math.radians(-18), 0), mat=fur, verts=16)
+        tuft2 = add_cone("monkey_tuft2", 0.055, 0.010, 0.15, (-0.05, -0.01, 1.42), rot=(math.radians(12), math.radians(26), 0), mat=fur, verts=14)
+        parts += [tuft1, tuft2]
+
+        # Cute nostrils, playful smile & glossy eyes
+        for sgn in (-1, 1):
+            nostril = add_sphere(f"monkey_nostril_{sgn}", 0.018, (sgn * 0.028, -0.432, 0.995), scale=(1.0, 0.6, 0.8), mat=dark, segs=12, rings=8)
+            parts.append(nostril)
+        parts += add_cute_eyes("monkey", -0.345, 1.085, x_off=0.13, eye_r=0.055, dark_mat=dark, white_mat=white, cheek_mat=cheek, cheek_z_off=-0.09, cheek_x_off=0.23)
+        parts += add_cute_smile("monkey", -0.415, 0.925, dark, width=0.105)
+
+        # Playful curled monkey tail looping behind!
+        tail = add_torus("monkey_tail", 0.145, 0.036, (0, 0.29, 0.48), scale=(0.85, 1.0, 1.15), rot=(0, math.radians(90), math.radians(12)), mat=fur)
+        parts.append(tail)
+
+    elif char_id == "mouse":
+        # Chuta — Adorable Big-Eared Silver Mouse Ludo Pin!
+        fur = mats["mouse_grey"]
+        belly_m = mats["cream"]
+        cheese_m = mats["chick_yellow"]
+        parts += create_ludo_pin_base("mouse", fur, team, wood_base)
+
+        # Soft cream tummy & cute golden bell/cheese collar
+        belly = add_sphere("mouse_belly", 0.185, (0, -0.15, 0.44), scale=(0.88, 0.55, 1.15), mat=belly_m)
+        collar = add_torus("mouse_collar", 0.20, 0.034, (0, 0, 0.73), mat=cheese_m)
+        parts += [belly, collar]
+
+        # Cute gently-pointed round mouse head & dainty snout
+        head = add_sphere("mouse_head", 0.345, (0, 0.01, 1.035), scale=(1.04, 1.04, 0.92), mat=fur, segs=30, rings=20)
+        snout = add_cone("mouse_snout", 0.185, 0.055, 0.28, (0, -0.30, 0.99), scale=(1.05, 0.85, 0.86), rot=(math.radians(94), 0, 0), mat=fur, verts=24)
+        nose = add_sphere("mouse_nose", 0.050, (0, -0.445, 0.995), scale=(1.1, 0.95, 0.95), mat=pink, segs=18, rings=12)
+        parts += [head, snout, nose]
+
+        # Signature BIG ROUND pink-lined mouse ears!
+        for sgn in (-1, 1):
+            ear = add_sphere(
+                f"mouse_ear_{sgn}", 0.205,
+                (sgn * 0.295, 0.03, 1.335),
+                scale=(1.02, 0.36, 1.02),
+                rot=(math.radians(12), sgn * math.radians(-14), sgn * math.radians(-18)),
+                mat=fur, segs=26, rings=16
+            )
+            ear_in = add_sphere(
+                f"mouse_ear_in_{sgn}", 0.145,
+                (sgn * 0.295, -0.018, 1.332),
+                scale=(0.95, 0.28, 0.95),
+                rot=(math.radians(12), sgn * math.radians(-14), sgn * math.radians(-18)),
+                mat=pink, segs=22, rings=14
+            )
+            parts += [ear, ear_in]
+
+        # Bright glossy button eyes, rosy cheeks & 3 cute whiskers per side!
+        parts += add_cute_eyes("mouse", -0.315, 1.07, x_off=0.132, eye_r=0.054, dark_mat=dark, white_mat=white, cheek_mat=cheek, cheek_z_off=-0.075, cheek_x_off=0.225)
+        for sgn in (-1, 1):
+            for wi, (dz, ang) in enumerate(((0.025, 0.16), (0.0, 0.0), (-0.025, -0.14))):
+                wh = add_cylinder(
+                    f"mouse_whisker_{sgn}_{wi}", 0.008, 0.165,
+                    (sgn * 0.28, -0.33, 0.985 + dz),
+                    rot=(0, math.radians(90) + sgn * ang, sgn * math.radians(24)),
+                    mat=dark, verts=8
+                )
+                parts.append(wh)
+
+        # Slender curved cute pink mouse tail behind!
+        tail = add_torus("mouse_tail", 0.135, 0.026, (0, 0.28, 0.36), scale=(0.8, 1.0, 1.05), rot=(0, math.radians(90), math.radians(-16)), mat=pink)
+        parts.append(tail)
+
+    elif char_id == "eel":
+        # Nyoro — Adorable Spotted Garden Eel (Chin-anago) Ludo Pin peeking out of ocean sand!
+        eel_white = mats["eel_white"]
+        eel_spot = mats["eel_spot"]
+        sand_m = mats["sand_mound"]
+        eel_eye = mats["dark"]
+
+        # Standard pedestal + PlayerColorRing so team ownership is crystal-clear!
+        pedestal_profile = [
+            (0.0, 0.0),
+            (0.36, 0.0),
+            (0.40, 0.025),
+            (0.41, 0.07),
+            (0.38, 0.115),
+            (0.33, 0.14),
+            (0.0, 0.14),
+        ]
+        parts.append(add_lathe_mesh("eel_pedestal", pedestal_profile, segments=36, mat=wood_base))
+        parts.append(add_torus("eel_team_ring", 0.34, 0.055, (0, 0, 0.135), scale=(1, 1, 0.85), mat=team))
+
+        # Cute sandy seabed mound right above the team ring that the garden eel peeks out from!
+        sand_profile = [
+            (0.0, 0.13),
+            (0.32, 0.14),
+            (0.33, 0.22),
+            (0.28, 0.31),
+            (0.20, 0.37),
+            (0.0, 0.39),
+        ]
+        parts.append(add_lathe_mesh("eel_sand_mound", sand_profile, segments=32, mat=sand_m))
+
+        # Tall graceful gently-curved spotted garden eel body rising from sand mound to z=1.54!
+        eel_profile = [
+            (0.0, 0.28),
+            (0.175, 0.30),
+            (0.172, 0.50),
+            (0.168, 0.75),
+            (0.166, 1.02),
+            (0.174, 1.24),
+            (0.188, 1.38),
+            (0.170, 1.48),
+            (0.115, 1.54),
+            (0.0, 1.57),
+        ]
+        eel_body = add_lathe_mesh("eel_body", eel_profile, segments=36, mat=eel_white)
+        # Apply iconic gentle S-curve / curious forward peek tilt!
+        for v in eel_body.data.vertices:
+            if v.co.z > 0.35:
+                u = (v.co.z - 0.35) / 1.22
+                # Slight backwards arch mid-neck, then adorable curious peek forward at head!
+                y_curve = math.sin(u * math.pi) * 0.065 - (u * u) * 0.14
+                v.co.y += y_curve
+        eel_body.data.update()
+        parts.append(eel_body)
+
+        # Helper to follow the exact eel centerline curve at height z
+        def eel_center_y(z_val):
+            u = max(0.0, (z_val - 0.35) / 1.22)
+            return math.sin(u * math.pi) * 0.065 - (u * u) * 0.14
+
+        # Rounded cute snout extension peeking forward at the top!
+        head_cy = eel_center_y(1.38)
+        snout = add_sphere("eel_snout", 0.172, (0, head_cy - 0.085, 1.375), scale=(0.98, 1.18, 0.94), mat=eel_white, segs=28, rings=18)
+        parts.append(snout)
+
+        # Signature dark charcoal-black polka-dot spots scattered neatly along the white eel body!
+        spot_rings = [
+            (0.46, 0.172, [0.3, 1.5, 2.7, 3.9, 5.1], 0.028),
+            (0.62, 0.170, [0.9, 2.1, 3.3, 4.5, 5.7], 0.030),
+            (0.78, 0.168, [0.2, 1.4, 2.5, 3.8, 5.0], 0.029),
+            (0.95, 0.167, [0.7, 1.9, 3.1, 4.3, 5.5], 0.030),
+            (1.12, 0.170, [0.1, 1.2, 2.4, 3.6, 4.8], 0.027),
+            (1.25, 0.176, [0.8, 2.2, 3.9, 5.4], 0.025),
+        ]
+        sp_idx = 0
+        for sz, sr, angs, dot_r in spot_rings:
+            cy = eel_center_y(sz)
+            for ang in angs:
+                sx = math.cos(ang) * (sr - 0.004)
+                sy = cy + math.sin(ang) * (sr - 0.004)
+                parts.append(add_sphere(f"eel_spot_{sp_idx}", dot_r, (sx, sy, sz), scale=(1.0, 1.0, 0.95), mat=eel_spot, segs=12, rings=8))
+                sp_idx += 1
+
+        # Iconic larger dark garden-eel side blotch patch on each flank!
+        for sgn in (-1, 1):
+            cy_mid = eel_center_y(0.84)
+            blotch = add_sphere(
+                f"eel_blotch_{sgn}", 0.068,
+                (sgn * 0.145, cy_mid - 0.02, 0.84),
+                scale=(0.55, 0.92, 1.18), mat=eel_spot, segs=16, rings=10
+            )
+            gill = add_sphere(
+                f"eel_gill_{sgn}", 0.042,
+                (sgn * 0.152, eel_center_y(1.18) - 0.015, 1.18),
+                scale=(0.55, 0.85, 0.95), mat=eel_spot, segs=14, rings=10
+            )
+            parts += [blotch, gill]
+
+        # Adorable wide-set round shiny garden-eel eyes + rosy cheeks + tiny surprised "o" mouth!
+        for side, sgn in (("L", -1), ("R", 1)):
+            eye = add_sphere(
+                f"eel_eye_{side}", 0.046,
+                (sgn * 0.118, head_cy - 0.195, 1.415),
+                scale=(0.95, 0.78, 1.02), mat=eel_eye, segs=18, rings=12
+            )
+            hi = add_sphere(
+                f"eel_eye_hi_{side}", 0.017,
+                (sgn * 0.118 - 0.012, head_cy - 0.228, 1.430),
+                mat=white, segs=10, rings=8
+            )
+            ch = add_sphere(
+                f"eel_cheek_{side}", 0.044,
+                (sgn * 0.148, head_cy - 0.145, 1.345),
+                scale=(0.75, 0.55, 0.65), mat=cheek, segs=14, rings=10
+            )
+            parts += [eye, hi, ch]
+
+        # Cute tiny open "o" surprised garden-eel mouth!
+        mouth = add_sphere("eel_mouth", 0.032, (0, head_cy - 0.275, 1.340), scale=(1.05, 0.55, 0.95), mat=pink, segs=16, rings=10)
+        mouth_in = add_sphere("eel_mouth_in", 0.020, (0, head_cy - 0.285, 1.340), scale=(0.95, 0.45, 0.85), mat=dark, segs=12, rings=8)
+        parts += [mouth, mouth_in]
+
     # Join all parts into a single clean mesh per character for super-fast WebGL rendering!
     bpy.ops.object.select_all(action="DESELECT")
     for obj in parts:
@@ -700,19 +1071,20 @@ def render_preview(objects):
     floor = bpy.context.active_object
     floor.data.materials.append(make_mat("StudioFloor", "#E5CCA8", roughness=0.55, coat=0.05))
 
-    # Arrange 8 character pins in 2 tidy rows of 4 for crystal-clear inspection
-    for i, obj in enumerate(objects[:8]):
+    # Arrange 12 character pins in 3 tidy rows of 4 (putting Matarou & the 4 new animals front-and-center!)
+    char_count = len(objects) - 1
+    for i, obj in enumerate(objects[:char_count]):
         row = i // 4
         col = i % 4
-        x = (col - 1.5) * 1.35
-        y = row * 1.45 - 0.55
+        x = (col - 1.5) * 1.32
+        y = row * 1.38 - 1.20
         obj.location = (x, y, 0)
         obj.rotation_euler = (0, 0, math.radians(-14 if col < 2 else 14))
 
     # Put die on front right
-    if len(objects) > 8:
-        objects[8].location = (2.75, -0.7, 0.5)
-        objects[8].rotation_euler = (0, 0, math.radians(25))
+    if len(objects) > char_count:
+        objects[char_count].location = (2.85, -1.15, 0.5)
+        objects[char_count].rotation_euler = (0, 0, math.radians(25))
 
     # Studio 3-point lighting
     bpy.ops.object.light_add(type="AREA", location=(-4.0, -5.5, 6.0))
@@ -733,11 +1105,11 @@ def render_preview(objects):
     rim.data.size = 5.0
     rim.rotation_euler = (math.radians(-50), 0, 0)
 
-    # Camera angled nicely to see all 8 pins + wooden die cleanly
-    bpy.ops.object.camera_add(location=(0.25, -7.4, 3.65))
+    # Camera angled nicely to see all 12 pins + wooden die cleanly
+    bpy.ops.object.camera_add(location=(0.25, -8.3, 4.45))
     cam = bpy.context.active_object
-    cam.data.lens = 42
-    direction = Vector((0.25, 0.05, 0.72)) - cam.location
+    cam.data.lens = 40
+    direction = Vector((0.25, 0.08, 0.68)) - cam.location
     cam.rotation_euler = direction.to_track_quat("-Z", "Y").to_euler()
     scene.camera = cam
 
@@ -763,6 +1135,9 @@ def main():
         "shiba_fur": make_mat("ShibaFur", "#E89F55", roughness=0.44, coat=0.10),
         "scottish_coat": make_mat("ScottishCoat", "#E8D5C0", roughness=0.44, coat=0.12),
         "scottish_tabby": make_mat("ScottishTabby", "#B89A7E", roughness=0.45, coat=0.10),
+        "matarou_dark": make_mat("MatarouDark", "#463E38", roughness=0.48, coat=0.08),
+        "matarou_warm": make_mat("MatarouWarm", "#6B5F55", roughness=0.48, coat=0.08),
+        "kitten_eye_blue": make_mat("KittenEyeBlue", "#5B7087", roughness=0.14, coat=0.65),
         "frog_green": make_mat("FrogGreen", "#70D696", roughness=0.36, coat=0.22),
         "frog_belly": make_mat("FrogBelly", "#D9F9E3", roughness=0.42, coat=0.12),
         "leaf_green": make_mat("LeafGreen", "#3EB85A", roughness=0.36, coat=0.18),
@@ -772,9 +1147,20 @@ def main():
         "chick_yellow": make_mat("ChickYellow", "#FFE060", roughness=0.38, coat=0.18),
         "beak_orange": make_mat("BeakOrange", "#FF9430", roughness=0.32, coat=0.25),
         "panda_black": make_mat("PandaBlack", "#3A3331", roughness=0.42, coat=0.12),
+        "sheep_wool": make_mat("SheepWool", "#FCF8F0", roughness=0.52, coat=0.06),
+        "sheep_face": make_mat("SheepFace", "#F7DFC4", roughness=0.42, coat=0.12),
+        "sheep_horn": make_mat("SheepHorn", "#E2C088", roughness=0.36, coat=0.20),
+        "sky_ribbon": make_mat("SkyRibbon", "#6BB8F2", roughness=0.34, coat=0.22),
+        "monkey_fur": make_mat("MonkeyFur", "#9E5E35", roughness=0.45, coat=0.10),
+        "monkey_face": make_mat("MonkeyFace", "#FADDC0", roughness=0.40, coat=0.12),
+        "mouse_grey": make_mat("MouseGrey", "#B8B2BA", roughness=0.44, coat=0.12),
+        "eel_white": make_mat("EelWhite", "#FAF8F2", roughness=0.28, coat=0.32),
+        "eel_spot": make_mat("EelSpot", "#2D2928", roughness=0.30, coat=0.24),
+        "sand_mound": make_mat("SandMound", "#EBD3A8", roughness=0.62, coat=0.04),
     }
 
-    char_ids = ["dog", "cat", "rabbit", "frog", "ghost", "bear", "chick", "panda"]
+    # Put Matarou + 4 new characters in front rows of the studio preview while exporting all 12 .glb files!
+    char_ids = ["cat", "sheep", "monkey", "mouse", "eel", "dog", "rabbit", "frog", "ghost", "bear", "chick", "panda"]
     created = []
     for cid in char_ids:
         obj = build_character(cid, mats)

@@ -6,7 +6,11 @@ export type CharacterId =
   | 'ghost'
   | 'bear'
   | 'chick'
-  | 'panda';
+  | 'panda'
+  | 'sheep'
+  | 'monkey'
+  | 'mouse'
+  | 'eel';
 
 export type VoiceScene = 'roll' | 'deploy' | 'extra' | 'capture' | 'captured' | 'goal';
 
@@ -61,8 +65,8 @@ export const CHARACTERS: CharacterDef[] = [
     species: 'スコティッシュフォールド',
     emoji: '🐱',
     modelUrl: './models/cat.glb',
-    accentHex: '#C9A482',
-    softHex: '#F7EFE5',
+    accentHex: '#6B5F55',
+    softHex: '#F5F2EE',
     lines: {
       roll: 'にゃんっ、ころころ〜♪',
       deploy: 'にゃ〜ん♪ またろうしゅつげきにゃ！',
@@ -172,6 +176,74 @@ export const CHARACTERS: CharacterDef[] = [
       capture: 'ころりんっ！どいてぱん♪',
       captured: 'あわわ〜…おひるねにもどる〜',
       goal: 'ばんざーい！ごーるしたぱん♪',
+    },
+  },
+  {
+    id: 'sheep',
+    name: 'もこ',
+    species: 'ひつじ',
+    emoji: '🐑',
+    modelUrl: './models/sheep.glb',
+    accentHex: '#6BB8F2',
+    softHex: '#EDF8FD',
+    lines: {
+      roll: 'めぇ〜♪ ふわふわふるよ〜',
+      deploy: 'もこもこっ♪ しゅつげきめぇ〜！',
+      extra: 'めぇめぇっ！６だ！もういっかい♪',
+      capture: 'もふっ！おじゃましますめぇ〜',
+      captured: 'めぇぇ…ふわふわとばされたぁ',
+      goal: 'わぁ〜い！ゴールしためぇ〜♪',
+    },
+  },
+  {
+    id: 'monkey',
+    name: 'うっきー',
+    species: 'さる',
+    emoji: '🐵',
+    modelUrl: './models/monkey.glb',
+    accentHex: '#B86E3E',
+    softHex: '#FDF0E4',
+    lines: {
+      roll: 'うきっ！いくっきー！',
+      deploy: 'うきうきっ！とびだすっきー！',
+      extra: 'うきーっ！６だ！もういっかい！',
+      capture: 'きーっ！ぽいっとするっきー♪',
+      captured: 'うきゅぅ…木にもどるっきー',
+      goal: 'やったっきー！ゴールだうきっ！！',
+    },
+  },
+  {
+    id: 'mouse',
+    name: 'ちゅうた',
+    species: 'ネズミ',
+    emoji: '🐭',
+    modelUrl: './models/mouse.glb',
+    accentHex: '#9C94A6',
+    softHex: '#F4F1F7',
+    lines: {
+      roll: 'ちゅっ！ころころちゅう〜♪',
+      deploy: 'ちゅちゅっ！しゅっぱつだっちゅう！',
+      extra: 'ちゅーっ！６だ！もういっかい♪',
+      capture: 'ちょこっ！おさきにちゅう♪',
+      captured: 'ちゅぅぅ…おうちにもどるちゅう',
+      goal: 'やったちゅう〜！ゴールだっちゅう！',
+    },
+  },
+  {
+    id: 'eel',
+    name: 'にょろ',
+    species: 'チンアナゴ',
+    emoji: '🪸',
+    modelUrl: './models/eel.glb',
+    accentHex: '#4E6775',
+    softHex: '#EEF5F7',
+    lines: {
+      roll: 'にょろっ、ひょっこり〜♪',
+      deploy: 'にょろろっ！砂からとうじょう〜！',
+      extra: 'にょろにょろ！６だ！もういっかい♪',
+      capture: 'すぽっ！しつれいするにょろ〜',
+      captured: 'ひゅるる…砂にもぐるにょろ〜',
+      goal: 'にょろーん！ごーるしたにょろ〜♪',
     },
   },
 ];
