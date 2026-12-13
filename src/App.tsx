@@ -73,13 +73,13 @@ const ORIENTATION_OPTIONS: { deg: SeatOrientation; label: string; short: string 
 const SPEED_MULT: Record<SpeedMode, number> = {
   normal: 1.0,
   fast: 1.5,
-  turbo: 2.35,
+  turbo: 2.5,
 };
 
 const SPEED_LABEL: Record<SpeedMode, string> = {
-  normal: 'ふつう',
-  fast: 'サクサク',
-  turbo: 'ちょっぱや',
+  normal: '1倍速',
+  fast: '1.5倍速',
+  turbo: '2.5倍速',
 };
 
 const DICE_ICONS = ['⚀', '⚁', '⚂', '⚃', '⚄', '⚅'];
@@ -1094,6 +1094,22 @@ export default function App() {
                   >
                     見下ろし視点連動: {followPlayerView ? 'ON' : 'OFF'}
                   </button>
+                  <button
+                    onClick={() => setAutoMoveSingle((v) => !v)}
+                    className={`pill-btn ${autoMoveSingle ? 'active' : ''}`}
+                    style={{ padding: '4px 9px', borderRadius: 9, fontSize: 11, fontWeight: 800 }}
+                    title="動かせるピンが1つだけのときに自動で移動します"
+                  >
+                    1択自動: {autoMoveSingle ? 'ON' : 'OFF'}
+                  </button>
+                  <button
+                    onClick={() => sceneRef.current?.resetBoardPosition()}
+                    className="pill-btn"
+                    style={{ padding: '4px 9px', borderRadius: 9, fontSize: 11, fontWeight: 800 }}
+                    title="手動で動かした盤面位置とズームを元に戻します"
+                  >
+                    位置リセット
+                  </button>
                 </div>
               </div>
 
@@ -1529,11 +1545,11 @@ export default function App() {
             })}
           </div>
 
-          {/* Top-Right (Bottom dock on mobile!): Board Rotation, Camera Mode, Speed & Settings */}
+          {/* Top-Right (Desktop) / Minimal 3-Button Bottom Dock on Mobile & Tablet (Speed / Audio / Settings) */}
           <div className="top-toolbar">
-            {/* Turn & 2-Dice Acceleration Indicator */}
+            {/* Turn & 2-Dice Acceleration Indicator (Desktop only) */}
             <div
-              className="touch-pill"
+              className="touch-pill desktop-only-tool"
               style={{
                 background: isTwoDiceActive ? 'linear-gradient(180deg, #FF922B, #E8590C)' : 'rgba(255, 250, 240, 0.92)',
                 color: isTwoDiceActive ? '#FFFDF8' : '#63462C',
@@ -1549,10 +1565,10 @@ export default function App() {
                 : `T${turnCount}`}
             </div>
 
-            {/* 90° Board Rotation Buttons */}
+            {/* 90° Board Rotation Buttons (Desktop only; mobile/tablet uses 2-finger rotate!) */}
             <button
               onClick={() => rotateBoard(-90)}
-              className="pill-btn touch-pill"
+              className="pill-btn touch-pill desktop-only-tool"
               title="盤面を左に90°回転"
             >
               <RotateCcw size={15} />
@@ -1560,7 +1576,7 @@ export default function App() {
             </button>
             <button
               onClick={() => rotateBoard(90)}
-              className="pill-btn touch-pill"
+              className="pill-btn touch-pill desktop-only-tool"
               title="盤面を右に90°回転"
             >
               <RotateCw size={15} />
@@ -1569,7 +1585,7 @@ export default function App() {
 
             <button
               onClick={() => setShowAnglePopover((v) => !v)}
-              className={`pill-btn touch-pill ${showAnglePopover ? 'active' : ''}`}
+              className={`pill-btn touch-pill desktop-only-tool ${showAnglePopover ? 'active' : ''}`}
               title="見下ろし角度をリアルタイム調整（0°真上〜55°ななめ）"
               aria-label="見下ろし角度調整"
             >
@@ -1581,15 +1597,15 @@ export default function App() {
             <button
               onClick={cycleSpeed}
               className="pill-btn touch-pill"
-              title="テンポ切替"
+              title="テンポ切替（1倍速 / 1.5倍速 / 2.5倍速）"
               aria-label="速度切替"
             >
               <FastForward size={14} />
-              <span className="hide-xs">{SPEED_LABEL[speedMode]}</span>
+              <span>{SPEED_LABEL[speedMode]}</span>
             </button>
             <button
               onClick={() => setAutoMoveSingle((v) => !v)}
-              className={`pill-btn touch-pill ${autoMoveSingle ? 'active' : ''}`}
+              className={`pill-btn touch-pill desktop-only-tool ${autoMoveSingle ? 'active' : ''}`}
               title="選べるコマが1つのとき自動で動かす"
               aria-label="1択自動"
             >
@@ -1603,6 +1619,7 @@ export default function App() {
               aria-label="音声ミュート切替"
             >
               {muted ? <VolumeX size={15} /> : <Volume2 size={15} />}
+              <span>{muted ? '消音' : '音声'}</span>
             </button>
             <button
               onClick={openSettings}
@@ -1611,7 +1628,7 @@ export default function App() {
               aria-label="設定を開く"
             >
               <Settings size={14} />
-              <span className="hide-xs">設定</span>
+              <span>設定</span>
             </button>
           </div>
 
@@ -1702,7 +1719,7 @@ export default function App() {
                 盤面の位置・ズームをリセット
               </button>
               <div style={{ fontSize: 10, color: '#7D6046', textAlign: 'center', marginTop: 5, fontWeight: 700 }}>
-                💡 1本指で回転 / 2本指で上下移動＆ズーム
+                💡 スマホ/タブレット: 1本指で盤面移動 / 2本指で回転＆ズーム
               </div>
             </div>
           )}

@@ -439,7 +439,21 @@ button {
   border-radius: 22px;
 }
 
+@media (max-width: 1180px) and (min-width: 1021px) {
+  /* Keep landscape tablet rolling expansion crisp without encroaching on the big 3D board */
+  .roller-spotlight.is-rolling {
+    width: 214px;
+  }
+  .roller-spotlight.is-rolling .roller-portrait-box {
+    width: 184px;
+    height: 184px;
+  }
+}
+
 @media (max-width: 1020px) {
+  .desktop-only-tool {
+    display: none !important;
+  }
   .top-player-strip {
     max-width: calc(100vw - 16px);
     top: max(8px, env(safe-area-inset-top));
@@ -463,12 +477,9 @@ button {
     width: max-content;
     max-width: calc(100% - 16px);
     flex-wrap: nowrap;
-    justify-content: flex-start;
-    overflow-x: auto;
-    scrollbar-width: none;
-    -ms-overflow-style: none;
-    gap: 5px;
-    padding: 5px 6px;
+    justify-content: center;
+    gap: 8px;
+    padding: 5px 8px;
     border-radius: 16px;
     background: rgba(255, 250, 240, 0.94);
     backdrop-filter: blur(8px);
@@ -476,21 +487,19 @@ button {
     box-shadow: 0 6px 20px rgba(74, 46, 20, 0.22);
     z-index: 28;
   }
-  .top-toolbar::-webkit-scrollbar {
-    display: none;
-  }
+  /* Compact horizontal spotlight card tucked strictly in the top/bottom open margin so it NEVER covers the 3D board! */
   .roller-spotlight {
-    width: 142px;
-    max-width: 142px;
+    width: min(336px, calc(100vw - 20px));
+    max-width: calc(100vw - 20px);
   }
   .roller-spotlight.is-rolling {
-    width: 176px;
-    max-width: 176px;
+    width: min(352px, calc(100vw - 20px));
+    max-width: calc(100vw - 20px);
   }
-  .roller-spotlight.seat-0 { left: 10px; top: 70px; }
-  .roller-spotlight.seat-1 { right: 10px; top: 70px; }
-  .roller-spotlight.seat-2 { right: 10px; bottom: 68px; }
-  .roller-spotlight.seat-3 { left: 10px; bottom: 68px; }
+  .roller-spotlight.seat-0 { left: 10px; top: 64px; }
+  .roller-spotlight.seat-1 { right: 10px; top: 64px; }
+  .roller-spotlight.seat-2 { right: 10px; bottom: 60px; }
+  .roller-spotlight.seat-3 { left: 10px; bottom: 60px; }
   .roller-spotlight.orient-90 {
     width: 242px;
     max-width: none;
@@ -521,30 +530,28 @@ button {
   .roller-spotlight.orient-270.is-rolling {
     width: 262px;
   }
-  /* Keep vertical (column) spotlight layout on smartphones & tablets for cleaner readability! */
   .roller-spotlight-inner {
-    flex-direction: column;
-    text-align: center;
-    gap: 5px;
-    padding: 8px 8px 10px;
+    flex-direction: row;
+    align-items: center;
+    text-align: left;
+    gap: 10px;
+    padding: 8px 10px;
     border-radius: 20px;
   }
-  .roller-spotlight.orient-90 .roller-spotlight-inner,
-  .roller-spotlight.orient-270 .roller-spotlight-inner {
-    flex-direction: row;
-    text-align: left;
-    gap: 8px;
-    padding: 8px 10px 8px 8px;
+  .roller-spotlight.is-rolling .roller-spotlight-inner {
+    padding: 9px 11px;
+    border-radius: 22px;
   }
   .roller-portrait-box {
     width: 72px;
     height: 72px;
     border-radius: 16px;
   }
+  /* Controlled expansion while rolling so character pops nicely yet stays clear of the 3D board! */
   .roller-spotlight.is-rolling .roller-portrait-box {
-    width: 118px;
-    height: 118px;
-    border-radius: 22px;
+    width: 108px;
+    height: 108px;
+    border-radius: 20px;
   }
   .roller-spotlight.orient-90 .roller-portrait-box,
   .roller-spotlight.orient-270 .roller-portrait-box {
@@ -560,12 +567,12 @@ button {
 
 @media (max-width: 640px) {
   .roller-spotlight {
-    width: 128px;
-    max-width: 128px;
+    width: min(318px, calc(100vw - 16px));
+    max-width: calc(100vw - 16px);
   }
   .roller-spotlight.is-rolling {
-    width: 158px;
-    max-width: 158px;
+    width: min(334px, calc(100vw - 16px));
+    max-width: calc(100vw - 16px);
   }
   .roller-portrait-box {
     width: 64px;
@@ -573,9 +580,9 @@ button {
     border-radius: 14px;
   }
   .roller-spotlight.is-rolling .roller-portrait-box {
-    width: 102px;
-    height: 102px;
-    border-radius: 20px;
+    width: 94px;
+    height: 94px;
+    border-radius: 18px;
   }
   .lobby-modal {
     border-radius: 20px;
@@ -599,14 +606,14 @@ button {
     justify-content: center;
   }
   .top-toolbar {
-    gap: 4px;
-    padding: 4px 5px;
+    gap: 6px;
+    padding: 5px 8px;
   }
   .touch-pill {
     min-height: 36px;
-    min-width: 34px;
-    padding: 5px 7px;
-    font-size: 11px;
+    min-width: 36px;
+    padding: 6px 11px;
+    font-size: 12px;
   }
   .hide-xs {
     display: none;

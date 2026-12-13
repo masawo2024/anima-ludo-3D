@@ -180,20 +180,22 @@ export class LudoScene3D {
   private viewLeanFacingDeg: SeatOrientation = 0;
   private cameraTiltDeg = 34; // User-adjustable 0° (flat top-down) .. 55° (steep angled)
   private userZoomScale = 1.0;
-  private userPanUp = 0; // 2-finger vertical swipe offset (+ = board moves down, - = board moves up)
+  private userPanUp = 0; // Manual vertical pan offset (+ = board moves down, - = board moves up)
+  private userPanRight = 0; // Manual horizontal pan offset (- = board moves right, + = board moves left)
   private camPosCurr = new THREE.Vector3(0, 15.1, 11.4);
   private camLookTarget = new THREE.Vector3(0, 0.2, 0);
   private camLookCurr = new THREE.Vector3(0, 0.2, 0);
   private activeSpotlightAvoid: { slot: number; isRolling: boolean } | null = null;
 
-  // Touch & pointer turntable drag / 2-finger pinch zoom + vertical pan state
+  // Touch & pointer gesture state (Mobile/Tablet: 1-finger = pan board, 2-finger = rotate & pinch zoom)
   private activePointers = new Map<number, { x: number; y: number }>();
   private dragStartX = 0;
   private dragStartY = 0;
   private isDraggingBoard = false;
   private suppressDragUntilRelease = false;
   private lastPinchDist = 0;
-  private lastPinchCenterY = 0;
+  private lastPinchAngle = 0;
+  private lastPinchCenterX = 0;
 
   constructor(container: HTMLElement) {
     this.container = container;
@@ -275,13 +277,14 @@ export class LudoScene3D {
     }
   }
 
-  /** Extra camera distance multiplier for portrait smartphones so the entire board always fits! */
+  /** Camera distance multiplier so the 3D board fills portrait smartphones & tablets as large as possible! */
   private getAspectDistScale(): number {
     const aspect = this.camera.aspect || 1;
-    if (aspect < 1.05) {
-      return Math.min(1.9, 1.08 / Math.max(0.52, aspect));
+    if (aspect < 1.02) {
+      // Maximize board width cleanly edge-to-edge (~95% of viewport width) on phones & portrait tablets
+      return Math.min(1.74, 0.96 / Math.max(0.50, aspect));
     }
-    return 1.0;
+    return 0.96;
   }
 
   /**
@@ -330,25 +333,24 @@ export class LudoScene3D {
       const isTopCard = slot === 0 || slot === 1;
       const isLeftCard = slot === 0 || slot === 3;
       if (aspect < 1.05) {
-        // Portrait phone / portrait tablet: use generous top & bottom table margin so card clears the entire board!
-        const vShift = THREE.MathUtils.clamp((1.12 - aspect) * 6.4, 1.45, 4.35) + (isRolling ? 0.55 : 0);
+        // Portrait phone / portrait tablet: push board cleanly into the open upper or lower table area
+        // so even the expanded rolling character card has ZERO overlap with the 3D board!
+        const vShift = THREE.MathUtils.clamp((1.06 - aspect) * 6.8, 1.85, 3.95) + (isRolling ? 0.35 : 0);
         // Looking north (+up) shifts the board DOWN away from top cards; looking south (-up) shifts board UP away from bottom cards!
         avoidUp = isTopCard ? vShift : -vShift;
-        if (aspect >= 0.68) {
-          avoidRight = isLeftCard ? -0.65 : 0.65;
-        }
       } else if (aspect < 1.55) {
-        // Landscape tablet: shift board gently away from the left/right card side
-        const hShift = isRolling ? 1.25 : 0.78;
+        // Landscape tablet: shift board cleanly away from the left/right card side
+        const hShift = isRolling ? 1.45 : 0.95;
         avoidRight = isLeftCard ? -hShift : hShift;
       }
     }
 
     const totalUp = THREE.MathUtils.clamp(avoidUp + this.userPanUp, -6.8, 6.8);
+    const totalRight = THREE.MathUtils.clamp(avoidRight + this.userPanRight, -5.2, 5.2);
     this.camLookTarget.set(
-      dirX * centerShift + up.x * totalUp + right.x * avoidRight,
+      dirX * centerShift + up.x * totalUp + right.x * totalRight,
       0.2,
-      dirZ * centerShift + up.z * totalUp + right.z * avoidRight
+      dirZ * centerShift + up.z * totalUp + right.z * totalRight
     );
     const pos = new THREE.Vector3(
       this.camLookTarget.x + dirX * leanHoriz,
@@ -400,13 +402,15 @@ export class LudoScene3D {
   public resetCamera(tiltDeg = 34) {
     this.userZoomScale = 1.0;
     this.userPanUp = 0;
+    this.userPanRight = 0;
     this.setCameraTilt(tiltDeg);
   }
 
-  /** Reset manual 2-finger vertical pan & pinch zoom back to automatic framing */
+  /** Reset manual pan & pinch zoom back to automatic framing */
   public resetBoardPosition() {
     this.userZoomScale = 1.0;
     this.userPanUp = 0;
+    this.userPanRight = 0;
   }
 
   private setupLights() {
@@ -2917,30 +2921,44 @@ export class LudoScene3D {
           if (moved > 8) this.isDraggingBoard = true;
           if (this.isDraggingBoard) {
             const rect = this.renderer.domElement.getBoundingClientRect();
-            const cx = rect.left + rect.width * 0.5;
-            const cy = rect.top + rect.height * 0.5;
-            const rPrev = Math.hypot(prev.x - cx, prev.y - cy);
-            const rCurr = Math.hypot(nextPos.x - cx, nextPos.y - cy);
-            let delta = 0;
-            if (rPrev > 36 && rCurr > 36) {
-              // Natural circular turntable rotation around the board center
-              delta = Math.atan2(nextPos.y - cy, nextPos.x - cx) - Math.atan2(prev.y - cy, prev.x - cx);
-              while (delta > Math.PI) delta -= Math.PI * 2;
-              while (delta < -Math.PI) delta += Math.PI * 2;
+            const isMobileOrTouch = ev.pointerType === 'touch' || window.innerWidth <= 1020;
+
+            if (isMobileOrTouch) {
+              // Smartphone / Tablet: 1-finger swipe PANS the board smoothly 1:1 with your finger!
+              const dxPx = nextPos.x - prev.x;
+              const dyPx = nextPos.y - prev.y;
+              const boardScale = this.boardType === 'octagon' ? 1 / 1.2 : 1.0;
+              const s = boardScale * this.getAspectDistScale() * this.userZoomScale;
+              const worldPerPx = (17.0 * s) / Math.max(300, rect.height);
+              this.userPanUp = THREE.MathUtils.clamp(this.userPanUp + dyPx * worldPerPx, -5.8, 5.8);
+              this.userPanRight = THREE.MathUtils.clamp(this.userPanRight - dxPx * worldPerPx, -4.5, 4.5);
             } else {
-              delta = (nextPos.x - prev.x) * 0.0065;
-            }
-            this.targetBoardAzRad += delta;
-            if (this.onBoardRotateChange) {
-              const deg = ((Math.round(THREE.MathUtils.radToDeg(this.targetBoardAzRad)) % 360) + 360) % 360;
-              this.onBoardRotateChange(deg);
+              // Desktop mouse: 1-finger drag rotates the board around center
+              const cx = rect.left + rect.width * 0.5;
+              const cy = rect.top + rect.height * 0.5;
+              const rPrev = Math.hypot(prev.x - cx, prev.y - cy);
+              const rCurr = Math.hypot(nextPos.x - cx, nextPos.y - cy);
+              let delta = 0;
+              if (rPrev > 36 && rCurr > 36) {
+                delta = Math.atan2(nextPos.y - cy, nextPos.x - cx) - Math.atan2(prev.y - cy, prev.x - cx);
+                while (delta > Math.PI) delta -= Math.PI * 2;
+                while (delta < -Math.PI) delta += Math.PI * 2;
+              } else {
+                delta = (nextPos.x - prev.x) * 0.0065;
+              }
+              this.targetBoardAzRad += delta;
+              if (this.onBoardRotateChange) {
+                const deg = ((Math.round(THREE.MathUtils.radToDeg(this.targetBoardAzRad)) % 360) + 360) % 360;
+                this.onBoardRotateChange(deg);
+              }
             }
           }
         } else if (this.activePointers.size === 2) {
           this.activePointers.set(ev.pointerId, nextPos);
           const pts = Array.from(this.activePointers.values());
           const dist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
-          const midY = (pts[0].y + pts[1].y) * 0.5;
+          const currAngle = Math.atan2(pts[1].y - pts[0].y, pts[1].x - pts[0].x);
+          const midX = (pts[0].x + pts[1].x) * 0.5;
 
           // 1. 2-finger pinch zoom
           if (this.lastPinchDist > 10 && dist > 10) {
@@ -2951,18 +2969,27 @@ export class LudoScene3D {
             );
           }
 
-          // 2. 2-finger vertical swipe pan (1:1 tactile movement: swipe down -> board moves down!)
-          if (this.lastPinchCenterY !== 0) {
-            const dyPx = midY - this.lastPinchCenterY;
-            const rect = this.renderer.domElement.getBoundingClientRect();
-            const boardScale = this.boardType === 'octagon' ? 1 / 1.2 : 1.0;
-            const s = boardScale * this.getAspectDistScale() * this.userZoomScale;
-            const worldPerPx = (17.0 * s) / Math.max(300, rect.height);
-            this.userPanUp = THREE.MathUtils.clamp(this.userPanUp + dyPx * worldPerPx, -5.8, 5.8);
+          // 2. 2-finger swipe / twist ROTATES the board smoothly!
+          let rotDelta = 0;
+          if (this.lastPinchDist > 10) {
+            let twist = currAngle - this.lastPinchAngle;
+            while (twist > Math.PI) twist -= Math.PI * 2;
+            while (twist < -Math.PI) twist += Math.PI * 2;
+            const swipeDx = midX - this.lastPinchCenterX;
+            // Combine natural 2-finger twist with parallel 2-finger horizontal swipe
+            rotDelta = twist + (Math.abs(twist) < 0.02 ? swipeDx * 0.0075 : 0);
+            if (Math.abs(rotDelta) > 0.0005) {
+              this.targetBoardAzRad += rotDelta;
+              if (this.onBoardRotateChange) {
+                const deg = ((Math.round(THREE.MathUtils.radToDeg(this.targetBoardAzRad)) % 360) + 360) % 360;
+                this.onBoardRotateChange(deg);
+              }
+            }
           }
 
           this.lastPinchDist = dist;
-          this.lastPinchCenterY = midY;
+          this.lastPinchAngle = currAngle;
+          this.lastPinchCenterX = midX;
           return;
         }
       }
@@ -3001,7 +3028,8 @@ export class LudoScene3D {
       this.suppressDragUntilRelease = true;
       const pts = Array.from(this.activePointers.values());
       this.lastPinchDist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
-      this.lastPinchCenterY = (pts[0].y + pts[1].y) * 0.5;
+      this.lastPinchAngle = Math.atan2(pts[1].y - pts[0].y, pts[1].x - pts[0].x);
+      this.lastPinchCenterX = (pts[0].x + pts[1].x) * 0.5;
     }
   };
 
@@ -3009,7 +3037,8 @@ export class LudoScene3D {
     this.activePointers.delete(ev.pointerId);
     if (this.activePointers.size < 2) {
       this.lastPinchDist = 0;
-      this.lastPinchCenterY = 0;
+      this.lastPinchAngle = 0;
+      this.lastPinchCenterX = 0;
     }
     if (this.activePointers.size === 0) {
       this.isDraggingBoard = false;
