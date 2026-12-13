@@ -196,6 +196,11 @@ export class LudoScene3D {
   private dieDragPointerId: number | null = null;
   private dieDragStartX = 0;
   private dieDragStartY = 0;
+  private dieHoldTargetX = 0;
+  private dieHoldTargetZ = 0;
+  private dieHoldPrevTargetX = 0;
+  private dieHoldPrevTargetZ = 0;
+  private dieMagnetNeedsSpark: boolean[] = [false, false];
   private dieDragSamples: { x: number; y: number; wx: number; wz: number; t: number }[] = [];
   private dieReadyRingMesh: THREE.Mesh;
   private dieSwipeGuideGroup: THREE.Group;
@@ -729,12 +734,16 @@ export class LudoScene3D {
       for (const [r, c] of spec.homeBaseSpotsRC[seat]) addRecessedHole(r, c);
     }
 
-    const seatRingGeo = new THREE.RingGeometry(1.56, 1.76, 48);
+    const seatRingGeo = new THREE.RingGeometry(1.39, 1.57, 48);
     const seatRingMat = new THREE.MeshBasicMaterial({
       color: '#FFF4B8',
       side: THREE.DoubleSide,
       transparent: true,
       opacity: 0.88,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -4,
+      polygonOffsetUnits: -4,
     });
     this.seatHighlightMesh = new THREE.Mesh(seatRingGeo, seatRingMat);
     this.seatHighlightMesh.rotation.x = -Math.PI / 2;
@@ -3100,30 +3109,16 @@ export class LudoScene3D {
         const wx = r > maxR ? (pt.x / r) * maxR : pt.x;
         const wz = r > maxR ? (pt.z / r) * maxR : pt.z;
 
-        const prevSample = this.dieDragSamples[this.dieDragSamples.length - 1];
         this.dieDragSamples.push({ x: ev.clientX, y: ev.clientY, wx, wz, t: now });
         while (this.dieDragSamples.length > 2 && now - this.dieDragSamples[0].t > 120) {
           this.dieDragSamples.shift();
         }
 
-        const visibleDice = this.dieObjs.filter((d) => d.visible);
-        const isDual = visibleDice.length >= 2;
-        const dxW = prevSample ? wx - prevSample.wx : 0;
-        const dzW = prevSample ? wz - prevSample.wz : 0;
+        // Update magnetic fingertip target (animate() smoothly pulls & arcs every visible die into the fingertips!)
+        this.dieHoldTargetX = wx;
+        this.dieHoldTargetZ = wz;
 
-        visibleDice.forEach((die, idx) => {
-          const offsetX = isDual ? (idx === 0 ? -0.68 : 0.68) : 0;
-          die.position.set(
-            THREE.MathUtils.clamp(wx + offsetX, -4.85, 4.85),
-            BOARD_TOP_Y + 1.18,
-            THREE.MathUtils.clamp(wz, -4.85, 4.85)
-          );
-          // Tactile hand-roll feedback: tilt/tumble the wooden cube dynamically as you drag it!
-          die.rotation.z -= dxW * 1.15;
-          die.rotation.x += dzW * 1.15;
-        });
-
-        // Update live 3D swipe-direction & speed arrow guide under the held die
+        // Update live 3D swipe-direction & speed arrow guide under the fingertip target
         const ref = this.dieDragSamples[0];
         const dtSec = Math.max(0.016, (now - ref.t) / 1000);
         const vwx = (wx - ref.wx) / dtSec;
@@ -3279,14 +3274,16 @@ export class LudoScene3D {
       const wz = pt ? THREE.MathUtils.clamp(pt.z, -4.85, 4.85) : visibleDice[0]?.position.z ?? 0;
       this.dieDragSamples = [{ x: ev.clientX, y: ev.clientY, wx, wz, t: performance.now() }];
 
+      // Set magnetic pull target without teleporting any die; animate() smoothly glides & arcs all dice into fingertips!
+      this.dieHoldTargetX = wx;
+      this.dieHoldTargetZ = wz;
+      this.dieHoldPrevTargetX = wx;
+      this.dieHoldPrevTargetZ = wz;
       const isDual = visibleDice.length >= 2;
-      visibleDice.forEach((die, idx) => {
+      this.dieMagnetNeedsSpark = visibleDice.map((die, idx) => {
         const offsetX = isDual ? (idx === 0 ? -0.68 : 0.68) : 0;
-        die.position.set(
-          THREE.MathUtils.clamp(wx + offsetX, -4.85, 4.85),
-          BOARD_TOP_Y + 1.15,
-          wz
-        );
+        const tx = THREE.MathUtils.clamp(wx + offsetX, -4.85, 4.85);
+        return Math.hypot(tx - die.position.x, wz - die.position.z) > 0.85;
       });
 
       this.dieReadyRingMesh.visible = false;
@@ -3530,6 +3527,49 @@ export class LudoScene3D {
       tv.shadowMesh.position.y = -heightAboveBoard + 0.02;
       const shScale = Math.max(0.45, 1.0 - heightAboveBoard * 0.12) * tv.targetScale;
       tv.shadowMesh.scale.setScalar(shScale);
+    }
+
+    // Smoothly magnet-pull held 3D dice into the player's fingertips (curved arc flight when 2nd die is far away!)
+    if (!this.lobbyOrbit && this.isHoldingDie) {
+      const visibleDice = this.dieObjs.filter((d) => d.visible);
+      const isDual = visibleDice.length >= 2;
+      const dragDx = this.dieHoldTargetX - this.dieHoldPrevTargetX;
+      const dragDz = this.dieHoldTargetZ - this.dieHoldPrevTargetZ;
+      this.dieHoldPrevTargetX = this.dieHoldTargetX;
+      this.dieHoldPrevTargetZ = this.dieHoldTargetZ;
+
+      const baseHoldY = BOARD_TOP_Y + 1.18;
+      visibleDice.forEach((die, idx) => {
+        const offsetX = isDual ? (idx === 0 ? -0.68 : 0.68) : 0;
+        const tx = THREE.MathUtils.clamp(this.dieHoldTargetX + offsetX, -4.85, 4.85);
+        const tz = THREE.MathUtils.clamp(this.dieHoldTargetZ, -4.85, 4.85);
+        const dx = tx - die.position.x;
+        const dz = tz - die.position.z;
+        const distXZ = Math.hypot(dx, dz);
+
+        if (distXZ > 0.35) {
+          // Far die smoothly arcs through the air right into the fingertips while gently spinning!
+          const pullAlpha = 1 - Math.exp(-dt * 12.5);
+          die.position.x += dx * pullAlpha;
+          die.position.z += dz * pullAlpha;
+          const arcTargetY = baseHoldY + Math.min(1.85, distXZ * 0.34);
+          die.position.y += (arcTargetY - die.position.y) * (1 - Math.exp(-dt * 14.0));
+          die.rotation.z -= dx * dt * 4.8;
+          die.rotation.x += dz * dt * 4.8;
+        } else {
+          // Snapped into fingertip grip: ultra-responsive 1:1 follow + tactile hand-roll tilt!
+          const snapAlpha = 1 - Math.exp(-dt * 28.0);
+          die.position.x += dx * snapAlpha;
+          die.position.z += dz * snapAlpha;
+          die.position.y += (baseHoldY - die.position.y) * (1 - Math.exp(-dt * 18.0));
+          die.rotation.z -= dragDx * 1.15;
+          die.rotation.x += dragDz * 1.15;
+          if (this.dieMagnetNeedsSpark[idx]) {
+            this.dieMagnetNeedsSpark[idx] = false;
+            this.spawnBurst(die.position.clone(), '#FFE066', 4);
+          }
+        }
+      });
     }
 
     // Inviting warm pulsing halo under the waiting die(s) when a human player can grab & swipe to roll

@@ -341,8 +341,8 @@ export function createClassicLudoBoardTexture(): THREE.CanvasTexture {
   ctx.fillStyle = vig;
   ctx.fillRect(0, 0, S, S);
 
-  // 4 corner painted circular home zones
-  const homeRadiusPx = unitToPx(1.52);
+  // 4 corner painted circular home zones (compact photo-faithful radius aligned with outer cross holes!)
+  const homeRadiusPx = unitToPx(1.36);
   spec.homeFocusRC.forEach(([hr, hc], seat) => {
     const [cx, cy] = rcToPx(hr, hc);
     ctx.save();
@@ -431,7 +431,7 @@ export function createClassicLudoBoardTexture(): THREE.CanvasTexture {
     ctx.restore();
   };
 
-  drawStartLabel(3.12, 0.95, spec.teamColors[0].hex, 0, [0, -0.82], Math.PI / 2);
+  drawStartLabel(3.05, 0.95, spec.teamColors[0].hex, 0, [0, -0.82], Math.PI / 2);
   drawStartLabel(0.95, 6.95, spec.teamColors[1].hex, Math.PI / 2, [-0.80, 0], Math.PI);
   drawStartLabel(6.95, 9.05, spec.teamColors[2].hex, Math.PI, [0, 0.85], -Math.PI / 2);
   drawStartLabel(9.05, 3.05, spec.teamColors[3].hex, -Math.PI / 2, [0.80, 0], 0);
