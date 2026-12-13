@@ -32,6 +32,7 @@ import {
   SeatOrientation,
   TokenState,
   chooseCpuMove,
+  computeTurnDiceCount,
   createInitialTokens,
   getBoardSpec,
   getBoardTeamColors,
@@ -47,7 +48,9 @@ type TurnPhase = 'waiting_roll' | 'rolling' | 'choosing_move' | 'animating';
 type SpeedMode = 'normal' | 'fast' | 'turbo';
 
 const TILT_STORAGE_KEY = 'animaludo_tilt_deg';
-const WINS_STORAGE_KEY = 'animaludo_seat_wins_v1';
+const RANK_STAR_REWARDS = [3, 2, 1, 0] as const;
+const ROUND_PRESETS = [1, 3, 5, 7, 10] as const;
+const DICE_COUNT_OPTIONS = [1, 2, 3, 4] as const;
 const TILT_PRESETS: { deg: number; label: string }[] = [
   { deg: 0, label: '真上 0°' },
   { deg: 18, label: 'ゆるめ 18°' },
@@ -66,24 +69,6 @@ function loadSavedTiltDeg(): number {
     // ignore storage errors
   }
   return 34;
-}
-
-function loadSavedWins(): Record<number, number> {
-  try {
-    const raw = window.localStorage.getItem(WINS_STORAGE_KEY);
-    if (raw) {
-      const parsed = JSON.parse(raw) as Record<string, unknown>;
-      const out: Record<number, number> = { 0: 0, 1: 0, 2: 0, 3: 0 };
-      for (const k of [0, 1, 2, 3]) {
-        const v = Number(parsed[String(k)]);
-        if (Number.isFinite(v) && v >= 0) out[k] = Math.floor(v);
-      }
-      return out;
-    }
-  } catch {
-    // ignore storage errors
-  }
-  return { 0: 0, 1: 0, 2: 0, 3: 0 };
 }
 
 const ORIENTATION_OPTIONS: { deg: SeatOrientation; label: string; short: string }[] = [
@@ -142,6 +127,18 @@ const COUNT_WORDS = [
   'じゅう！',
   'じゅういち！',
   'じゅうに！',
+  'じゅうさん！',
+  'じゅうし！',
+  'じゅうご！',
+  'じゅうろく！',
+  'じゅうなな！',
+  'じゅうはち！',
+  'じゅうきゅう！',
+  'にじゅう！',
+  'にじゅういち！',
+  'にじゅうに！',
+  'にじゅうさん！',
+  'にじゅうよん！',
 ];
 
 const DEFAULT_PLAYERS: PlayerConfig[] = [
@@ -176,8 +173,11 @@ export default function App() {
   const [diceValues, setDiceValues] = useState<number[]>([]);
   const [sixStreak, setSixStreak] = useState<number>(0);
   const [turnCount, setTurnCount] = useState<number>(0);
+  const [baseDiceCount, setBaseDiceCount] = useState<number>(1); // 1..4 configurable!
   const [accelTurnThreshold, setAccelTurnThreshold] = useState<number>(20); // 0 = OFF
   const [optionalRules, setOptionalRules] = useState<OptionalRules>(DEFAULT_OPTIONAL_RULES);
+  const [totalRounds, setTotalRounds] = useState<number>(5); // Default 5 rounds!
+  const [currentRound, setCurrentRound] = useState<number>(1);
   const [accelNotice, setAccelNotice] = useState<boolean>(false);
   const [legalMoves, setLegalMoves] = useState<MoveOption[]>([]);
   const [rankings, setRankings] = useState<number[]>([]);
@@ -203,13 +203,16 @@ export default function App() {
   const [showHudMenu, setShowHudMenu] = useState<boolean>(() =>
     typeof window !== 'undefined' ? window.innerWidth > 1020 : true
   );
-  const [seatWins, setSeatWins] = useState<Record<number, number>>(() => loadSavedWins());
+  // Cumulative ★ stars earned across the multi-round series (1st: +3★, 2nd: +2★, 3rd: +1★)
+  const [seatStars, setSeatStars] = useState<Record<number, number>>({ 0: 0, 1: 0, 2: 0, 3: 0 });
   const [kusudamaEvent, setKusudamaEvent] = useState<{
     id: number;
     winnerName: string;
     rank: number;
+    earnedStars: number;
     teamHex: string;
     charId: CharacterId;
+    bannerTitle?: string;
   } | null>(null);
   const [followPlayerView, setFollowPlayerView] = useState(true);
   const [boardRotationDeg, setBoardRotationDeg] = useState(0);
@@ -242,12 +245,21 @@ export default function App() {
   sixStreakRef.current = sixStreak;
   const turnCountRef = useRef(turnCount);
   turnCountRef.current = turnCount;
+  const baseDiceCountRef = useRef(baseDiceCount);
+  baseDiceCountRef.current = baseDiceCount;
   const accelThresholdRef = useRef(accelTurnThreshold);
   accelThresholdRef.current = accelTurnThreshold;
   const optionalRulesRef = useRef(optionalRules);
   optionalRulesRef.current = optionalRules;
   const boardTypeRef = useRef(boardType);
   boardTypeRef.current = boardType;
+  const totalRoundsRef = useRef(totalRounds);
+  totalRoundsRef.current = totalRounds;
+  const currentRoundRef = useRef(currentRound);
+  currentRoundRef.current = currentRound;
+  const seatStarsRef = useRef(seatStars);
+  seatStarsRef.current = seatStars;
+  const roundStarsAwardedRef = useRef<Set<number>>(new Set());
 
   const teamColors = useMemo(() => getBoardTeamColors(boardType), [boardType]);
   const canResume = hasActiveGame && activeGameBoardType === boardType;
@@ -259,7 +271,20 @@ export default function App() {
     [players, currentSeat]
   );
 
-  const isTwoDiceActive = accelTurnThreshold > 0 && turnCount >= accelTurnThreshold;
+  const turnDiceInfo = useMemo(
+    () =>
+      computeTurnDiceCount({
+        baseDiceCount,
+        turnCount,
+        accelTurnThreshold,
+        optionalRules,
+        boardType,
+        tokens,
+        seatIndex: currentSeat,
+      }),
+    [baseDiceCount, turnCount, accelTurnThreshold, optionalRules, boardType, tokens, currentSeat]
+  );
+  const isAccelDiceActive = turnDiceInfo.accelActive;
 
   // Listen for PWA installability (Android Chrome / Desktop Chrome / Edge)
   useEffect(() => {
@@ -350,6 +375,12 @@ export default function App() {
     sceneRef.current?.setDiceClickable(canClickDie);
   }, [screen, phase, currentPlayer]);
 
+  // Keep visible 3D dice count (1..4) synced before each roll (supports base dice, acceleration & stack-count bonus!)
+  useEffect(() => {
+    if (!assetsLoaded || screen !== 'playing' || phase !== 'waiting_roll') return;
+    sceneRef.current?.setDiceCount(turnDiceInfo.count, false);
+  }, [assetsLoaded, screen, phase, turnDiceInfo.count]);
+
   // Persist user's preferred overhead tilt angle
   useEffect(() => {
     try {
@@ -395,6 +426,22 @@ export default function App() {
     return null;
   }, []);
 
+  /** Award round placement stars once per seat (1st: +3★, 2nd: +2★, 3rd: +1★, 4th: 0★) */
+  const awardRankStars = useCallback((seatIndex: number, rankIdx: number): number => {
+    if (roundStarsAwardedRef.current.has(seatIndex)) return 0;
+    roundStarsAwardedRef.current.add(seatIndex);
+    const reward = RANK_STAR_REWARDS[rankIdx] ?? 0;
+    if (reward > 0) {
+      const next = {
+        ...seatStarsRef.current,
+        [seatIndex]: (seatStarsRef.current[seatIndex] ?? 0) + reward,
+      };
+      seatStarsRef.current = next;
+      setSeatStars(next);
+    }
+    return reward;
+  }, []);
+
   const advanceTurn = useCallback(
     (grantExtra: boolean, updatedRankings?: number[]) => {
       const rks = updatedRankings ?? rankingsRef.current;
@@ -403,16 +450,37 @@ export default function App() {
         (p) => p.type !== 'none' && !rks.includes(p.seatIndex)
       );
 
-      // End game when only 1 player (or 0) remains unfinished
+      // End round when only 1 player (or 0) remains unfinished
       if (remaining.length <= 1 && activeTotal >= 2) {
         const finalRankings = [...rks, ...remaining.map((r) => r.seatIndex)];
+        // Award any remaining placement stars (e.g. 2nd in 2P -> +2★, 3rd in 3P -> +1★)
+        finalRankings.forEach((seatIdx, idx) => {
+          awardRankStars(seatIdx, idx);
+        });
         setRankings(finalRankings);
+        rankingsRef.current = finalRankings;
         setScreen('finished');
         setHasActiveGame(false);
         setPhase('waiting_roll');
         sceneRef.current?.setSelectableTokens([]);
         sceneRef.current?.setActiveSeatHighlight(null);
-        voiceEngine.playWinFanfare();
+
+        if (currentRoundRef.current >= totalRoundsRef.current) {
+          // Final round of the series -> grand finale celebration for overall ★ champion!
+          const activeList = playersRef.current.filter((p) => p.type !== 'none');
+          const sortedSeries = [...activeList].sort((a, b) => {
+            const diff = (seatStarsRef.current[b.seatIndex] ?? 0) - (seatStarsRef.current[a.seatIndex] ?? 0);
+            if (diff !== 0) return diff;
+            return finalRankings.indexOf(a.seatIndex) - finalRankings.indexOf(b.seatIndex);
+          });
+          const champ = sortedSeries[0];
+          voiceEngine.playGrandWinFanfare();
+          if (champ) {
+            sceneRef.current?.celebrateGrandVictory(champ.seatIndex);
+          }
+        } else {
+          voiceEngine.playWinFanfare();
+        }
         return;
       }
 
@@ -447,7 +515,7 @@ export default function App() {
       sceneRef.current?.setSelectableTokens([]);
       sceneRef.current?.setActiveSeatHighlight(nextSeat);
     },
-    [getNextActiveSeat]
+    [awardRankStars, getNextActiveSeat]
   );
 
   // Execute a chosen move with step-by-step hop + dramatic collision knockback!
@@ -582,22 +650,13 @@ export default function App() {
         ).length;
 
         if (finishedCount === 4 && !updatedRankings.includes(move.seatIndex)) {
+          const rankIdx = updatedRankings.length;
           updatedRankings = [...updatedRankings, move.seatIndex];
           setRankings(updatedRankings);
           rankingsRef.current = updatedRankings;
 
-          // Record 1st-place win star (persisted across games; 5 wins = 1 big star!)
-          if (updatedRankings.length === 1) {
-            setSeatWins((prev) => {
-              const next = { ...prev, [move.seatIndex]: (prev[move.seatIndex] ?? 0) + 1 };
-              try {
-                window.localStorage.setItem(WINS_STORAGE_KEY, JSON.stringify(next));
-              } catch {
-                // ignore storage errors
-              }
-              return next;
-            });
-          }
+          // Award placement ★ stars immediately (1st: +3★, 2nd: +2★, 3rd: +1★)!
+          const earnedStars = awardRankStars(move.seatIndex, rankIdx);
 
           // Grand 4-pin victory fanfare + 3D confetti fountain + breaking Kusudama & fluttering confetti!
           voiceEngine.playGrandWinFanfare();
@@ -613,6 +672,7 @@ export default function App() {
             id: kId,
             winnerName: mover.name,
             rank: updatedRankings.length,
+            earnedStars,
             teamHex,
             charId: mover.characterId,
           });
@@ -622,7 +682,7 @@ export default function App() {
 
           sayLine(
             move.seatIndex,
-            `🎉 ${updatedRankings.length}位であがりっ！${moverChar.lines.goal}`
+            `🎉 ${updatedRankings.length}位あがり${earnedStars > 0 ? `（★+${earnedStars}）` : ''}！${moverChar.lines.goal}`
           );
           await sleep(Math.round(2150 / Math.max(0.9, Math.min(1.35, mult))));
           if (sid !== sessionIdRef.current) return;
@@ -639,13 +699,18 @@ export default function App() {
         }
       }
 
-      // 5. Extra roll check: 6 on 1 die, OR BOTH 6s on 2 dice! (unlimited streak)
+      // 5. Extra roll check: 6 on 1 die, OR ALL 6s on multi-dice! (unlimited streak)
       const grantExtra = isExtraRoll(diceRef.current) && !updatedRankings.includes(move.seatIndex);
       if (grantExtra) {
         const nextStreak = sixStreakRef.current + 1;
         setSixStreak(nextStreak);
         voiceEngine.playVoice(mover.characterId, 'extra');
-        const prefix = diceRef.current.length === 2 ? '🔥 ダブル６！' : '🌟 ';
+        const prefix =
+          diceRef.current.length >= 3
+            ? `🔥 オール６(${diceRef.current.length}個)！`
+            : diceRef.current.length === 2
+            ? '🔥 ダブル６！'
+            : '🌟 ';
         sayLine(
           move.seatIndex,
           nextStreak >= 2 ? `🔥 ${nextStreak}れんぞく！もういっかい！` : `${prefix}もういっかい！`
@@ -659,7 +724,7 @@ export default function App() {
 
       advanceTurn(grantExtra, updatedRankings);
     },
-    [advanceTurn, sayLine]
+    [advanceTurn, awardRankStars, sayLine]
   );
 
   // Wire up 3D pin click selection
@@ -677,7 +742,7 @@ export default function App() {
     });
   }, [executeMove]);
 
-  // Roll 1 die (normal) or 2 dice (accelerated mode once turnCount reaches threshold!)
+  // Roll 1..4 dice (base dice count + turn acceleration + optional stack-count multi-dice!)
   const handleRollDice = useCallback(async (swipeThrow?: DiceSwipeThrowInput) => {
     if (phaseRef.current !== 'waiting_roll' || screen !== 'playing') return;
     const sid = sessionIdRef.current;
@@ -690,39 +755,48 @@ export default function App() {
     const ch = getCharacter(p.characterId);
     const mult = SPEED_MULT[speedRef.current];
 
-    // Increment turn counter & check if 2-dice acceleration triggers right now!
+    // Increment turn counter & compute active dice count (1..4)
     const nextTurn = turnCountRef.current + 1;
     setTurnCount(nextTurn);
     turnCountRef.current = nextTurn;
     const thresh = accelThresholdRef.current;
-    const useTwoDice = thresh > 0 && nextTurn >= thresh;
+    const rollDiceInfo = computeTurnDiceCount({
+      baseDiceCount: baseDiceCountRef.current,
+      turnCount: nextTurn,
+      accelTurnThreshold: thresh,
+      optionalRules: optionalRulesRef.current,
+      boardType: boardTypeRef.current,
+      tokens: tokensRef.current,
+      seatIndex: seat,
+    });
 
-    if (thresh > 0 && nextTurn === thresh) {
+    if (thresh > 0 && nextTurn === thresh && baseDiceCountRef.current < 4) {
       voiceEngine.playAccelFanfare();
-      sc.setDiceCount(2);
+      sc.setDiceCount(rollDiceInfo.count, false);
       setAccelNotice(true);
       setTimeout(() => setAccelNotice(false), 2600);
     }
 
-    const rolledValues = useTwoDice
-      ? [Math.floor(Math.random() * 6) + 1, Math.floor(Math.random() * 6) + 1]
-      : [Math.floor(Math.random() * 6) + 1];
+    const rolledValues = Array.from(
+      { length: rollDiceInfo.count },
+      () => Math.floor(Math.random() * 6) + 1
+    );
 
     setStepCount(null);
     setIsThrowingPose(false);
     sayLine(seat, ch.lines.roll);
 
     if (swipeThrow) {
-      // Human swiped the 3D die directly on the board: launch IMMEDIATELY from fingertip with exact swipe momentum!
+      // Human swiped the 3D dice directly on the board: launch IMMEDIATELY from fingertip with exact swipe momentum!
       setIsThrowingPose(true);
       setRollAnimSeq((n) => n + 1);
       voiceEngine.playDiceRattle();
       sc.animateCharacterThrowPose(seat, mult);
       voiceEngine.playVoice(p.characterId, 'roll');
     } else {
-      // CPU (or Spacebar): recall resting 3D die(s) from the board into the active character's corner, then throw!
+      // CPU (or Spacebar): recall resting 3D dice from the board into the active character's corner, then throw!
       voiceEngine.playDiceRecall();
-      const recallPromise = sc.animateDiceRecallToSeat(seat, useTwoDice ? 2 : 1, mult);
+      const recallPromise = sc.animateDiceRecallToSeat(seat, rollDiceInfo.count, mult);
 
       const flyDelayMs = Math.round(285 / Math.max(0.85, Math.min(1.4, mult)));
       setTimeout(() => {
@@ -793,7 +867,12 @@ export default function App() {
       sc.setSelectableTokens(moves.map((m) => m.tokenId));
       await sleep(Math.round(300 / mult));
       if (sid !== sessionIdRef.current) return;
-      const cpuChoice = chooseCpuMove(boardTypeRef.current, tokensRef.current, moves);
+      const cpuChoice = chooseCpuMove(
+        boardTypeRef.current,
+        tokensRef.current,
+        moves,
+        optionalRulesRef.current
+      );
       executeMove(cpuChoice);
       return;
     }
@@ -869,12 +948,23 @@ export default function App() {
     return () => window.removeEventListener('keydown', onKey);
   }, [screen, handleRollDice]);
 
-  /** Start a brand new game from scratch */
-  const startNewGame = () => {
+  /** Internal helper to launch a specific round (1..totalRounds), resetting board & optionally resetting series ★ */
+  const launchRound = (roundNum: number, resetSeriesStars: boolean) => {
     if (activePlayers.length < 2) return;
     sessionIdRef.current += 1;
     const freshTokens = createInitialTokens(players);
-    const firstSeat = activePlayers[0].seatIndex;
+    // Rotate starting seat fairly on subsequent rounds in the series!
+    const starter = activePlayers[(roundNum - 1) % activePlayers.length];
+    const firstSeat = starter.seatIndex;
+
+    if (resetSeriesStars) {
+      const zeroStars: Record<number, number> = { 0: 0, 1: 0, 2: 0, 3: 0 };
+      setSeatStars(zeroStars);
+      seatStarsRef.current = zeroStars;
+    }
+    roundStarsAwardedRef.current = new Set();
+    setCurrentRound(roundNum);
+    currentRoundRef.current = roundNum;
 
     setTokens(freshTokens);
     tokensRef.current = freshTokens;
@@ -897,17 +987,36 @@ export default function App() {
     setShowHudMenu(window.innerWidth > 1020);
     setScreen('playing');
 
-    const firstP = activePlayers[0];
+    const initDice = computeTurnDiceCount({
+      baseDiceCount: baseDiceCountRef.current,
+      turnCount: 0,
+      accelTurnThreshold: accelThresholdRef.current,
+      optionalRules: optionalRulesRef.current,
+      boardType,
+      tokens: freshTokens,
+      seatIndex: firstSeat,
+    }).count;
+
     sceneRef.current?.setBoardType(boardType);
-    sceneRef.current?.setCameraTilt(cameraTiltDeg, followPlayerView ? firstP.facingDeg : 0);
+    sceneRef.current?.setCameraTilt(cameraTiltDeg, followPlayerView ? starter.facingDeg : 0);
     sceneRef.current?.setLobbyMode(false);
-    sceneRef.current?.setDiceCount(1);
+    sceneRef.current?.setDiceCount(initDice, true);
     sceneRef.current?.syncTokens(players, freshTokens);
     sceneRef.current?.setActiveSeatHighlight(firstSeat);
     sceneRef.current?.setSelectableTokens([]);
 
-    voiceEngine.playVoice(firstP.characterId, 'deploy');
-    sayLine(firstSeat, `${getCharacter(firstP.characterId).lines.deploy}`);
+    voiceEngine.playVoice(starter.characterId, 'deploy');
+    sayLine(firstSeat, `${getCharacter(starter.characterId).lines.deploy}`);
+  };
+
+  /** Start a brand new multi-round series from Round 1 */
+  const startNewGame = () => {
+    launchRound(1, true);
+  };
+
+  /** Advance to the next round in the active multi-round series */
+  const startNextRound = () => {
+    launchRound(currentRoundRef.current + 1, false);
   };
 
   /** Resume an interrupted game from settings, smoothly applying any edited player/character/type settings! */
@@ -970,7 +1079,15 @@ export default function App() {
     setShowHudMenu(window.innerWidth > 1020);
     setScreen('playing');
 
-    const useTwo = accelTurnThreshold > 0 && turnCountRef.current >= accelTurnThreshold;
+    const resumeDice = computeTurnDiceCount({
+      baseDiceCount: baseDiceCountRef.current,
+      turnCount: turnCountRef.current,
+      accelTurnThreshold: accelThresholdRef.current,
+      optionalRules: optionalRulesRef.current,
+      boardType: boardTypeRef.current,
+      tokens: reconciled,
+      seatIndex: resumeSeat,
+    }).count;
     const resumeP = players.find((p) => p.seatIndex === resumeSeat);
     if (resumeP) {
       const resumeLine =
@@ -981,7 +1098,7 @@ export default function App() {
     }
     sceneRef.current?.setCameraTilt(cameraTiltDeg, followPlayerView && resumeP ? resumeP.facingDeg : 0);
     sceneRef.current?.setLobbyMode(false);
-    sceneRef.current?.setDiceCount(useTwo ? 2 : 1);
+    sceneRef.current?.setDiceCount(resumeDice, false);
     sceneRef.current?.syncTokens(players, reconciled);
     sceneRef.current?.setActiveSeatHighlight(resumeSeat);
     sceneRef.current?.setSelectableTokens([]);
@@ -1058,14 +1175,10 @@ export default function App() {
     }
   };
 
-  const resetSeatWins = () => {
+  const resetSeatStars = () => {
     const cleared: Record<number, number> = { 0: 0, 1: 0, 2: 0, 3: 0 };
-    setSeatWins(cleared);
-    try {
-      window.localStorage.setItem(WINS_STORAGE_KEY, JSON.stringify(cleared));
-    } catch {
-      // ignore storage errors
-    }
+    setSeatStars(cleared);
+    seatStarsRef.current = cleared;
   };
 
   const cycleSpeed = () => {
@@ -1077,8 +1190,8 @@ export default function App() {
   const formatDiceDisplay = (vals: number[]) => {
     if (vals.length === 0) return '';
     if (vals.length === 1) return `${DICE_ICONS[vals[0] - 1]} ${vals[0]}`;
-    const sum = vals[0] + vals[1];
-    return `${DICE_ICONS[vals[0] - 1]}+${DICE_ICONS[vals[1] - 1]} = ${sum}`;
+    const sum = vals.reduce((a, b) => a + b, 0);
+    return `${vals.map((v) => DICE_ICONS[v - 1]).join('+')} = ${sum}`;
   };
 
   return (
@@ -1201,7 +1314,7 @@ export default function App() {
                         color: '#FFF8EC',
                       }}
                     >
-                      一時停止中 (Turn {turnCount})
+                      一時停止中 (第{currentRound}/{totalRounds}回戦・T{turnCount})
                     </span>
                   )}
                 </div>
@@ -1309,12 +1422,12 @@ export default function App() {
                   >
                     👥 対面 (上下)
                   </button>
-                  {Object.values(seatWins).some((w) => w > 0) && (
+                  {Object.values(seatStars).some((w) => w > 0) && (
                     <button
-                      onClick={resetSeatWins}
+                      onClick={resetSeatStars}
                       className="pill-btn"
                       style={{ padding: '4px 9px', borderRadius: 9, fontSize: 11, fontWeight: 800 }}
-                      title="勝利★カウントをリセット"
+                      title="獲得した★をリセット"
                     >
                       ★リセット
                     </button>
@@ -1398,7 +1511,7 @@ export default function App() {
               </div>
             </div>
 
-            {/* Rules + 2-Dice Acceleration + Optional Rules Strip */}
+            {/* Rules + Rounds + Dice Count (1..4) + Turn Acceleration + Optional Rules Strip */}
             <div
               style={{
                 display: 'flex',
@@ -1407,6 +1520,76 @@ export default function App() {
                 marginBottom: 14,
               }}
             >
+              {/* Match Rounds (Default 5) & Base Dice Count (1..4) */}
+              <div
+                style={{
+                  display: 'flex',
+                  flexWrap: 'wrap',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  gap: 8,
+                  padding: '8px 11px',
+                  borderRadius: 12,
+                  background: '#FAF1E2',
+                  border: '1.5px solid #E3CDA9',
+                  fontSize: 11,
+                  fontWeight: 800,
+                  color: '#5C3F24',
+                }}
+              >
+                {/* Number of Rounds Selector (default 5) */}
+                <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 5 }}>
+                  <span>🏆 対戦回数:</span>
+                  {ROUND_PRESETS.map((r) => (
+                    <button
+                      key={r}
+                      onClick={() => setTotalRounds(r)}
+                      className={`pill-btn ${totalRounds === r ? 'active' : ''}`}
+                      style={{ padding: '3px 8px', borderRadius: 8, fontSize: 11, fontWeight: 800 }}
+                    >
+                      {r}回戦
+                    </button>
+                  ))}
+                  <div style={{ display: 'inline-flex', alignItems: 'center', gap: 3, marginLeft: 2 }}>
+                    <button
+                      onClick={() => setTotalRounds((v) => Math.max(1, v - 1))}
+                      className="pill-btn"
+                      style={{ padding: '2px 7px', borderRadius: 7, fontSize: 12, fontWeight: 900 }}
+                      aria-label="対戦回数を減らす"
+                    >
+                      −
+                    </button>
+                    <span style={{ minWidth: 36, textAlign: 'center', color: '#B96114', fontWeight: 900 }}>
+                      {totalRounds}回
+                    </span>
+                    <button
+                      onClick={() => setTotalRounds((v) => Math.min(20, v + 1))}
+                      className="pill-btn"
+                      style={{ padding: '2px 7px', borderRadius: 7, fontSize: 12, fontWeight: 900 }}
+                      aria-label="対戦回数を増やす"
+                    >
+                      ＋
+                    </button>
+                  </div>
+                </div>
+
+                {/* Base Dice Count Selector (1..4 max!) */}
+                <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 5 }}>
+                  <Dices size={14} color="#B96114" />
+                  <span>ダイス数:</span>
+                  {DICE_COUNT_OPTIONS.map((cnt) => (
+                    <button
+                      key={cnt}
+                      onClick={() => setBaseDiceCount(cnt)}
+                      className={`pill-btn ${baseDiceCount === cnt ? 'active' : ''}`}
+                      style={{ padding: '3px 9px', borderRadius: 8, fontSize: 11, fontWeight: 800 }}
+                    >
+                      {cnt}個
+                    </button>
+                  ))}
+                </div>
+              </div>
+
               <div
                 style={{
                   display: 'flex',
@@ -1418,11 +1601,11 @@ export default function App() {
               >
                 <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, fontSize: 11, fontWeight: 700, color: '#63462C' }}>
                   {[
-                    '🚀 5か6で出撃（2ダイス時は片方でOK）',
-                    '🔥 6でおかわり（2ダイス時は両方6）',
-                    '💥 衝突で待機へ弾き飛ばし',
+                    '★ 1位+3 / 2位+2 / 3位+1',
+                    '🚀 5か6で出撃（複数時は1個でもOK）',
+                    '🔥 6でおかわり（複数時は全部6）',
                     optionalRules.instantGoalOnEntry
-                      ? '⚡ ゴールゾーンに入ったら即ゴール'
+                      ? '⚡ ゴールゾーン進入で即ゴール'
                       : '👑 ゴール最後4マスに奥から詰め',
                   ].map((tag) => (
                     <span
@@ -1439,10 +1622,10 @@ export default function App() {
                   ))}
                 </div>
 
-                {/* Acceleration threshold selector */}
+                {/* Turn acceleration selector (+1 die up to max 4) */}
                 <div style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: 11, fontWeight: 800, color: '#63462C' }}>
                   <Flame size={14} color="#D96B16" />
-                  <span>2ダイス加速:</span>
+                  <span>ダイス加速(+1個):</span>
                   {[12, 20, 30, 0].map((th) => (
                     <button
                       key={th}
@@ -1475,7 +1658,11 @@ export default function App() {
                 <span>⚙️ オプションルール:</span>
                 <button
                   onClick={() =>
-                    setOptionalRules((prev) => ({ ...prev, noStackOwnPins: !prev.noStackOwnPins }))
+                    setOptionalRules((prev) => ({
+                      ...prev,
+                      noStackOwnPins: !prev.noStackOwnPins,
+                      stackCountDice: !prev.noStackOwnPins ? false : prev.stackCountDice,
+                    }))
                   }
                   className={`pill-btn ${optionalRules.noStackOwnPins ? 'active' : ''}`}
                   style={{ padding: '4px 10px', borderRadius: 9, fontSize: 11, fontWeight: 800 }}
@@ -1495,6 +1682,20 @@ export default function App() {
                   title="色付きのゴールゾーンに1マスでも入ったら即ゴールになります"
                 >
                   ⚡ ゴールゾーン進入で即ゴール: {optionalRules.instantGoalOnEntry ? 'ON' : 'OFF'}
+                </button>
+                <button
+                  onClick={() =>
+                    setOptionalRules((prev) => ({
+                      ...prev,
+                      stackCountDice: !prev.stackCountDice,
+                      noStackOwnPins: !prev.stackCountDice ? false : prev.noStackOwnPins,
+                    }))
+                  }
+                  className={`pill-btn ${optionalRules.stackCountDice ? 'active' : ''}`}
+                  style={{ padding: '4px 10px', borderRadius: 9, fontSize: 11, fontWeight: 800 }}
+                  title="同じマスに重なっている自分のピンの数（最大4個）だけダイスを同時に振れます"
+                >
+                  🎲 1マスのピン数だけダイス同時振り: {optionalRules.stackCountDice ? 'ON' : 'OFF'}
                 </button>
               </div>
             </div>
@@ -1758,19 +1959,16 @@ export default function App() {
       {/* ================================================================= */}
       {assetsLoaded && (screen === 'playing' || screen === 'finished') && (
         <>
-          {/* Top-Left: Compact Player Status Strip (flips upside-down per player's facing + displays win ★ stars above!) */}
+          {/* Top-Left: Compact Player Status Strip (flips upside-down per player's facing + displays earned ★ stars!) */}
           <div className="top-player-strip">
             {activePlayers.map((p) => {
               const tc = teamColors[p.seatIndex];
               const ch = getCharacter(p.characterId);
               const isTurn = screen === 'playing' && currentSeat === p.seatIndex;
-              const goalCount = tokens.filter(
-                (t) => t.seatIndex === p.seatIndex && t.finished
-              ).length;
               const rankIdx = rankings.indexOf(p.seatIndex);
-              const wins = seatWins[p.seatIndex] ?? 0;
-              const bigStars = Math.floor(wins / 5);
-              const smallStars = wins % 5;
+              const stars = seatStars[p.seatIndex] ?? 0;
+              const bigStars = Math.floor(stars / 5);
+              const smallStars = stars % 5;
               const isFlipped = p.facingDeg === 180;
 
               return (
@@ -1786,36 +1984,6 @@ export default function App() {
                     transition: 'transform 0.25s ease',
                   }}
                 >
-                  {/* Win ★ stars above player badge (5 wins = 1 big gleaming ★!) */}
-                  <div
-                    className="win-stars-bar"
-                    aria-label={`${p.name} ${wins}勝`}
-                    style={{
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'center',
-                      gap: 1,
-                      minHeight: wins > 0 ? 17 : 0,
-                      marginBottom: wins > 0 ? 2 : 0,
-                      padding: wins > 0 ? '0 6px' : 0,
-                      borderRadius: 999,
-                      background: wins > 0 ? 'rgba(255, 250, 236, 0.90)' : 'transparent',
-                      boxShadow: wins > 0 ? '0 1px 4px rgba(80, 48, 12, 0.16)' : 'none',
-                      lineHeight: 1,
-                    }}
-                  >
-                    {Array.from({ length: bigStars }, (_, bi) => (
-                      <span key={`b-${bi}`} className="win-star-big" title="5勝★">
-                        ★
-                      </span>
-                    ))}
-                    {Array.from({ length: smallStars }, (_, si) => (
-                      <span key={`s-${si}`} className="win-star-small" title="1勝★">
-                        ★
-                      </span>
-                    ))}
-                  </div>
-
                   <div
                     className="wood-panel"
                     style={{
@@ -1842,6 +2010,7 @@ export default function App() {
                         justifyContent: 'center',
                         overflow: 'hidden',
                         fontSize: 16,
+                        flexShrink: 0,
                       }}
                     >
                       {portraits.right[p.characterId] ? (
@@ -1875,48 +2044,83 @@ export default function App() {
                           </span>
                         )}
                       </div>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 3, marginTop: 3 }}>
-                        {[0, 1, 2, 3].map((i) => (
-                          <span
-                            key={i}
-                            style={{
-                              width: 9,
-                              height: 9,
-                              borderRadius: 999,
-                              background: i < goalCount ? tc.hex : '#E6D8C3',
-                              border: `1px solid ${i < goalCount ? tc.deepHex : '#CEBC9F'}`,
-                            }}
-                          />
-                        ))}
-                        <span style={{ fontSize: 10, color: '#7D6046', marginLeft: 3, fontWeight: 700 }}>
-                          {goalCount}/4
-                        </span>
+                      {/* Earned ★ Stars (replaces goal-pin count! 5★ = 1 big gleaming ★) */}
+                      <div
+                        className="player-stars-row"
+                        aria-label={`${p.name} ★${stars}`}
+                        style={{
+                          display: 'flex',
+                          alignItems: 'center',
+                          gap: 1.5,
+                          marginTop: 2,
+                          minHeight: 16,
+                          lineHeight: 1,
+                        }}
+                      >
+                        {stars === 0 ? (
+                          <span style={{ fontSize: 11, color: '#B49B7A', fontWeight: 800 }}>☆ 0</span>
+                        ) : (
+                          <>
+                            {Array.from({ length: bigStars }, (_, bi) => (
+                              <span key={`b-${bi}`} className="win-star-big" title="★5個分">
+                                ★
+                              </span>
+                            ))}
+                            {Array.from({ length: smallStars }, (_, si) => (
+                              <span key={`s-${si}`} className="win-star-small" title="★1個">
+                                ★
+                              </span>
+                            ))}
+                            <span style={{ fontSize: 10, color: '#9C6300', fontWeight: 900, marginLeft: 3 }}>
+                              {stars}
+                            </span>
+                          </>
+                        )}
                       </div>
                     </div>
                   </div>
                 </div>
               );
             })}
+            {/* Compact Series Round Pill */}
+            <div
+              className="wood-panel round-badge-pill"
+              style={{
+                pointerEvents: 'none',
+                display: 'flex',
+                alignItems: 'center',
+                gap: 4,
+                padding: '5px 10px',
+                borderRadius: 999,
+                fontSize: 11,
+                fontWeight: 900,
+                color: '#6B421B',
+                background: 'rgba(255, 250, 238, 0.90)',
+                whiteSpace: 'nowrap',
+              }}
+            >
+              🏆 {currentRound}/{totalRounds}回戦
+            </div>
           </div>
 
           {/* Top-Right (Desktop) / Minimal 3-Button Bottom Dock on Mobile & Tablet (toggled by tapping rim or outside board!) */}
           <div className={`top-toolbar ${showHudMenu ? '' : 'hud-menu-hidden'}`}>
-            {/* Turn & 2-Dice Acceleration Indicator (Desktop only) */}
+            {/* Turn & Dice Count / Acceleration Indicator (Desktop only) */}
             <div
               className="touch-pill desktop-only-tool"
               style={{
-                background: isTwoDiceActive ? 'linear-gradient(180deg, #FF922B, #E8590C)' : 'rgba(255, 250, 240, 0.92)',
-                color: isTwoDiceActive ? '#FFFDF8' : '#63462C',
-                border: `1.5px solid ${isTwoDiceActive ? '#C2410C' : '#D9C3A2'}`,
+                background: isAccelDiceActive ? 'linear-gradient(180deg, #FF922B, #E8590C)' : 'rgba(255, 250, 240, 0.92)',
+                color: isAccelDiceActive ? '#FFFDF8' : '#63462C',
+                border: `1.5px solid ${isAccelDiceActive ? '#C2410C' : '#D9C3A2'}`,
                 boxShadow: '0 2px 0 rgba(80, 45, 10, 0.16)',
               }}
             >
               <Flame size={13} />
-              {isTwoDiceActive
-                ? `2個加速! T${turnCount}`
-                : accelTurnThreshold > 0
-                ? `T${turnCount}/${accelTurnThreshold}`
-                : `T${turnCount}`}
+              {isAccelDiceActive
+                ? `🎲×${turnDiceInfo.count}加速! T${turnCount}`
+                : accelTurnThreshold > 0 && baseDiceCount < 4
+                ? `🎲×${turnDiceInfo.count} T${turnCount}/${accelTurnThreshold}`
+                : `🎲×${turnDiceInfo.count} T${turnCount}`}
             </div>
 
             {/* 90° Board Rotation Buttons (Desktop only; mobile/tablet uses 2-finger rotate!) */}
@@ -2104,7 +2308,7 @@ export default function App() {
                   whiteSpace: 'nowrap',
                 }}
               >
-                🔥 {accelTurnThreshold}ターン到達！サイコロ2個に加速！！🎲🎲
+                🔥 {accelTurnThreshold}ターン到達！サイコロ{Math.min(4, baseDiceCount + 1)}個に加速！！{'🎲'.repeat(Math.min(4, baseDiceCount + 1))}
               </div>
             </div>
           )}
@@ -2226,6 +2430,21 @@ export default function App() {
                       >
                         P{currentSeat + 1}・{isHumanTurn ? '人間' : 'CPU'}
                       </span>
+                      {turnDiceInfo.stackBonusActive && (
+                        <span
+                          style={{
+                            fontSize: 10,
+                            fontWeight: 900,
+                            padding: '2px 6px',
+                            borderRadius: 999,
+                            background: '#FFF3BF',
+                            color: '#9C6300',
+                            whiteSpace: 'nowrap',
+                          }}
+                        >
+                          🎲×{turnDiceInfo.count} 重なり!
+                        </span>
+                      )}
                       {sixStreak > 0 && (
                         <span
                           style={{
@@ -2262,7 +2481,7 @@ export default function App() {
                               🐾 {COUNT_WORDS[(stepCount - 1) % COUNT_WORDS.length]}
                             </span>
                           ) : isRolling ? (
-                            isTwoDiceActive ? '🎲🎲 えいっ！！' : '🎲 えいっ！！'
+                            `${'🎲'.repeat(turnDiceInfo.count)} えいっ！！`
                           ) : diceValues.length > 0 ? (
                             <div>
                               <div style={{ fontSize: 14 }}>{formatDiceDisplay(diceValues)}</div>
@@ -2313,6 +2532,7 @@ export default function App() {
                 )}
                 <span>
                   {kusudamaEvent.winnerName} {kusudamaEvent.rank}位あがり！！
+                  {kusudamaEvent.earnedStars > 0 ? ` ★+${kusudamaEvent.earnedStars}` : ''}
                 </span>
               </div>
               <div className="kusudama-tassels">
@@ -2353,114 +2573,240 @@ export default function App() {
       )}
 
       {/* ================================================================= */}
-      {/* RESULTS / PODIUM MODAL                                            */}
+      {/* RESULTS / PODIUM MODAL (Per-Round & Final Multi-Round Series!)    */}
       {/* ================================================================= */}
-      {screen === 'finished' && (
-        <div
-          style={{
-            position: 'absolute',
-            inset: 0,
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            background: 'rgba(46, 30, 16, 0.42)',
-            padding: 16,
-            zIndex: 30,
-          }}
-        >
-          <div
-            className="wood-panel animate-pop-in"
-            style={{ width: '100%', maxWidth: 440, borderRadius: 28, padding: 26, textAlign: 'center' }}
-          >
-            <div style={{ display: 'inline-flex', padding: 12, borderRadius: 999, background: '#FFF2B8', marginBottom: 8 }}>
-              <Crown size={34} color="#D48806" />
-            </div>
-            <h2 style={{ margin: '0 0 6px', fontSize: 24, fontWeight: 900 }}>ゲームしゅうりょう！</h2>
-            <p style={{ margin: '0 0 18px', fontSize: 13, color: '#735840' }}>
-              みんなよくがんばったね♪ 結果発表！
-            </p>
+      {screen === 'finished' && (() => {
+        const isSeriesOver = currentRound >= totalRounds;
+        const seriesSorted = [...activePlayers].sort((a, b) => {
+          const diff = (seatStars[b.seatIndex] ?? 0) - (seatStars[a.seatIndex] ?? 0);
+          if (diff !== 0) return diff;
+          return rankings.indexOf(a.seatIndex) - rankings.indexOf(b.seatIndex);
+        });
+        const topSeriesStars = seriesSorted[0] ? (seatStars[seriesSorted[0].seatIndex] ?? 0) : 0;
 
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginBottom: 20 }}>
-              {rankings.map((seatIdx, i) => {
-                const p = players.find((pl) => pl.seatIndex === seatIdx)!;
-                const ch = getCharacter(p.characterId);
-                const tc = teamColors[seatIdx];
-                const medal = i === 0 ? '🥇' : i === 1 ? '🥈' : i === 2 ? '🥉' : '🍀';
-                return (
-                  <div
-                    key={seatIdx}
+        return (
+          <div
+            style={{
+              position: 'absolute',
+              inset: 0,
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              background: 'rgba(46, 30, 16, 0.44)',
+              padding: 16,
+              zIndex: 30,
+              overflowY: 'auto',
+            }}
+          >
+            <div
+              className="wood-panel animate-pop-in"
+              style={{ width: '100%', maxWidth: 460, borderRadius: 28, padding: 24, textAlign: 'center', maxHeight: '92dvh', overflowY: 'auto' }}
+            >
+              <div style={{ display: 'inline-flex', padding: 11, borderRadius: 999, background: '#FFF2B8', marginBottom: 6 }}>
+                <Crown size={32} color="#D48806" />
+              </div>
+              <div style={{ fontSize: 12, fontWeight: 900, color: '#B96114', marginBottom: 2 }}>
+                🏆 {isSeriesOver ? `全${totalRounds}回戦 かんりょう！` : `第 ${currentRound} / ${totalRounds} 回戦`}
+              </div>
+              <h2 style={{ margin: '0 0 4px', fontSize: 22, fontWeight: 900 }}>
+                {isSeriesOver ? '総合結果発表！！' : `第${currentRound}回戦 しゅうりょう！`}
+              </h2>
+              <p style={{ margin: '0 0 14px', fontSize: 12, color: '#735840' }}>
+                {isSeriesOver
+                  ? 'いちばん多く★を集めたチャンピオンの誕生だよ♪'
+                  : '1位 ★+3・2位 ★+2・3位 ★+1 ゲット！'}
+              </p>
+
+              {/* This Round Placement + Earned Stars */}
+              <div style={{ textAlign: 'left', fontSize: 11, fontWeight: 900, color: '#7A5634', marginBottom: 5 }}>
+                今回の順位（獲得★）
+              </div>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginBottom: 14 }}>
+                {rankings.map((seatIdx, i) => {
+                  const p = players.find((pl) => pl.seatIndex === seatIdx);
+                  if (!p) return null;
+                  const ch = getCharacter(p.characterId);
+                  const tc = teamColors[seatIdx];
+                  const medal = i === 0 ? '🥇' : i === 1 ? '🥈' : i === 2 ? '🥉' : '🍀';
+                  const gained = RANK_STAR_REWARDS[i] ?? 0;
+                  const totalS = seatStars[seatIdx] ?? 0;
+                  return (
+                    <div
+                      key={seatIdx}
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        padding: '8px 12px',
+                        borderRadius: 13,
+                        background: i === 0 ? '#FFF7D6' : '#FFFDF8',
+                        border: `2px solid ${i === 0 ? '#E6AE2E' : '#E5D6BE'}`,
+                      }}
+                    >
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                        <span style={{ fontSize: 20 }}>{medal}</span>
+                        {portraits.right[p.characterId] ? (
+                          <img
+                            src={portraits.right[p.characterId]}
+                            alt={p.name}
+                            style={{ width: 28, height: 28, objectFit: 'contain' }}
+                          />
+                        ) : (
+                          <span style={{ fontSize: 18 }}>{ch.emoji}</span>
+                        )}
+                        <div style={{ textAlign: 'left' }}>
+                          <div style={{ fontWeight: 900, fontSize: 13.5 }}>{p.name}</div>
+                          <div style={{ fontSize: 10.5, color: '#7A5F47' }}>
+                            合計 ★{totalS}
+                          </div>
+                        </div>
+                      </div>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                        {gained > 0 && (
+                          <span
+                            style={{
+                              fontSize: 12,
+                              fontWeight: 900,
+                              padding: '2px 8px',
+                              borderRadius: 999,
+                              background: '#FFF1B8',
+                              color: '#A16207',
+                              border: '1px solid #F0C441',
+                            }}
+                          >
+                            +{gained}★
+                          </span>
+                        )}
+                        <span
+                          style={{
+                            fontSize: 11.5,
+                            fontWeight: 900,
+                            padding: '2px 9px',
+                            borderRadius: 999,
+                            background: tc.softHex,
+                            color: tc.deepHex,
+                          }}
+                        >
+                          {i + 1}位
+                        </span>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+
+              {/* Overall Series ★ Standings (shown whenever totalRounds > 1) */}
+              {totalRounds > 1 && (
+                <>
+                  <div style={{ textAlign: 'left', fontSize: 11, fontWeight: 900, color: '#7A5634', marginBottom: 5 }}>
+                    {isSeriesOver ? '👑 最終★ランキング' : `⭐ ここまでの★合計（${currentRound}/${totalRounds}回戦）`}
+                  </div>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 5, marginBottom: 18 }}>
+                    {seriesSorted.map((p, idx) => {
+                      const s = seatStars[p.seatIndex] ?? 0;
+                      const bigS = Math.floor(s / 5);
+                      const smallS = s % 5;
+                      const isChamp = isSeriesOver && s === topSeriesStars && s > 0;
+                      return (
+                        <div
+                          key={p.seatIndex}
+                          style={{
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'space-between',
+                            padding: '6px 12px',
+                            borderRadius: 12,
+                            background: isChamp ? 'linear-gradient(90deg, #FFF3B0, #FFFCE8)' : '#FAF4EA',
+                            border: `1.5px solid ${isChamp ? '#E6A817' : '#E3D2B8'}`,
+                          }}
+                        >
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 7, fontSize: 13, fontWeight: 900 }}>
+                            <span style={{ minWidth: 20, textAlign: 'center' }}>
+                              {isChamp ? '👑' : `${idx + 1}.`}
+                            </span>
+                            <span>{p.name}</span>
+                          </div>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 2 }}>
+                            {s === 0 ? (
+                              <span style={{ fontSize: 11, color: '#9E8568', fontWeight: 800 }}>☆ 0</span>
+                            ) : (
+                              <>
+                                {Array.from({ length: bigS }, (_, bi) => (
+                                  <span key={`sb-${bi}`} className="win-star-big">★</span>
+                                ))}
+                                {Array.from({ length: smallS }, (_, si) => (
+                                  <span key={`ss-${si}`} className="win-star-small">★</span>
+                                ))}
+                                <span style={{ fontSize: 12, fontWeight: 900, color: '#9C6300', marginLeft: 4 }}>
+                                  ({s}★)
+                                </span>
+                              </>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </>
+              )}
+
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10, justifyContent: 'center' }}>
+                {!isSeriesOver ? (
+                  <button
+                    onClick={startNextRound}
+                    className="wood-btn"
                     style={{
                       display: 'flex',
                       alignItems: 'center',
-                      justifyContent: 'space-between',
-                      padding: '10px 14px',
+                      gap: 6,
+                      padding: '12px 22px',
                       borderRadius: 14,
-                      background: i === 0 ? '#FFF7D6' : '#FFFDF8',
-                      border: `2px solid ${i === 0 ? '#E6AE2E' : '#E5D6BE'}`,
+                      fontSize: 14.5,
+                      fontWeight: 900,
                     }}
                   >
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                      <span style={{ fontSize: 22 }}>{medal}</span>
-                      <span style={{ fontSize: 20 }}>{ch.emoji}</span>
-                      <div style={{ textAlign: 'left' }}>
-                        <div style={{ fontWeight: 900, fontSize: 14 }}>{p.name}</div>
-                        <div style={{ fontSize: 11, color: '#7A5F47' }}>{ch.species}</div>
-                      </div>
-                    </div>
-                    <span
-                      style={{
-                        fontSize: 12,
-                        fontWeight: 900,
-                        padding: '3px 10px',
-                        borderRadius: 999,
-                        background: tc.softHex,
-                        color: tc.deepHex,
-                      }}
-                    >
-                      {i + 1}位
-                    </span>
-                  </div>
-                );
-              })}
-            </div>
-
-            <div style={{ display: 'flex', gap: 10, justifyContent: 'center' }}>
-              <button
-                onClick={startNewGame}
-                className="wood-btn"
-                style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: 6,
-                  padding: '11px 20px',
-                  borderRadius: 14,
-                  fontSize: 14,
-                  fontWeight: 900,
-                }}
-              >
-                <RotateCcw size={16} />
-                もういちど遊ぶ
-              </button>
-              <button
-                onClick={openSettings}
-                className="pill-btn"
-                style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: 6,
-                  padding: '11px 16px',
-                  borderRadius: 14,
-                  fontSize: 13,
-                  fontWeight: 800,
-                }}
-              >
-                <Home size={16} />
-                キャラを選び直す
-              </button>
+                    <Play size={16} />
+                    第{currentRound + 1}回戦へすすむ！
+                  </button>
+                ) : (
+                  <button
+                    onClick={startNewGame}
+                    className="wood-btn"
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: 6,
+                      padding: '12px 22px',
+                      borderRadius: 14,
+                      fontSize: 14.5,
+                      fontWeight: 900,
+                    }}
+                  >
+                    <RotateCcw size={16} />
+                    もういちど{totalRounds}回戦あそぶ
+                  </button>
+                )}
+                <button
+                  onClick={openSettings}
+                  className="pill-btn"
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: 6,
+                    padding: '11px 16px',
+                    borderRadius: 14,
+                    fontSize: 13,
+                    fontWeight: 800,
+                  }}
+                >
+                  <Home size={16} />
+                  設定・キャラ変更
+                </button>
+              </div>
             </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
     </div>
   );
 }

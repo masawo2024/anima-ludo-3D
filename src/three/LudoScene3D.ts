@@ -21,11 +21,37 @@ import {
 
 const BOARD_TOP_Y = 0.30;
 const PIN_SCALE = 0.72;
+const MAX_DICE = 4;
 // Accurate physical radii so dice and 3D pins NEVER clip into each other
 const DIE_PIN_MIN_DIST = 1.05;
-const DIE_DIE_MIN_DIST = 1.24;
+const DIE_DIE_MIN_DIST = 1.18;
 const PIN_COLLIDE_TOP_Y = BOARD_TOP_Y + 1.82;
 const BOARD_DIE_BOUND = 4.65;
+
+function getDieScaleForCount(count: number): number {
+  if (count <= 1) return 1.08;
+  if (count === 2) return 0.96;
+  if (count === 3) return 0.88;
+  return 0.82;
+}
+
+function getDiceClusterOffsets(count: number, spacing = 0.72): [number, number][] {
+  if (count <= 1) return [[0, 0]];
+  if (count === 2) return [[-spacing, 0], [spacing, 0]];
+  if (count === 3) {
+    return [
+      [-spacing * 0.95, spacing * 0.58],
+      [spacing * 0.95, spacing * 0.58],
+      [0, -spacing * 0.82],
+    ];
+  }
+  return [
+    [-spacing * 0.84, -spacing * 0.84],
+    [spacing * 0.84, -spacing * 0.84],
+    [-spacing * 0.84, spacing * 0.84],
+    [spacing * 0.84, spacing * 0.84],
+  ];
+}
 
 export interface DiceSwipeThrowInput {
   /** Normalized horizontal throw direction on the board XZ plane */
@@ -168,7 +194,7 @@ export class LudoScene3D {
   private tokenVisuals = new Map<string, TokenVisual>();
   private dieObjs: THREE.Object3D[] = [];
   private dieTrailGroups: THREE.Object3D[][] = [];
-  private dieKickAnimating: boolean[] = [false, false];
+  private dieKickAnimating: boolean[] = Array.from({ length: MAX_DICE }, () => false);
   private particles: Particle[] = [];
   private anims: ActiveAnim[] = [];
   private boardType: BoardType = 'octagon';
@@ -230,7 +256,7 @@ export class LudoScene3D {
     yawJitter: number;
     strength: number;
     firstBounceClacked: boolean;
-  }[] = [0, 1].map(() => ({
+  }[] = Array.from({ length: MAX_DICE }, () => ({
     active: false,
     delay: 0,
     elapsed: 0,
@@ -258,7 +284,7 @@ export class LudoScene3D {
   private dieHoldTargetZ = 0;
   private dieHoldPrevTargetX = 0;
   private dieHoldPrevTargetZ = 0;
-  private dieMagnetNeedsSpark: boolean[] = [false, false];
+  private dieMagnetNeedsSpark: boolean[] = Array.from({ length: MAX_DICE }, () => false);
   private dieDragSamples: { x: number; y: number; wx: number; wz: number; t: number }[] = [];
   private dieReadyRingMesh: THREE.Mesh;
   private dieSwipeGuideGroup: THREE.Group;
@@ -441,18 +467,35 @@ export class LudoScene3D {
     }
   }
 
-  public setDiceCount(count: 1 | 2) {
-    if (this.dieObjs.length < 2) return;
-    if (count === 1) {
-      this.dieObjs[0].visible = true;
-      this.dieObjs[1].visible = false;
-      this.dieObjs[0].position.set(0, BOARD_TOP_Y + 0.6, 0);
-      this.dieTrailGroups[1]?.forEach((g) => (g.visible = false));
-    } else {
-      this.dieObjs[0].visible = true;
-      this.dieObjs[1].visible = true;
-      this.dieObjs[0].position.set(-0.78, BOARD_TOP_Y + 0.6, 0);
-      this.dieObjs[1].position.set(0.78, BOARD_TOP_Y + 0.6, 0);
+  public setDiceCount(rawCount: number, resetPositions = false) {
+    if (this.dieObjs.length === 0) return;
+    const count = Math.max(1, Math.min(this.dieObjs.length, Math.floor(rawCount)));
+    const scale = getDieScaleForCount(count);
+    const offsets = getDiceClusterOffsets(count, 0.84);
+    const restY = BOARD_TOP_Y + 0.58;
+
+    const reserved: { x: number; z: number; minDist: number }[] = [];
+    for (let i = 0; i < this.dieObjs.length; i++) {
+      const die = this.dieObjs[i];
+      const wasVisible = die.visible;
+      const shouldShow = i < count;
+      die.visible = shouldShow;
+      if (!shouldShow) {
+        this.dieTrailGroups[i]?.forEach((g) => (g.visible = false));
+        this.dieRimHops[i].active = false;
+        continue;
+      }
+      die.scale.setScalar(scale);
+      if (resetPositions || !wasVisible) {
+        const [ox, oz] = offsets[i] ?? [0, 0];
+        const spot = this.isDieSpotClear(ox, oz, i, reserved)
+          ? { x: ox, z: oz }
+          : this.findGuaranteedClearSpot(ox, oz, i, reserved);
+        die.position.set(spot.x, restY, spot.z);
+        reserved.push({ x: spot.x, z: spot.z, minDist: DIE_DIE_MIN_DIST + 0.04 });
+      } else {
+        reserved.push({ x: die.position.x, z: die.position.z, minDist: DIE_DIE_MIN_DIST + 0.04 });
+      }
     }
   }
 
@@ -1038,17 +1081,19 @@ export class LudoScene3D {
       )
     );
 
-    // Add 2 3D wooden dice (2nd die activates during 2-dice acceleration mode!) + translucent spin trails
+    // Add up to MAX_DICE (4) 3D wooden dice + translucent spin trails
     const dieTemplate = this.modelTemplates.get('die');
     if (dieTemplate) {
       this.dieObjs = [];
       this.dieTrailGroups = [];
       const opacities = [0.16, 0.08];
+      const initOffsets = getDiceClusterOffsets(MAX_DICE, 0.78);
 
-      for (let dIdx = 0; dIdx < 2; dIdx++) {
+      for (let dIdx = 0; dIdx < MAX_DICE; dIdx++) {
         const die = dieTemplate.clone(true);
         die.scale.setScalar(1.08);
-        die.position.set(dIdx === 0 ? 0 : 0.78, BOARD_TOP_Y + 0.6, 0);
+        const [ox, oz] = dIdx === 0 ? [0, 0] : initOffsets[dIdx];
+        die.position.set(ox, BOARD_TOP_Y + 0.58, oz);
         die.quaternion.copy(getDieTargetQuaternion(6));
         die.visible = dIdx === 0;
         die.traverse((child) => {
@@ -1061,7 +1106,7 @@ export class LudoScene3D {
 
         const trails = opacities.map((op) => {
           const ghost = dieTemplate.clone(true);
-          ghost.scale.setScalar(1.06);
+          ghost.scale.setScalar(1.04);
           ghost.visible = false;
           ghost.traverse((child) => {
             if ((child as THREE.Mesh).isMesh) {
@@ -1484,15 +1529,15 @@ export class LudoScene3D {
    */
   public animateDiceRecallToSeat(
     seatIndex: number,
-    diceCount: 1 | 2,
+    diceCount: number,
     speedMult = 1
   ): Promise<void> {
     if (this.dieObjs.length === 0) return Promise.resolve();
-    const isDual = diceCount >= 2 && this.dieObjs.length >= 2;
-    const count = isDual ? 2 : 1;
-    const baseScale = isDual ? 0.96 : 1.08;
+    const count = Math.max(1, Math.min(this.dieObjs.length, Math.floor(diceCount)));
+    const baseScale = getDieScaleForCount(count);
+    const handOffsets = getDiceClusterOffsets(count, 0.48);
 
-    // Aim right toward the active character's spotlight corner edge so the 3D die visibly flies to the character & is thrown back!
+    // Aim right toward the active character's spotlight corner edge so the 3D dice visibly fly to the character & are thrown back!
     const spec = getBoardSpec(this.boardType);
     const [hr, hc] = spec.homeFocusRC[seatIndex] ?? [1.5, 1.5];
     const [cx, cz] = this.rcToXZ(hr, hc);
@@ -1512,15 +1557,14 @@ export class LudoScene3D {
       const startPos = die.position.clone();
       const startQ = die.quaternion.clone();
       const startScale = die.scale.x;
-      const offsetX = isDual ? (dIdx === 0 ? -0.44 : 0.44) : 0;
-      const offsetZ = isDual ? (dIdx === 0 ? -0.26 : 0.26) : 0;
+      const [offsetX, offsetZ] = handOffsets[dIdx] ?? [0, 0];
       const handPos = new THREE.Vector3(targetBaseX + offsetX, handY, targetBaseZ + offsetZ);
       const dist = Math.hypot(handPos.x - startPos.x, handPos.z - startPos.z);
       const arcPeak = Math.max(2.6, Math.min(4.2, 2.2 + dist * 0.22));
       const spinAxis = new THREE.Vector3(
-        (dIdx === 0 ? 1 : -1) * 0.7,
+        (dIdx % 2 === 0 ? 1 : -1) * 0.7,
         0.55,
-        (dIdx === 0 ? -1 : 1) * 0.6
+        (dIdx < 2 ? -1 : 1) * 0.6
       ).normalize();
       return {
         die,
@@ -1535,9 +1579,9 @@ export class LudoScene3D {
       };
     });
 
-    if (!isDual && this.dieObjs[1]) {
-      this.dieObjs[1].visible = false;
-      this.dieTrailGroups[1]?.forEach((g) => (g.visible = false));
+    for (let i = count; i < this.dieObjs.length; i++) {
+      this.dieObjs[i].visible = false;
+      this.dieTrailGroups[i]?.forEach((g) => (g.visible = false));
     }
 
     const qSpin = new THREE.Quaternion();
@@ -1635,15 +1679,17 @@ export class LudoScene3D {
     this.dieSwipeGuideGroup.visible = false;
     for (const h of this.dieRimHops) h.active = false;
 
-    const isDual = values.length >= 2 && this.dieObjs.length >= 2;
-    this.dieObjs[0].visible = true;
-    if (this.dieObjs[1]) {
-      this.dieObjs[1].visible = isDual;
-      if (!isDual) this.dieTrailGroups[1]?.forEach((g) => (g.visible = false));
+    const count = Math.max(1, Math.min(this.dieObjs.length, values.length));
+    const isMulti = count >= 2;
+    for (let i = 0; i < this.dieObjs.length; i++) {
+      this.dieObjs[i].visible = i < count;
+      if (i >= count) {
+        this.dieTrailGroups[i]?.forEach((g) => (g.visible = false));
+      }
     }
 
     const restY = BOARD_TOP_Y + 0.58;
-    const baseScale = isDual ? 0.96 : 1.08;
+    const baseScale = getDieScaleForCount(count);
     const dieMinDist = baseScale * 1.18; // Accurate 3D rigid collision diameter
 
     // Choose one of 6 distinct throw styles for CPU throws (never repeating the exact same style twice in a row!)
@@ -1661,16 +1707,15 @@ export class LudoScene3D {
     let dieCollideCooldown = 0;
 
     const speedClamp = Math.max(0.85, Math.min(1.25, speedMult));
-    const count = isDual ? 2 : 1;
     const gravity = 29.0;
 
     const states = Array.from({ length: count }, (_, dIdx) => {
       const die = this.dieObjs[dIdx];
       const trails = this.dieTrailGroups[dIdx] ?? [];
 
-      // In 2-dice mode, ~35% of the time the 2nd die gets its own contrasting style (e.g. sky_high + low_skim!)
+      // In multi-dice mode, ~35% of the time extra dice get their own contrasting style (e.g. sky_high + low_skim!)
       const style: ThrowStyle =
-        dIdx === 1 && Math.random() < 0.35 ? pickStyle(primaryStyle) : primaryStyle;
+        dIdx > 0 && Math.random() < 0.35 ? pickStyle(primaryStyle) : primaryStyle;
 
       // Launch directly from the die's exact current hand/held position (zero teleport!)
       const startX = die.position.x;
@@ -1693,22 +1738,23 @@ export class LudoScene3D {
       let endZ = 0;
       let useRimRicochet = false;
       let swipeForwardAxis: THREE.Vector3 | null = null;
+      const fanFrac = count > 1 ? dIdx / (count - 1) - 0.5 : 0; // -0.5 .. +0.5 spread across 2..4 dice
 
       if (swipeThrow) {
         const p = THREE.MathUtils.clamp(swipeThrow.power, 0.16, 1.0);
-        const jitterAng = isDual ? (dIdx === 0 ? -0.14 : 0.14) + (Math.random() - 0.5) * 0.08 : (Math.random() - 0.5) * 0.06;
+        const jitterAng = isMulti ? fanFrac * 0.36 + (Math.random() - 0.5) * 0.09 : (Math.random() - 0.5) * 0.06;
         const baseAng = Math.atan2(swipeThrow.dirZ, swipeThrow.dirX) + jitterAng;
         const dxDir = Math.cos(baseAng);
         const dzDir = Math.sin(baseAng);
 
-        // Randomize upward launch elevation angle (30°..68°) so every swipe tosses the die UP into the air too!
-        const loftDeg = 30 + Math.random() * 38 + (isDual ? (dIdx === 0 ? -4 : 5) : 0);
+        // Randomize upward launch elevation angle (30°..68°) so every swipe tosses the dice UP into the air too!
+        const loftDeg = 30 + Math.random() * 38 + (isMulti ? fanFrac * 10 : 0);
         const loftRad = THREE.MathUtils.degToRad(THREE.MathUtils.clamp(loftDeg, 26, 72));
         const totalEnergy = 11.8 + p * 14.4;
 
         power = 0.34 + p * 1.25;
         // Swipe speed + randomized upward pitch govern launch height (1.3..8.8 units!), bounces (1..6), travel & spin!
-        vy0 = totalEnergy * Math.sin(loftRad) + dIdx * 0.45;
+        vy0 = totalEnergy * Math.sin(loftRad) + dIdx * 0.32;
         restitution = 0.36 + p * 0.25;
         curveAmt = (Math.random() - 0.5) * (0.32 + p * 0.52);
         rollTail = 0.14 + p * 0.26;
@@ -1774,7 +1820,7 @@ export class LudoScene3D {
           spinMult = 1.30;
         }
 
-        const spread = isDual ? (dIdx === 0 ? -0.16 : 0.16) + (Math.random() - 0.5) * 0.18 : 0;
+        const spread = isMulti ? fanFrac * 0.46 + (Math.random() - 0.5) * 0.18 : 0;
         const throwAng = toCenterAng + baseFanOffset + spread;
         const travelDist = distToCenter * (0.48 + power * 0.72);
 
@@ -1998,76 +2044,81 @@ export class LudoScene3D {
             st.realVel.copy(st.currPos).sub(st.prevPos).divideScalar(safeDt);
           }
 
-          // Step B: True 3D Elastic Die-to-Die Collision Physics!
-          if (states.length === 2 && states[0].elapsed >= 0 && states[1].elapsed >= 0) {
-            const a = states[0];
-            const b = states[1];
-            const dx = b.currPos.x - a.currPos.x;
-            const dy = b.currPos.y - a.currPos.y;
-            const dz = b.currPos.z - a.currPos.z;
-            const dist3D = Math.hypot(dx, dy, dz);
+          // Step B: True 3D Elastic Die-to-Die Collision Physics across ALL pairs (supports 2..4 dice!)
+          if (states.length >= 2) {
+            for (let i = 0; i < states.length; i++) {
+              for (let jIdx = i + 1; jIdx < states.length; jIdx++) {
+                const a = states[i];
+                const b = states[jIdx];
+                if (a.elapsed < 0 || b.elapsed < 0) continue;
+                const dx = b.currPos.x - a.currPos.x;
+                const dy = b.currPos.y - a.currPos.y;
+                const dz = b.currPos.z - a.currPos.z;
+                const dist3D = Math.hypot(dx, dy, dz);
 
-            if (dist3D < dieMinDist) {
-              const inv = dist3D > 0.001 ? 1 / dist3D : 1;
-              const nx = dist3D > 0.001 ? dx * inv : 1;
-              const ny = dist3D > 0.001 ? dy * inv : 0;
-              const nz = dist3D > 0.001 ? dz * inv : 0;
+                if (dist3D < dieMinDist) {
+                  const inv = dist3D > 0.001 ? 1 / dist3D : 1;
+                  const nx = dist3D > 0.001 ? dx * inv : Math.cos((i + jIdx) * 1.3);
+                  const ny = dist3D > 0.001 ? dy * inv : 0;
+                  const nz = dist3D > 0.001 ? dz * inv : Math.sin((i + jIdx) * 1.3);
 
-              // 1. Symmetric rigid penetration separation so dice NEVER clip into each other!
-              const pen = (dieMinDist - dist3D) * 0.52;
-              a.deflectOffset.x -= nx * pen;
-              a.deflectOffset.z -= nz * pen;
-              b.deflectOffset.x += nx * pen;
-              b.deflectOffset.z += nz * pen;
-              if (ny > 0) {
-                b.deflectOffset.y += ny * pen;
-              } else {
-                a.deflectOffset.y += -ny * pen;
-              }
-              a.currPos.x -= nx * pen;
-              a.currPos.z -= nz * pen;
-              b.currPos.x += nx * pen;
-              b.currPos.z += nz * pen;
+                  // 1. Symmetric rigid penetration separation so dice NEVER clip into each other!
+                  const pen = (dieMinDist - dist3D) * 0.52;
+                  a.deflectOffset.x -= nx * pen;
+                  a.deflectOffset.z -= nz * pen;
+                  b.deflectOffset.x += nx * pen;
+                  b.deflectOffset.z += nz * pen;
+                  if (ny > 0) {
+                    b.deflectOffset.y += ny * pen;
+                  } else {
+                    a.deflectOffset.y += -ny * pen;
+                  }
+                  a.currPos.x -= nx * pen;
+                  a.currPos.z -= nz * pen;
+                  b.currPos.x += nx * pen;
+                  b.currPos.z += nz * pen;
 
-              // 2. Elastic collision momentum exchange (equal masses, restitution e = 0.78)
-              const rvx = b.realVel.x - a.realVel.x;
-              const rvy = b.realVel.y - a.realVel.y;
-              const rvz = b.realVel.z - a.realVel.z;
-              const velAlongNormal = rvx * nx + rvy * ny + rvz * nz;
+                  // 2. Elastic collision momentum exchange (equal masses, restitution e = 0.78)
+                  const rvx = b.realVel.x - a.realVel.x;
+                  const rvy = b.realVel.y - a.realVel.y;
+                  const rvz = b.realVel.z - a.realVel.z;
+                  const velAlongNormal = rvx * nx + rvy * ny + rvz * nz;
 
-              if (velAlongNormal < 0.8 && (a.t < 0.94 || b.t < 0.94)) {
-                const restitution = 0.78;
-                const impulseMag = Math.max(2.6, (-(1 + restitution) * Math.min(velAlongNormal, -1.2)) * 0.5);
-                const tScale = Math.max(0.35, 1 - Math.min(a.t, b.t) * 0.65);
-                const j = impulseMag * tScale;
+                  if (velAlongNormal < 0.8 && (a.t < 0.94 || b.t < 0.94)) {
+                    const restitution = 0.78;
+                    const impulseMag = Math.max(2.6, (-(1 + restitution) * Math.min(velAlongNormal, -1.2)) * 0.5);
+                    const tScale = Math.max(0.35, 1 - Math.min(a.t, b.t) * 0.65);
+                    const j = impulseMag * tScale;
 
-                a.deflectVel.x -= nx * j;
-                a.deflectVel.z -= nz * j;
-                b.deflectVel.x += nx * j;
-                b.deflectVel.z += nz * j;
+                    a.deflectVel.x -= nx * j;
+                    a.deflectVel.z -= nz * j;
+                    b.deflectVel.x += nx * j;
+                    b.deflectVel.z += nz * j;
 
-                // Upward pop component from oblique wooden corner impact!
-                const popY = Math.min(3.8, Math.abs(j) * 0.55 + 1.2);
-                a.deflectVel.y = Math.max(a.deflectVel.y, popY * (ny < 0 ? 1.15 : 0.75));
-                b.deflectVel.y = Math.max(b.deflectVel.y, popY * (ny > 0 ? 1.15 : 0.75));
+                    // Upward pop component from oblique wooden corner impact!
+                    const popY = Math.min(3.8, Math.abs(j) * 0.55 + 1.2);
+                    a.deflectVel.y = Math.max(a.deflectVel.y, popY * (ny < 0 ? 1.15 : 0.75));
+                    b.deflectVel.y = Math.max(b.deflectVel.y, popY * (ny > 0 ? 1.15 : 0.75));
 
-                // Opposite angular spin kick on both dice (converges smoothly to exact rolled face at t=1!)
-                const spinDir = new THREE.Vector3(-nz, 0.45, nx).normalize();
-                a.deflectSpinAxis.copy(spinDir);
-                b.deflectSpinAxis.copy(spinDir).negate();
-                a.deflectSpinTotal += Math.PI * 2 * 1.2;
-                b.deflectSpinTotal += Math.PI * 2 * 1.2;
+                    // Opposite angular spin kick on both dice (converges smoothly to exact rolled face at t=1!)
+                    const spinDir = new THREE.Vector3(-nz, 0.45, nx).normalize();
+                    a.deflectSpinAxis.copy(spinDir);
+                    b.deflectSpinAxis.copy(spinDir).negate();
+                    a.deflectSpinTotal += Math.PI * 2 * 1.2;
+                    b.deflectSpinTotal += Math.PI * 2 * 1.2;
 
-                if (dieCollideCooldown <= 0) {
-                  dieCollideCooldown = 0.22;
-                  const mid = new THREE.Vector3(
-                    (a.currPos.x + b.currPos.x) * 0.5,
-                    (a.currPos.y + b.currPos.y) * 0.5,
-                    (a.currPos.z + b.currPos.z) * 0.5
-                  );
-                  this.spawnBurst(mid, '#FFFFFF', 7);
-                  this.spawnShockwave(new THREE.Vector3(mid.x, BOARD_TOP_Y + 0.07, mid.z), '#FFF2C6');
-                  callbacks?.onDiceCollide?.(Math.min(1.4, impulseMag / 4.2));
+                    if (dieCollideCooldown <= 0) {
+                      dieCollideCooldown = 0.18;
+                      const mid = new THREE.Vector3(
+                        (a.currPos.x + b.currPos.x) * 0.5,
+                        (a.currPos.y + b.currPos.y) * 0.5,
+                        (a.currPos.z + b.currPos.z) * 0.5
+                      );
+                      this.spawnBurst(mid, '#FFFFFF', 7);
+                      this.spawnShockwave(new THREE.Vector3(mid.x, BOARD_TOP_Y + 0.07, mid.z), '#FFF2C6');
+                      callbacks?.onDiceCollide?.(Math.min(1.4, impulseMag / 4.2));
+                    }
+                  }
                 }
               }
             }
@@ -2271,10 +2322,13 @@ export class LudoScene3D {
         return false;
       }
     }
-    const other = this.dieObjs[1 - selfDieIdx];
-    if (other && other.visible) {
-      if (Math.hypot(x - other.position.x, z - other.position.z) < DIE_DIE_MIN_DIST - 0.02) {
-        return false;
+    for (let oIdx = 0; oIdx < this.dieObjs.length; oIdx++) {
+      if (oIdx === selfDieIdx) continue;
+      const other = this.dieObjs[oIdx];
+      if (other && other.visible) {
+        if (Math.hypot(x - other.position.x, z - other.position.z) < DIE_DIE_MIN_DIST - 0.02) {
+          return false;
+        }
       }
     }
     return true;
@@ -2365,8 +2419,14 @@ export class LudoScene3D {
     }
     if (bestSpot) return bestSpot;
 
-    // Ultimate safe fallback at open outer corner margin
-    return { x: selfDieIdx === 0 ? -5.8 : 5.8, z: 0 };
+    // Ultimate safe fallback at open outer corner margins (distinct per die 0..3)
+    const fallbacks = [
+      { x: -5.8, z: 0 },
+      { x: 5.8, z: 0 },
+      { x: 0, z: -5.8 },
+      { x: 0, z: 5.8 },
+    ];
+    return fallbacks[selfDieIdx % fallbacks.length];
   }
 
   /**
@@ -2528,17 +2588,20 @@ export class LudoScene3D {
         }
       }
 
-      const other = this.dieObjs[1 - selfDieIdx];
-      if (other && other.visible) {
-        const dx = x - other.position.x;
-        const dz = z - other.position.z;
-        const d = Math.hypot(dx, dz);
-        if (d < DIE_DIE_MIN_DIST) {
-          const push = DIE_DIE_MIN_DIST - d + 0.02;
-          const ang = d > 0.001 ? Math.atan2(dz, dx) : 0.7;
-          x += Math.cos(ang) * push;
-          z += Math.sin(ang) * push;
-          moved = true;
+      for (let oIdx = 0; oIdx < this.dieObjs.length; oIdx++) {
+        if (oIdx === selfDieIdx) continue;
+        const other = this.dieObjs[oIdx];
+        if (other && other.visible) {
+          const dx = x - other.position.x;
+          const dz = z - other.position.z;
+          const d = Math.hypot(dx, dz);
+          if (d < DIE_DIE_MIN_DIST) {
+            const push = DIE_DIE_MIN_DIST - d + 0.02;
+            const ang = d > 0.001 ? Math.atan2(dz, dx) : 0.7 + oIdx * 1.1;
+            x += Math.cos(ang) * push;
+            z += Math.sin(ang) * push;
+            moved = true;
+          }
         }
       }
 
@@ -3390,11 +3453,12 @@ export class LudoScene3D {
       this.dieHoldTargetZ = wz;
       this.dieHoldPrevTargetX = wx;
       this.dieHoldPrevTargetZ = wz;
-      const isDual = visibleDice.length >= 2;
+      const holdOffsets = getDiceClusterOffsets(visibleDice.length, 0.66);
       this.dieMagnetNeedsSpark = visibleDice.map((die, idx) => {
-        const offsetX = isDual ? (idx === 0 ? -0.68 : 0.68) : 0;
-        const tx = THREE.MathUtils.clamp(wx + offsetX, -4.85, 4.85);
-        return Math.hypot(tx - die.position.x, wz - die.position.z) > 0.85;
+        const [ox, oz] = holdOffsets[idx] ?? [0, 0];
+        const tx = THREE.MathUtils.clamp(wx + ox, -4.85, 4.85);
+        const tz = THREE.MathUtils.clamp(wz + oz, -4.85, 4.85);
+        return Math.hypot(tx - die.position.x, tz - die.position.z) > 0.85;
       });
 
       this.dieReadyRingMesh.visible = false;
@@ -3648,15 +3712,18 @@ export class LudoScene3D {
             endZ = tv.basePos.z + (pd > 0.01 ? pdz * pInv : nz) * (DIE_PIN_MIN_DIST + 0.04);
           }
         }
-        const otherIdx = idx === 0 ? 1 : 0;
-        if (this.dieObjs[otherIdx]?.visible) {
-          const odx = endX - this.dieObjs[otherIdx].position.x;
-          const odz = endZ - this.dieObjs[otherIdx].position.z;
-          const od = Math.hypot(odx, odz);
-          if (od < DIE_DIE_MIN_DIST) {
-            const oInv = od > 0.01 ? 1 / od : 1;
-            endX = this.dieObjs[otherIdx].position.x + (od > 0.01 ? odx * oInv : 1) * (DIE_DIE_MIN_DIST + 0.05);
-            endZ = this.dieObjs[otherIdx].position.z + (od > 0.01 ? odz * oInv : 0) * (DIE_DIE_MIN_DIST + 0.05);
+        for (let otherIdx = 0; otherIdx < this.dieObjs.length; otherIdx++) {
+          if (otherIdx === idx) continue;
+          const oDie = this.dieObjs[otherIdx];
+          if (oDie?.visible) {
+            const odx = endX - oDie.position.x;
+            const odz = endZ - oDie.position.z;
+            const od = Math.hypot(odx, odz);
+            if (od < DIE_DIE_MIN_DIST) {
+              const oInv = od > 0.01 ? 1 / od : 1;
+              endX = oDie.position.x + (od > 0.01 ? odx * oInv : Math.cos(idx * 1.4)) * (DIE_DIE_MIN_DIST + 0.05);
+              endZ = oDie.position.z + (od > 0.01 ? odz * oInv : Math.sin(idx * 1.4)) * (DIE_DIE_MIN_DIST + 0.05);
+            }
           }
         }
         endX = THREE.MathUtils.clamp(endX, -4.35, 4.35);
@@ -3903,10 +3970,10 @@ export class LudoScene3D {
       tv.shadowMesh.scale.setScalar(shScale);
     }
 
-    // Smoothly magnet-pull held 3D dice into the player's fingertips (curved arc flight when 2nd die is far away!)
+    // Smoothly magnet-pull held 3D dice (1..4) into the player's fingertips (curved arc flight when dice are far away!)
     if (!this.lobbyOrbit && this.isHoldingDie) {
       const visibleDice = this.dieObjs.filter((d) => d.visible);
-      const isDual = visibleDice.length >= 2;
+      const holdOffsets = getDiceClusterOffsets(visibleDice.length, 0.66);
       const dragDx = this.dieHoldTargetX - this.dieHoldPrevTargetX;
       const dragDz = this.dieHoldTargetZ - this.dieHoldPrevTargetZ;
       this.dieHoldPrevTargetX = this.dieHoldTargetX;
@@ -3914,9 +3981,9 @@ export class LudoScene3D {
 
       const baseHoldY = BOARD_TOP_Y + 1.18;
       visibleDice.forEach((die, idx) => {
-        const offsetX = isDual ? (idx === 0 ? -0.68 : 0.68) : 0;
-        const tx = THREE.MathUtils.clamp(this.dieHoldTargetX + offsetX, -4.85, 4.85);
-        const tz = THREE.MathUtils.clamp(this.dieHoldTargetZ, -4.85, 4.85);
+        const [ox, oz] = holdOffsets[idx] ?? [0, 0];
+        const tx = THREE.MathUtils.clamp(this.dieHoldTargetX + ox, -4.85, 4.85);
+        const tz = THREE.MathUtils.clamp(this.dieHoldTargetZ + oz, -4.85, 4.85);
         const dx = tx - die.position.x;
         const dz = tz - die.position.z;
         const distXZ = Math.hypot(dx, dz);
@@ -3961,7 +4028,8 @@ export class LudoScene3D {
         this.dieReadyRingMesh.visible = true;
         this.dieReadyRingMesh.position.set(cx, BOARD_TOP_Y + 0.045, cz);
         const pulse = 1 + Math.sin(this.elapsed * 5.2) * 0.14;
-        const baseRingScale = visibleDice.length >= 2 ? 1.48 : 1.05;
+        const baseRingScale =
+          visibleDice.length >= 4 ? 1.82 : visibleDice.length === 3 ? 1.68 : visibleDice.length === 2 ? 1.48 : 1.05;
         this.dieReadyRingMesh.scale.setScalar(baseRingScale * pulse);
         (this.dieReadyRingMesh.material as THREE.MeshBasicMaterial).opacity =
           0.45 + Math.sin(this.elapsed * 5.2) * 0.25;

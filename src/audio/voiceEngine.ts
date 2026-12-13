@@ -403,12 +403,15 @@ class CuteVoiceEngine {
   }
 
   /**
-   * Speaks "いち, に, さん, ..., じゅうに" (1..12) in each character's own adorable Animal-Crossing-style
-   * formant voice! Supports up to 12 steps for 2-dice accelerated mode.
+   * Speaks "いち, に, さん, ..., にじゅうよん" (1..24) in each character's own adorable Animal-Crossing-style
+   * formant voice! Supports up to 24 steps for up to 4 simultaneous dice.
    */
   public speakStepCount(charId: CharacterId, count: number, _speedMult = 1.0, delaySec = 0) {
     if (this.muted) return;
-    const idx = Math.max(1, Math.min(12, count));
+    const clamped = Math.max(1, Math.min(24, count));
+    // Map 13..24 smoothly onto cheerful pitched syllables (1..12 with brighter octave lift)
+    const idx = clamped <= 12 ? clamped : ((clamped - 1) % 10) + 1;
+    const upperLift = clamped >= 20 ? 1.16 : clamped >= 13 ? 1.08 : 1.0;
 
     const profiles: Record<
       CharacterId,
@@ -435,7 +438,7 @@ class CuteVoiceEngine {
     const P = profiles[charId];
     // Cheerful gentle scale up across 1..12 (wraps gracefully on upper octave)
     const stepRatios = [1.0, 1.05, 1.10, 1.16, 1.22, 1.28, 1.04, 1.10, 1.16, 1.22, 1.29, 1.36];
-    const b = P.base * stepRatios[idx - 1];
+    const b = P.base * stepRatios[idx - 1] * upperLift;
     const common = {
       formantShift: P.shift,
       wave: P.wave,

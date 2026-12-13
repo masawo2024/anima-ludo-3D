@@ -31,11 +31,14 @@ export interface OptionalRules {
   noStackOwnPins: boolean;
   /** Entering the colored goal zone immediately counts as reaching Goal */
   instantGoalOnEntry: boolean;
+  /** Roll as many dice simultaneously as your largest stack of pins on a single square (up to 4) */
+  stackCountDice: boolean;
 }
 
 export const DEFAULT_OPTIONAL_RULES: OptionalRules = {
   noStackOwnPins: false,
   instantGoalOnEntry: false,
+  stackCountDice: false,
 };
 
 export interface MoveOption {
@@ -310,6 +313,49 @@ export function isExtraRoll(diceValues: number[]): boolean {
   return diceValues.every((v) => v === 6);
 }
 
+/** Returns the largest number of a player's active pins currently stacked on any single board square (0..4) */
+export function getMaxOwnStackOnTrack(
+  boardType: BoardType,
+  tokens: TokenState[],
+  seatIndex: number
+): number {
+  const counts = new Map<number, number>();
+  let maxStack = 0;
+  for (const tok of tokens) {
+    if (tok.seatIndex !== seatIndex || tok.finished) continue;
+    const gIdx = toGlobalTrackIndex(boardType, seatIndex, tok.progress);
+    if (gIdx === null) continue;
+    const next = (counts.get(gIdx) ?? 0) + 1;
+    counts.set(gIdx, next);
+    if (next > maxStack) maxStack = next;
+  }
+  return maxStack;
+}
+
+/** Compute how many dice (1..4) the active player rolls on this turn */
+export function computeTurnDiceCount(params: {
+  baseDiceCount: number;
+  turnCount: number;
+  accelTurnThreshold: number;
+  optionalRules: OptionalRules;
+  boardType: BoardType;
+  tokens: TokenState[];
+  seatIndex: number;
+}): { count: number; stackBonusActive: boolean; maxStack: number; accelActive: boolean } {
+  const base = Math.max(1, Math.min(4, Math.floor(params.baseDiceCount)));
+  const accelActive =
+    params.accelTurnThreshold > 0 && params.turnCount >= params.accelTurnThreshold && base < 4;
+  let count = accelActive ? Math.min(4, base + 1) : base;
+  const maxStack = params.optionalRules.stackCountDice
+    ? getMaxOwnStackOnTrack(params.boardType, params.tokens, params.seatIndex)
+    : 0;
+  const stackBonusActive = params.optionalRules.stackCountDice && maxStack > count;
+  if (stackBonusActive) {
+    count = Math.min(4, maxStack);
+  }
+  return { count, stackBonusActive, maxStack, accelActive };
+}
+
 export function getLegalMoves(
   boardType: BoardType,
   tokens: TokenState[],
@@ -426,7 +472,8 @@ export function getLegalMoves(
 export function chooseCpuMove(
   boardType: BoardType,
   tokens: TokenState[],
-  moves: MoveOption[]
+  moves: MoveOption[],
+  rules: OptionalRules = DEFAULT_OPTIONAL_RULES
 ): MoveOption {
   if (moves.length === 1) return moves[0];
   const spec = BOARD_SPECS[boardType];
@@ -453,6 +500,21 @@ export function chooseCpuMove(
 
     const curGlobal = toGlobalTrackIndex(boardType, m.seatIndex, m.fromProgress);
     const destGlobal = toGlobalTrackIndex(boardType, m.seatIndex, m.toProgress);
+
+    // When stackCountDice is enabled, reward stacking onto your own pin on a track square!
+    if (rules.stackCountDice && destGlobal !== null) {
+      const ownAtDest = tokens.filter(
+        (t) =>
+          t.seatIndex === m.seatIndex &&
+          t.id !== m.tokenId &&
+          !t.finished &&
+          toGlobalTrackIndex(boardType, t.seatIndex, t.progress) === destGlobal
+      ).length;
+      if (ownAtDest > 0) {
+        score += 34 * ownAtDest;
+      }
+    }
+
     for (const other of tokens) {
       if (other.seatIndex === m.seatIndex || other.finished) continue;
       const og = toGlobalTrackIndex(boardType, other.seatIndex, other.progress);
