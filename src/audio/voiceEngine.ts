@@ -244,6 +244,10 @@ class CuteVoiceEngine {
       monkey: { base: 760, shift: 1.38, wave: 'sawtooth', vibRate: 9, vibDepth: 16 },
       mouse: { base: 1040, shift: 1.56, wave: 'triangle', vibRate: 8, vibDepth: 12 },
       eel: { base: 540, shift: 1.18, wave: 'sine', vibRate: 6.5, vibDepth: 20, echo: true },
+      squid: { base: 620, shift: 1.25, wave: 'sine', vibRate: 10, vibDepth: 24, echo: true },
+      calico: { base: 730, shift: 1.34, wave: 'sawtooth', vibRate: 7, vibDepth: 14 },
+      chihuahua: { base: 940, shift: 1.50, wave: 'triangle', vibRate: 6, vibDepth: 10 },
+      crab: { base: 500, shift: 1.12, wave: 'sawtooth', vibRate: 18, vibDepth: 22 },
     };
 
     const P = profiles[charId];
@@ -277,6 +281,16 @@ class CuteVoiceEngine {
         this.playFormant({ ...common, delay: 0.10, fStart: b * 1.12, fMid: b * 1.38, fEnd: b * 1.22, dur: 0.10, vStart: 'i', vEnd: 'u' });
       } else if (charId === 'eel') {
         this.playFormant({ ...common, fStart: b * 0.88, fMid: b * 1.24, fEnd: b * 1.06, dur: 0.25, vStart: 'o', vEnd: 'o' });
+      } else if (charId === 'squid') {
+        this.playFormant({ ...common, fStart: b * 0.90, fMid: b * 1.32, fEnd: b * 1.02, dur: 0.20, vStart: 'u', vEnd: 'o' });
+      } else if (charId === 'calico') {
+        this.playFormant({ ...common, fStart: b * 0.95, fMid: b * 1.30, fEnd: b * 1.08, dur: 0.23, vStart: 'i', vEnd: 'a' });
+      } else if (charId === 'chihuahua') {
+        this.playFormant({ ...common, fStart: b * 1.02, fMid: b * 1.38, fEnd: b * 1.12, dur: 0.11, vStart: 'a', vEnd: 'i' });
+        this.playFormant({ ...common, delay: 0.12, fStart: b * 1.08, fMid: b * 1.44, fEnd: b * 1.18, dur: 0.11, vStart: 'a', vEnd: 'i' });
+      } else if (charId === 'crab') {
+        this.playFormant({ ...common, fStart: b * 0.96, fEnd: b * 1.28, dur: 0.10, vStart: 'o', vEnd: 'i' });
+        this.playFormant({ ...common, delay: 0.11, fStart: b * 1.05, fEnd: b * 1.34, dur: 0.10, vStart: 'o', vEnd: 'i' });
       } else {
         this.playFormant({ ...common, fStart: b * 0.92, fMid: b * 1.28, fEnd: b * 1.05, dur: 0.15, vStart: 'u', vEnd: 'a' });
       }
@@ -412,6 +426,10 @@ class CuteVoiceEngine {
       monkey: { base: 770, shift: 1.40, wave: 'sawtooth', vibRate: 9, vibDepth: 15 },
       mouse: { base: 1050, shift: 1.58, wave: 'triangle', vibRate: 8, vibDepth: 10 },
       eel: { base: 550, shift: 1.20, wave: 'sine', vibRate: 6.5, vibDepth: 18, echo: true },
+      squid: { base: 630, shift: 1.26, wave: 'sine', vibRate: 10, vibDepth: 20, echo: true },
+      calico: { base: 740, shift: 1.36, wave: 'sawtooth', vibRate: 7, vibDepth: 12 },
+      chihuahua: { base: 950, shift: 1.52, wave: 'triangle', vibRate: 6, vibDepth: 9 },
+      crab: { base: 510, shift: 1.14, wave: 'sawtooth', vibRate: 16, vibDepth: 20 },
     };
 
     const P = profiles[charId];
@@ -518,6 +536,7 @@ class CuteVoiceEngine {
         dog: 560, cat: 720, rabbit: 900, frog: 460,
         ghost: 660, bear: 380, chick: 990, panda: 520,
         sheep: 630, monkey: 780, mouse: 1050, eel: 560,
+        squid: 640, calico: 750, chihuahua: 960, crab: 520,
       };
       const b = baseMap[charId];
       this.playFormant({
@@ -547,6 +566,7 @@ class CuteVoiceEngine {
         dog: 560, cat: 720, rabbit: 900, frog: 460,
         ghost: 660, bear: 380, chick: 990, panda: 520,
         sheep: 630, monkey: 780, mouse: 1050, eel: 560,
+        squid: 640, calico: 750, chihuahua: 960, crab: 520,
       };
       const b = baseMap[charId];
       this.playFormant({
@@ -583,6 +603,7 @@ class CuteVoiceEngine {
         dog: 550, cat: 700, rabbit: 880, frog: 450,
         ghost: 650, bear: 370, chick: 960, panda: 500,
         sheep: 620, monkey: 760, mouse: 1020, eel: 550,
+        squid: 630, calico: 730, chihuahua: 940, crab: 510,
       };
       const b = baseMap[charId];
       this.playFormant({

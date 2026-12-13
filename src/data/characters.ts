@@ -10,7 +10,11 @@ export type CharacterId =
   | 'sheep'
   | 'monkey'
   | 'mouse'
-  | 'eel';
+  | 'eel'
+  | 'squid'
+  | 'calico'
+  | 'chihuahua'
+  | 'crab';
 
 export type VoiceScene = 'roll' | 'deploy' | 'extra' | 'capture' | 'captured' | 'goal';
 
@@ -64,9 +68,9 @@ export const CHARACTERS: CharacterDef[] = [
     name: 'またろう',
     species: 'スコティッシュフォールド',
     emoji: '🐱',
-    modelUrl: './models/cat.glb?v=2',
-    accentHex: '#6B5F55',
-    softHex: '#F5F2EE',
+    modelUrl: './models/cat.glb?v=3',
+    accentHex: '#5A5C60',
+    softHex: '#F3F4F6',
     lines: {
       roll: 'にゃんっ、ころころ〜♪',
       deploy: 'にゃ〜ん♪ またろうしゅつげきにゃ！',
@@ -232,7 +236,7 @@ export const CHARACTERS: CharacterDef[] = [
   {
     id: 'eel',
     name: 'にょろ',
-    species: 'チンアナゴ',
+    species: 'ちんあなご',
     emoji: '🪸',
     modelUrl: './models/eel.glb',
     accentHex: '#4E6775',
@@ -244,6 +248,74 @@ export const CHARACTERS: CharacterDef[] = [
       capture: 'すぽっ！しつれいするにょろ〜',
       captured: 'ひゅるる…砂にもぐるにょろ〜',
       goal: 'にょろーん！ごーるしたにょろ〜♪',
+    },
+  },
+  {
+    id: 'squid',
+    name: 'いかまる',
+    species: 'いか',
+    emoji: '🦑',
+    modelUrl: './models/squid.glb',
+    accentHex: '#F28B82',
+    softHex: '#FFF0EE',
+    lines: {
+      roll: 'すい〜っ！いくでゲソ〜♪',
+      deploy: 'くぽっ！およぎだすよ〜！',
+      extra: 'すいすいっ！６だ！もういっかい♪',
+      capture: 'ぷしゅっ！スミかけちゃうよ〜',
+      captured: 'くぽぽ…うみにもどされちゃった',
+      goal: 'やったー！ごーるしたよ〜♪',
+    },
+  },
+  {
+    id: 'calico',
+    name: 'みけ',
+    species: 'みけねこ',
+    emoji: '🐈',
+    modelUrl: './models/calico.glb',
+    accentHex: '#E08236',
+    softHex: '#FFF3E5',
+    lines: {
+      roll: 'みゃおっ、ころころ〜♪',
+      deploy: 'みゃお〜ん♪ おでかけするにゃ！',
+      extra: 'みゃっ！６だにゃ！もういっかい♪',
+      capture: 'ねこぱんちっ！おさきににゃ〜',
+      captured: 'みゃぁ…おうちに帰るにゃぁ',
+      goal: 'みゃおーい！ごーるしたにゃん♪',
+    },
+  },
+  {
+    id: 'chihuahua',
+    name: 'ハッピー',
+    species: 'ちわわ',
+    emoji: '🐶',
+    modelUrl: './models/chihuahua.glb',
+    accentHex: '#E86A82',
+    softHex: '#FFF0F3',
+    lines: {
+      roll: 'きゃんっ♪ ハッピーいくよ〜！',
+      deploy: 'わくわくっ！ハッピーしゅつげき♪',
+      extra: 'きゃんきゃんっ！６だ！もういっかい！',
+      capture: 'えいっ♪ ハッピーのおとおりだわん！',
+      captured: 'くぅーん…ハッピーもどっちゃったぁ',
+      goal: 'やったー♪ ハッピーごーるだわん！！',
+    },
+  },
+  {
+    id: 'crab',
+    name: 'かにた',
+    species: 'かに',
+    emoji: '🦀',
+    modelUrl: './models/crab.glb',
+    accentHex: '#E85342',
+    softHex: '#FFEBE8',
+    lines: {
+      roll: 'ちょきっ！ころがすカニ〜♪',
+      deploy: 'ちょきちょきっ！でばんカニ！',
+      extra: 'わっしょい！６だ！もういっかいカニ♪',
+      capture: 'ぱちんっ！はさみうちカニ〜！',
+      captured: 'あわわ…よこあるきで帰るカニ',
+      goal: 'ばんざーい！ごーるだカニ〜！！',
     },
   },
 ];

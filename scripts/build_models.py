@@ -960,6 +960,191 @@ def build_character(char_id, mats):
         mouth_in = add_sphere("eel_mouth_in", 0.020, (0, head_cy - 0.285, 1.340), scale=(0.95, 0.45, 0.85), mat=dark, segs=12, rings=8)
         parts += [mouth, mouth_in]
 
+    elif char_id == "squid":
+        # Ikamaru — Adorable Pastel Squid (Ika) Ludo Pin!
+        body_m = mats["squid_body"]
+        fin_m = mats["squid_fin"]
+        parts += create_ludo_pin_base("squid", body_m, team, wood_base)
+
+        # Cute ring of 8 plump wavy squid tentacles peeking around the lower pin skirt!
+        for i in range(8):
+            ang = (2.0 * math.pi * i) / 8.0
+            tx = math.cos(ang) * 0.295
+            ty = math.sin(ang) * 0.295
+            tent = add_cone(
+                f"squid_tent_{i}", 0.068, 0.026, 0.28,
+                (tx, ty, 0.30),
+                scale=(1.0, 1.0, 1.0),
+                rot=(math.sin(ang) * math.radians(32), -math.cos(ang) * math.radians(32), 0),
+                mat=fin_m if i % 2 == 0 else body_m, verts=14
+            )
+            tip = add_sphere(f"squid_tent_tip_{i}", 0.034, (math.cos(ang) * 0.36, math.sin(ang) * 0.36, 0.22), mat=fin_m, segs=10, rings=8)
+            parts += [tent, tip]
+
+        # Cute coral ribbon collar around squid neck
+        parts.append(add_torus("squid_collar", 0.20, 0.035, (0, 0, 0.72), mat=fin_m))
+
+        # Plump rounded squid head + taller pointed mantle hood!
+        head = add_sphere("squid_head", 0.345, (0, 0, 1.04), scale=(1.02, 0.96, 1.08), mat=body_m, segs=30, rings=20)
+        hood = add_cone("squid_hood", 0.30, 0.06, 0.42, (0, 0.02, 1.38), scale=(1.0, 0.90, 1.0), mat=body_m, verts=28)
+        hood_tip = add_sphere("squid_hood_tip", 0.075, (0, 0.02, 1.56), scale=(1.0, 0.88, 0.85), mat=fin_m, segs=16, rings=12)
+        parts += [head, hood, hood_tip]
+
+        # Signature triangular cute squid side fins (enpera!) perched at the top of the mantle!
+        for sgn in (-1, 1):
+            fin = add_cone(
+                f"squid_fin_{sgn}", 0.21, 0.02, 0.30,
+                (sgn * 0.25, 0.02, 1.38),
+                scale=(1.0, 0.32, 1.0),
+                rot=(0, sgn * math.radians(-105), 0),
+                mat=fin_m, verts=18
+            )
+            parts.append(fin)
+
+        # Big sparkling eyes, rosy cheeks & cute round "o" squid mouth!
+        parts += add_cute_eyes("squid", -0.33, 1.035, x_off=0.142, eye_r=0.062, dark_mat=dark, white_mat=white, cheek_mat=cheek, cheek_z_off=-0.085, cheek_x_off=0.235)
+        mouth = add_sphere("squid_mouth", 0.036, (0, -0.345, 0.94), scale=(1.0, 0.55, 0.95), mat=pink, segs=16, rings=10)
+        mouth_in = add_sphere("squid_mouth_in", 0.022, (0, -0.356, 0.94), scale=(0.95, 0.45, 0.85), mat=dark, segs=12, rings=8)
+        parts += [mouth, mouth_in]
+
+    elif char_id == "calico":
+        # Mike — Adorable Japanese Calico Cat (Mikeneko) Ludo Pin!
+        fur_w = mats["white"]
+        fur_o = mats["calico_orange"]
+        fur_b = mats["calico_black"]
+        green_c = mats["leaf_green"]
+        parts += create_ludo_pin_base("calico", fur_w, team, wood_base)
+
+        # Classic tri-color body patches (ginger-orange left flank + charcoal-black right/back!)
+        p_orange = add_sphere("calico_body_o", 0.19, (-0.12, 0.02, 0.43), scale=(0.88, 0.92, 1.15), mat=fur_o, segs=20, rings=14)
+        p_black = add_sphere("calico_body_b", 0.20, (0.11, 0.09, 0.42), scale=(0.92, 0.88, 1.16), mat=fur_b, segs=20, rings=14)
+        parts += [p_orange, p_black]
+
+        # Cute leaf-green collar + golden bell!
+        collar = add_torus("calico_collar", 0.205, 0.036, (0, 0, 0.73), mat=green_c)
+        bell = add_sphere("calico_bell", 0.066, (0, -0.245, 0.68), mat=gold)
+        parts += [collar, bell]
+
+        # Round snow-white cat head with signature asymmetrical calico forehead patches!
+        head = add_sphere("calico_head", 0.378, (0, 0, 1.045), scale=(1.10, 0.97, 0.94), mat=fur_w, segs=32, rings=22)
+        patch_l = add_sphere("calico_patch_L", 0.245, (-0.175, -0.055, 1.195), scale=(1.02, 1.08, 0.82), rot=(math.radians(14), math.radians(-24), math.radians(18)), mat=fur_o, segs=24, rings=16)
+        patch_r = add_sphere("calico_patch_R", 0.240, (0.185, -0.045, 1.185), scale=(1.02, 1.06, 0.84), rot=(math.radians(14), math.radians(24), math.radians(-18)), mat=fur_b, segs=24, rings=16)
+        patch_back = add_sphere("calico_patch_back", 0.24, (0.04, 0.17, 1.12), scale=(1.05, 0.88, 0.92), mat=fur_o, segs=22, rings=14)
+        parts += [head, patch_l, patch_r, patch_back]
+
+        # Perky triangular cat ears (left ear ginger-orange, right ear charcoal-black!)
+        for sgn, ear_mat in ((-1, fur_o), (1, fur_b)):
+            ear = add_cone(f"calico_ear_{sgn}", 0.125, 0.024, 0.24, (sgn * 0.245, -0.01, 1.365), scale=(0.95, 0.56, 1.0), rot=(math.radians(10), sgn * math.radians(-22), sgn * math.radians(-10)), mat=ear_mat, verts=22)
+            ear_in = add_cone(f"calico_ear_in_{sgn}", 0.075, 0.014, 0.16, (sgn * 0.24, -0.048, 1.345), scale=(0.88, 0.44, 1.0), rot=(math.radians(10), sgn * math.radians(-22), sgn * math.radians(-10)), mat=pink, verts=18)
+            parts += [ear, ear_in]
+
+        # Plump muzzle pads, pink nose, big eyes & whiskers
+        for sgn in (-1, 1):
+            parts.append(add_sphere(f"calico_pad_{sgn}", 0.088, (sgn * 0.072, -0.34, 0.955), scale=(1.15, 0.74, 0.84), mat=fur_w))
+        parts.append(add_sphere("calico_nose", 0.038, (0, -0.402, 0.995), scale=(1.22, 0.68, 0.82), mat=pink))
+        parts += add_cute_eyes("calico", -0.352, 1.06, x_off=0.148, eye_r=0.062, dark_mat=dark, white_mat=white, cheek_mat=cheek, cheek_z_off=-0.085, cheek_x_off=0.245)
+        for sgn in (-1, 1):
+            for wi, (dz, ang) in enumerate(((0.015, 0.12), (-0.032, -0.10))):
+                parts.append(add_cylinder(f"calico_wh_{sgn}_{wi}", 0.0085, 0.155, (sgn * 0.35, -0.25, 0.96 + dz), rot=(0, math.radians(90) + sgn * ang, sgn * math.radians(16)), mat=dark, verts=10))
+
+        # Cute tri-color tail behind
+        tail = add_cylinder("calico_tail", 0.052, 0.30, (0, 0.29, 0.34), rot=(math.radians(-52), 0, 0), mat=fur_b, verts=14)
+        tail_tip = add_sphere("calico_tail_tip", 0.058, (0, 0.40, 0.44), mat=fur_o, segs=14, rings=10)
+        parts += [tail, tail_tip]
+
+    elif char_id == "chihuahua":
+        # Happy — Fluffy Pure White Chihuahua Ludo Pin!
+        fur_w = mats["chihuahua_white"]
+        ear_cream = mats["cream"]
+        collar_m = mats["red"]
+        parts += create_ludo_pin_base("chihuahua", fur_w, team, wood_base)
+
+        # Fluffy snow-white chest tuft & cheerful red collar + gold heart charm
+        chest = add_sphere("chi_chest", 0.19, (0, -0.155, 0.48), scale=(0.94, 0.62, 1.08), mat=fur_w)
+        collar = add_torus("chi_collar", 0.198, 0.036, (0, 0, 0.73), mat=collar_m)
+        charm = add_sphere("chi_charm", 0.058, (0, -0.238, 0.68), scale=(1.1, 0.6, 1.0), mat=gold)
+        parts += [chest, collar, charm]
+
+        # Signature Chihuahua apple-domed round white head + petite short snout!
+        head = add_sphere("chi_head", 0.365, (0, 0.0, 1.055), scale=(1.04, 0.98, 0.98), mat=fur_w, segs=32, rings=22)
+        muzzle = add_sphere("chi_muzzle", 0.145, (0, -0.325, 0.975), scale=(1.12, 0.85, 0.78), mat=fur_w, segs=22, rings=16)
+        nose = add_sphere("chi_nose", 0.040, (0, -0.442, 0.998), scale=(1.18, 0.75, 0.85), mat=dark, segs=16, rings=12)
+        parts += [head, muzzle, nose]
+
+        # Iconic BIG WIDE-SET FLARED CHIHUAHUA EARS (pure white outer + baby-pink inner!)
+        for sgn in (-1, 1):
+            ear = add_cone(
+                f"chi_ear_{sgn}", 0.165, 0.035, 0.38,
+                (sgn * 0.34, -0.01, 1.32),
+                scale=(1.0, 0.42, 1.0),
+                rot=(math.radians(8), sgn * math.radians(-42), sgn * math.radians(-12)),
+                mat=fur_w, verts=24
+            )
+            ear_in = add_cone(
+                f"chi_ear_in_{sgn}", 0.112, 0.022, 0.27,
+                (sgn * 0.332, -0.052, 1.305),
+                scale=(0.92, 0.30, 1.0),
+                rot=(math.radians(8), sgn * math.radians(-42), sgn * math.radians(-12)),
+                mat=pink, verts=20
+            )
+            # Soft warm-cream fluffy ear-base fluff
+            fluff = add_sphere(f"chi_ear_fluff_{sgn}", 0.088, (sgn * 0.27, -0.02, 1.17), scale=(1.0, 0.65, 0.85), mat=ear_cream, segs=14, rings=10)
+            parts += [ear, ear_in, fluff]
+
+        # Extra-BIG sparkling round Chihuahua puppy eyes + rosy cheeks + happy tiny smile!
+        parts += add_cute_eyes("chi", -0.342, 1.068, x_off=0.146, eye_r=0.068, dark_mat=dark, white_mat=white, cheek_mat=cheek, cheek_z_off=-0.085, cheek_x_off=0.238)
+        parts += add_cute_smile("chi", -0.412, 0.938, dark, width=0.078)
+
+        # Fluffy curled white puppy tail peeking out behind!
+        tail = add_torus("chi_tail", 0.10, 0.048, (0, 0.27, 0.43), scale=(0.82, 1.0, 1.05), rot=(0, math.radians(90), 0), mat=fur_w)
+        parts.append(tail)
+
+    elif char_id == "crab":
+        # Kanita — Cheerful Coral-Red Crab (Kani) Ludo Pin!
+        shell_m = mats["crab_red"]
+        belly_m = mats["crab_belly"]
+        parts += create_ludo_pin_base("crab", shell_m, team, wood_base)
+
+        # Warm cream-peach crab belly patch
+        belly = add_sphere("crab_belly", 0.20, (0, -0.155, 0.45), scale=(0.94, 0.56, 1.12), mat=belly_m)
+        parts.append(belly)
+
+        # Cute tiny crab side legs tucked along the lower body above the pedestal
+        for sgn in (-1, 1):
+            for li, (lz, ly, yaw) in enumerate(((0.34, 0.04, 18), (0.44, 0.08, 32))):
+                leg = add_cylinder(f"crab_leg_{sgn}_{li}", 0.034, 0.22, (sgn * 0.30, ly, lz), rot=(0, math.radians(90) + sgn * math.radians(18), sgn * math.radians(yaw)), mat=shell_m, verts=12)
+                parts.append(leg)
+
+        # Plump wide oval red crab carapace/head!
+        head = add_sphere("crab_head", 0.365, (0, 0, 1.02), scale=(1.18, 0.92, 0.88), mat=shell_m, segs=32, rings=20)
+        parts.append(head)
+
+        # Signature cute CRAB EYESTALKS rising happily from the top of the shell with glossy eyes!
+        for side, sgn in (("L", -1), ("R", 1)):
+            stalk = add_cylinder(
+                f"crab_stalk_{side}", 0.042, 0.22,
+                (sgn * 0.165, -0.08, 1.35),
+                rot=(math.radians(10), sgn * math.radians(-14), 0),
+                mat=shell_m, verts=16
+            )
+            eyeball = add_sphere(f"crab_eyeball_{side}", 0.082, (sgn * 0.19, -0.10, 1.47), mat=white, segs=20, rings=14)
+            pupil = add_sphere(f"crab_pupil_{side}", 0.050, (sgn * 0.19, -0.165, 1.47), scale=(0.95, 0.65, 1.0), mat=dark, segs=16, rings=12)
+            hi = add_sphere(f"crab_hi_{side}", 0.020, (sgn * 0.19 - 0.015, -0.196, 1.49), mat=white, segs=10, rings=8)
+            ch = add_sphere(f"crab_cheek_{side}", 0.072, (sgn * 0.25, -0.29, 0.99), scale=(1.1, 0.45, 0.68), rot=(0, 0, sgn * 0.35), mat=cheek, segs=16, rings=10)
+            parts += [stalk, eyeball, pupil, hi, ch]
+
+        # Cheerful crab smile right on the front carapace!
+        parts += add_cute_smile("crab", -0.335, 0.975, dark, width=0.115)
+
+        # Two iconic plump raised CRAB PINCERS / CLAWS waving happily on both sides!
+        for sgn in (-1, 1):
+            arm = add_cylinder(f"crab_arm_{sgn}", 0.048, 0.24, (sgn * 0.34, -0.05, 0.78), rot=(0, sgn * math.radians(-48), 0), mat=shell_m, verts=14)
+            claw_main = add_sphere(f"crab_claw_main_{sgn}", 0.142, (sgn * 0.47, -0.09, 0.96), scale=(0.95, 0.72, 1.18), rot=(0, sgn * math.radians(-18), 0), mat=shell_m, segs=20, rings=14)
+            # Cute inner thumb pincer creating an unmistakable V-claw silhouette!
+            claw_thumb = add_cone(f"crab_claw_thumb_{sgn}", 0.068, 0.018, 0.17, (sgn * 0.38, -0.11, 1.07), rot=(0, sgn * math.radians(32), 0), mat=shell_m, verts=14)
+            claw_top = add_cone(f"crab_claw_top_{sgn}", 0.075, 0.020, 0.19, (sgn * 0.50, -0.09, 1.11), rot=(0, sgn * math.radians(-18), 0), mat=shell_m, verts=14)
+            parts += [arm, claw_main, claw_thumb, claw_top]
+
     # Join all parts into a single clean mesh per character for super-fast WebGL rendering!
     bpy.ops.object.select_all(action="DESELECT")
     for obj in parts:
@@ -1071,19 +1256,19 @@ def render_preview(objects):
     floor = bpy.context.active_object
     floor.data.materials.append(make_mat("StudioFloor", "#E5CCA8", roughness=0.55, coat=0.05))
 
-    # Arrange 12 character pins in 3 tidy rows of 4 (putting Matarou & the 4 new animals front-and-center!)
+    # Arrange 16 character pins in 4 tidy rows of 4 (putting Matarou & the 4 newest animals right in front!)
     char_count = len(objects) - 1
     for i, obj in enumerate(objects[:char_count]):
         row = i // 4
         col = i % 4
-        x = (col - 1.5) * 1.32
-        y = row * 1.38 - 1.20
+        x = (col - 1.5) * 1.34
+        y = row * 1.36 - 1.80
         obj.location = (x, y, 0)
         obj.rotation_euler = (0, 0, math.radians(-14 if col < 2 else 14))
 
     # Put die on front right
     if len(objects) > char_count:
-        objects[char_count].location = (2.85, -1.15, 0.5)
+        objects[char_count].location = (2.95, -1.70, 0.5)
         objects[char_count].rotation_euler = (0, 0, math.radians(25))
 
     # Studio 3-point lighting
@@ -1105,16 +1290,48 @@ def render_preview(objects):
     rim.data.size = 5.0
     rim.rotation_euler = (math.radians(-50), 0, 0)
 
-    # Camera angled nicely to see all 12 pins + wooden die cleanly
-    bpy.ops.object.camera_add(location=(0.25, -8.3, 4.45))
+    # Camera angled nicely to see front-row new characters clearly + all 16 pins!
+    bpy.ops.object.camera_add(location=(0.25, -8.8, 4.65))
     cam = bpy.context.active_object
-    cam.data.lens = 40
-    direction = Vector((0.25, 0.08, 0.68)) - cam.location
+    cam.data.lens = 38
+    direction = Vector((0.25, -0.10, 0.68)) - cam.location
     cam.rotation_euler = direction.to_track_quat("-Z", "Y").to_euler()
     scene.camera = cam
 
     bpy.ops.wm.save_as_mainfile(filepath=os.path.join(BLENDER_DIR, "ludo_pins.blend"))
     bpy.ops.render.render(write_still=True)
+
+    # Also refresh PWA app icons with the brand-new grey-charcoal Hachiware Matarou + wooden die!
+    icons_dir = os.path.join(PROJECT_DIR, "public", "icons")
+    os.makedirs(icons_dir, exist_ok=True)
+    for obj in objects:
+        obj.hide_render = True
+    cat_obj = next((o for o in objects if o.name == "Pin_cat"), None)
+    die_obj = objects[-1] if len(objects) > 0 else None
+    if cat_obj and die_obj:
+        cat_obj.hide_render = False
+        die_obj.hide_render = False
+        cat_obj.location = (-0.28, 0.0, 0.0)
+        cat_obj.rotation_euler = (0, 0, math.radians(16))
+        die_obj.location = (0.56, -0.18, 0.42)
+        die_obj.scale = (0.78, 0.78, 0.78)
+        die_obj.rotation_euler = (math.radians(16), math.radians(-14), math.radians(-28))
+
+        scene.cycles.samples = 24
+        for fname, res, cam_dist in (
+            ("icon-512.png", 512, 3.35),
+            ("icon-192.png", 192, 3.35),
+            ("apple-touch-icon.png", 180, 3.35),
+            ("icon-maskable-512.png", 512, 4.15),
+        ):
+            scene.render.resolution_x = res
+            scene.render.resolution_y = res
+            cam.location = (0.08, -cam_dist, 1.48)
+            cam.data.lens = 46
+            cam.rotation_euler = (Vector((0.08, 0.0, 0.76)) - cam.location).to_track_quat("-Z", "Y").to_euler()
+            scene.render.filepath = os.path.join(icons_dir, fname)
+            bpy.ops.render.render(write_still=True)
+            print(f"Updated PWA icon {fname} ({res}x{res})")
 
 
 def main():
@@ -1135,8 +1352,8 @@ def main():
         "shiba_fur": make_mat("ShibaFur", "#E89F55", roughness=0.44, coat=0.10),
         "scottish_coat": make_mat("ScottishCoat", "#E8D5C0", roughness=0.44, coat=0.12),
         "scottish_tabby": make_mat("ScottishTabby", "#B89A7E", roughness=0.45, coat=0.10),
-        "matarou_dark": make_mat("MatarouDark", "#463E38", roughness=0.48, coat=0.08),
-        "matarou_warm": make_mat("MatarouWarm", "#6B5F55", roughness=0.48, coat=0.08),
+        "matarou_dark": make_mat("MatarouDark", "#5A5C60", roughness=0.48, coat=0.08),
+        "matarou_warm": make_mat("MatarouWarm", "#7A7D82", roughness=0.48, coat=0.08),
         "kitten_eye_blue": make_mat("KittenEyeBlue", "#5B7087", roughness=0.14, coat=0.65),
         "frog_green": make_mat("FrogGreen", "#70D696", roughness=0.36, coat=0.22),
         "frog_belly": make_mat("FrogBelly", "#D9F9E3", roughness=0.42, coat=0.12),
@@ -1157,10 +1374,22 @@ def main():
         "eel_white": make_mat("EelWhite", "#FAF8F2", roughness=0.28, coat=0.32),
         "eel_spot": make_mat("EelSpot", "#2D2928", roughness=0.30, coat=0.24),
         "sand_mound": make_mat("SandMound", "#EBD3A8", roughness=0.62, coat=0.04),
+        "squid_body": make_mat("SquidBody", "#FFF2ED", roughness=0.30, coat=0.28),
+        "squid_fin": make_mat("SquidFin", "#FFA39A", roughness=0.34, coat=0.22),
+        "calico_orange": make_mat("CalicoOrange", "#E8883B", roughness=0.44, coat=0.10),
+        "calico_black": make_mat("CalicoBlack", "#3E3A39", roughness=0.44, coat=0.10),
+        "chihuahua_white": make_mat("ChihuahuaWhite", "#FFFDFB", roughness=0.38, coat=0.14),
+        "crab_red": make_mat("CrabRed", "#EE5844", roughness=0.32, coat=0.26),
+        "crab_belly": make_mat("CrabBelly", "#FFE5C8", roughness=0.42, coat=0.12),
     }
 
-    # Put Matarou + 4 new characters in front rows of the studio preview while exporting all 12 .glb files!
-    char_ids = ["cat", "sheep", "monkey", "mouse", "eel", "dog", "rabbit", "frog", "ghost", "bear", "chick", "panda"]
+    # Put Matarou + 4 newest animals (squid, calico, chihuahua, crab) in the front row while exporting all 16 .glb files!
+    char_ids = [
+        "cat", "squid", "calico", "chihuahua",
+        "crab", "sheep", "monkey", "mouse",
+        "eel", "dog", "rabbit", "frog",
+        "ghost", "bear", "chick", "panda",
+    ]
     created = []
     for cid in char_ids:
         obj = build_character(cid, mats)

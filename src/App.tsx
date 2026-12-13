@@ -143,11 +143,12 @@ export default function App() {
   const [rollAnimSeq, setRollAnimSeq] = useState<number>(0);
   const [isThrowingPose, setIsThrowingPose] = useState<boolean>(false);
 
-  const [speech, setSpeech] = useState<{ emoji: string; name: string; text: string; accent: string }>({
+  const [speech, setSpeech] = useState<{ charId: CharacterId; emoji: string; name: string; text: string; accent: string }>({
+    charId: 'cat',
     emoji: '🐱',
     name: 'またろう',
-    text: 'キャラと人数をえらんで、木製ルドーであそぼうにゃ♪',
-    accent: '#C9A482',
+    text: 'キャラと人数をえらんで、みんなでルドーであそぼうにゃ♪',
+    accent: '#5A5C60',
   });
   // Per-seat in-game speech bubbles so one character can NEVER display another character's line!
   const [seatSpeeches, setSeatSpeeches] = useState<Record<number, string>>({});
@@ -324,7 +325,7 @@ export default function App() {
     const ch = getCharacter(p.characterId);
     const tc = getBoardTeamColors(boardTypeRef.current)[seatIndex];
     setSeatSpeeches((prev) => ({ ...prev, [seatIndex]: text }));
-    setSpeech({ emoji: ch.emoji, name: p.name, text, accent: tc.hex });
+    setSpeech({ charId: ch.id, emoji: ch.emoji, name: p.name, text, accent: tc.hex });
   }, []);
 
   const getNextActiveSeat = useCallback((fromSeat: number, finishedSeats: number[]): number | null => {
@@ -910,6 +911,7 @@ export default function App() {
       const ch = getCharacter(patch.characterId);
       voiceEngine.playVoice(patch.characterId, 'roll');
       setSpeech({
+        charId: ch.id,
         emoji: ch.emoji,
         name: ch.name,
         text: `${ch.lines.roll}（${ch.species}）`,
@@ -975,7 +977,7 @@ export default function App() {
       {/* Fullscreen 3D Wooden Ludo Canvas (touchAction: none for crisp 1-finger orbit & 2-finger pinch zoom) */}
       <div ref={mountRef} style={{ width: '100%', height: '100%', touchAction: 'none' }} />
 
-      {/* Loading Overlay */}
+      {/* Minimal Startup Splash */}
       {!assetsLoaded && (
         <div
           style={{
@@ -984,17 +986,13 @@ export default function App() {
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'center',
-            background: 'rgba(239, 227, 208, 0.92)',
+            background: 'rgba(239, 227, 208, 0.94)',
             zIndex: 50,
           }}
         >
-          <div className="wood-panel" style={{ padding: '24px 32px', borderRadius: 24, textAlign: 'center' }}>
-            <div style={{ fontSize: 36, marginBottom: 8 }}>🎲</div>
-            <div style={{ fontWeight: 800, fontSize: 18 }}>
-              {loadError ?? '木製ボードと3Dキャラピンを準備中…'}
-            </div>
-            <div style={{ fontSize: 13, color: '#7A5E47', marginTop: 6 }}>
-              Blender制作のかわいい3Dピンを読み込んでいます
+          <div className="wood-panel" style={{ padding: '20px 34px', borderRadius: 24, textAlign: 'center' }}>
+            <div style={{ fontWeight: 900, fontSize: 19, color: '#4E3420', letterSpacing: '0.04em' }}>
+              {loadError ?? 'ちょっとまってね'}
             </div>
           </div>
         </div>
@@ -1007,32 +1005,102 @@ export default function App() {
         <div className="lobby-backdrop">
           <div className="wood-panel lobby-modal animate-pop-in">
             <div className="lobby-scroll">
-              {/* Header */}
-            <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 12, marginBottom: 12 }}>
+              {/* Header with Graphical Cute Title Logo */}
+            <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 10, marginBottom: 12 }}>
               <div>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                  <span style={{ fontSize: 26 }}>🎲</span>
-                  <h1 style={{ margin: 0, fontSize: 24, fontWeight: 900, letterSpacing: '-0.02em' }}>
-                    あにまるどう(Animaludo)
+                <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
+                  <h1 style={{ margin: 0, lineHeight: 0 }} aria-label="あにまるどう (Animaludo)">
+                    <svg
+                      viewBox="0 0 332 66"
+                      style={{
+                        height: 52,
+                        width: 'auto',
+                        maxWidth: 'min(290px, 72vw)',
+                        display: 'block',
+                        overflow: 'visible',
+                        filter: 'drop-shadow(0 3px 0 rgba(112, 68, 28, 0.22))',
+                      }}
+                    >
+                      {/* Soft playful decorative paw & sparkles */}
+                      <g transform="translate(18, 28) rotate(-14)">
+                        <ellipse cx="0" cy="4" rx="7.5" ry="6" fill="#FF9EB5" />
+                        <circle cx="-7.5" cy="-4.5" r="3.2" fill="#FF9EB5" />
+                        <circle cx="-2.2" cy="-7.8" r="3.3" fill="#FF9EB5" />
+                        <circle cx="3.6" cy="-7.4" r="3.2" fill="#FF9EB5" />
+                        <circle cx="8.0" cy="-3.5" r="3.0" fill="#FF9EB5" />
+                      </g>
+                      <path d="M312 12 L314.5 18 L320.5 20.5 L314.5 23 L312 29 L309.5 23 L303.5 20.5 L309.5 18 Z" fill="#F5C43D" />
+                      <circle cx="301" cy="37" r="3.2" fill="#70D696" />
+                      <circle cx="321" cy="36" r="2.6" fill="#74C0FC" />
+
+                      {/* Bouncy colorful pop-sticker letters for あにまるどう */}
+                      {[
+                        { ch: 'あ', x: 52, y: 39, rot: -7, fill: '#E85555' },
+                        { ch: 'に', x: 96, y: 36, rot: 4, fill: '#F08A24' },
+                        { ch: 'ま', x: 140, y: 39, rot: -4, fill: '#E4AE12' },
+                        { ch: 'る', x: 184, y: 36, rot: 5, fill: '#3FB36A' },
+                        { ch: 'ど', x: 228, y: 39, rot: -5, fill: '#4893E6' },
+                        { ch: 'う', x: 272, y: 36, rot: 5, fill: '#E66BA6' },
+                      ].map((item) => (
+                        <text
+                          key={item.ch}
+                          x={item.x}
+                          y={item.y}
+                          textAnchor="middle"
+                          transform={`rotate(${item.rot} ${item.x} ${item.y})`}
+                          style={{
+                            fontFamily: "'M PLUS Rounded 1c', 'Hiragino Maru Gothic ProN', 'Yu Gothic', sans-serif",
+                            fontSize: 38,
+                            fontWeight: 900,
+                            fill: item.fill,
+                            stroke: '#FFFDF8',
+                            strokeWidth: 8,
+                            strokeLinejoin: 'round',
+                            paintOrder: 'stroke',
+                          }}
+                        >
+                          {item.ch}
+                        </text>
+                      ))}
+
+                      {/* Cute Animaludo ribbon tag underneath */}
+                      <rect x="111" y="47" width="102" height="16" rx="8" fill="#7A4F2B" opacity="0.9" />
+                      <text
+                        x="162"
+                        y="58.5"
+                        textAnchor="middle"
+                        style={{
+                          fontFamily: "'M PLUS Rounded 1c', system-ui, sans-serif",
+                          fontSize: 9.5,
+                          fontWeight: 900,
+                          letterSpacing: '0.18em',
+                          fill: '#FFF8EC',
+                        }}
+                      >
+                        ANIMALUDO
+                      </text>
+                    </svg>
                   </h1>
-                  <span
-                    style={{
-                      fontSize: 11,
-                      fontWeight: 800,
-                      padding: '3px 9px',
-                      borderRadius: 999,
-                      background: hasActiveGame ? '#DF7E22' : '#7A4F2B',
-                      color: '#FFF8EC',
-                    }}
-                  >
-                    {hasActiveGame ? `一時停止中 (Turn ${turnCount})` : '木製3Dボード'}
-                  </span>
+                  {hasActiveGame && (
+                    <span
+                      style={{
+                        fontSize: 11,
+                        fontWeight: 800,
+                        padding: '3px 9px',
+                        borderRadius: 999,
+                        background: '#DF7E22',
+                        color: '#FFF8EC',
+                      }}
+                    >
+                      一時停止中 (Turn {turnCount})
+                    </span>
+                  )}
                 </div>
-                <p style={{ margin: '4px 0 0', fontSize: 13, color: '#735840' }}>
-                  {hasActiveGame
-                    ? 'キャラや人間/CPU・加速設定を変更して、そのまま「つづきから再開」できます！'
-                    : 'かわいい3Dピンでテンポよく遊べる木製ルドー！キャラを選ぶと声が聴けます♪'}
-                </p>
+                {hasActiveGame && (
+                  <p style={{ margin: '4px 0 0', fontSize: 12, color: '#735840' }}>
+                    キャラやルールを変更して、そのまま「つづきから再開」できます！
+                  </p>
+                )}
               </div>
 
               <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
@@ -1405,6 +1473,7 @@ export default function App() {
                         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, minmax(0, 1fr))', gap: 5 }}>
                           {CHARACTERS.map((cand) => {
                             const selected = p.characterId === cand.id;
+                            const thumb = portraits.right[cand.id];
                             return (
                               <button
                                 key={cand.id}
@@ -1412,19 +1481,28 @@ export default function App() {
                                 style={{
                                   display: 'flex',
                                   alignItems: 'center',
-                                  justifyContent: 'center',
-                                  gap: 3,
-                                  padding: '6px 4px',
+                                  justifyContent: 'flex-start',
+                                  gap: 4,
+                                  padding: '4px 5px',
                                   borderRadius: 10,
                                   border: selected ? `2px solid ${tc.hex}` : '1.5px solid #E7D9C4',
                                   background: selected ? tc.softHex : '#FFF',
-                                  fontSize: 11,
+                                  fontSize: 10.5,
                                   fontWeight: selected ? 800 : 600,
                                   color: '#3E2A1B',
                                   cursor: 'pointer',
+                                  minWidth: 0,
                                 }}
                               >
-                                <span style={{ fontSize: 14 }}>{cand.emoji}</span>
+                                {thumb ? (
+                                  <img
+                                    src={thumb}
+                                    alt={cand.name}
+                                    style={{ width: 22, height: 22, objectFit: 'contain', flexShrink: 0 }}
+                                  />
+                                ) : (
+                                  <span style={{ fontSize: 14, flexShrink: 0 }}>{cand.emoji}</span>
+                                )}
                                 <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                                   {cand.name}
                                 </span>
@@ -1478,7 +1556,15 @@ export default function App() {
                   minWidth: 200,
                 }}
               >
-                <span style={{ fontSize: 20 }}>{speech.emoji}</span>
+                {portraits.right[speech.charId] ? (
+                  <img
+                    src={portraits.right[speech.charId]}
+                    alt={speech.name}
+                    style={{ width: 28, height: 28, objectFit: 'contain', flexShrink: 0 }}
+                  />
+                ) : (
+                  <span style={{ fontSize: 20 }}>{speech.emoji}</span>
+                )}
                 <div>
                   <strong style={{ color: speech.accent }}>{speech.name}</strong>
                   <span style={{ marginLeft: 6 }}>「{speech.text}」</span>
