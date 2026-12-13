@@ -1604,27 +1604,32 @@ export class LudoScene3D {
 
       if (swipeThrow) {
         const p = THREE.MathUtils.clamp(swipeThrow.power, 0.16, 1.0);
-        const jitterAng = isDual ? (dIdx === 0 ? -0.14 : 0.14) + (Math.random() - 0.5) * 0.08 : (Math.random() - 0.5) * 0.05;
+        const jitterAng = isDual ? (dIdx === 0 ? -0.14 : 0.14) + (Math.random() - 0.5) * 0.08 : (Math.random() - 0.5) * 0.06;
         const baseAng = Math.atan2(swipeThrow.dirZ, swipeThrow.dirX) + jitterAng;
         const dxDir = Math.cos(baseAng);
         const dzDir = Math.sin(baseAng);
 
-        power = 0.28 + p * 1.25;
-        // Swipe speed directly drives launch height, restitution (bounce count 1..6), distance, and spin speed!
-        vy0 = 1.6 + p * 11.4 + dIdx * 0.45;
-        restitution = 0.30 + p * 0.30;
-        curveAmt = (Math.random() - 0.5) * (0.28 + p * 0.45);
-        rollTail = 0.14 + p * 0.30;
-        spinMult = 0.55 + p * 1.38;
+        // Randomize upward launch elevation angle (30°..68°) so every swipe tosses the die UP into the air too!
+        const loftDeg = 30 + Math.random() * 38 + (isDual ? (dIdx === 0 ? -4 : 5) : 0);
+        const loftRad = THREE.MathUtils.degToRad(THREE.MathUtils.clamp(loftDeg, 26, 72));
+        const totalEnergy = 11.8 + p * 14.4;
 
-        // Travel distance reflects swipe momentum; fast swipes bank naturally off the wooden board edges!
-        const travelDist = (1.55 + p * 8.4) * (0.94 + Math.random() * 0.12);
+        power = 0.34 + p * 1.25;
+        // Swipe speed + randomized upward pitch govern launch height (1.3..8.8 units!), bounces (1..6), travel & spin!
+        vy0 = totalEnergy * Math.sin(loftRad) + dIdx * 0.45;
+        restitution = 0.36 + p * 0.25;
+        curveAmt = (Math.random() - 0.5) * (0.32 + p * 0.52);
+        rollTail = 0.14 + p * 0.26;
+        spinMult = 0.68 + p * 1.38;
+
+        // Horizontal distance naturally trades off with upward loft angle; fast throws bank off wooden board edges!
+        const travelDist = (1.65 + p * 8.2) * (0.62 + 0.58 * Math.cos(loftRad)) * (0.94 + Math.random() * 0.12);
         endX = startX + dxDir * travelDist;
         endZ = startZ + dzDir * travelDist;
         useRimRicochet = true;
 
         // True physical forward-rolling axis perpendicular to swipe direction: up × dir = (dz, 0, -dx)
-        swipeForwardAxis = new THREE.Vector3(dzDir, 0.14 * (Math.random() > 0.5 ? 1 : -1), -dxDir).normalize();
+        swipeForwardAxis = new THREE.Vector3(dzDir, 0.16 * (Math.random() > 0.5 ? 1 : -1), -dxDir).normalize();
       } else {
         if (style === 'sky_high') {
           // Dramatic sky-high lob soaring 7.5..9.6 units above the wooden board!
@@ -1736,7 +1741,7 @@ export class LudoScene3D {
         ev.tImpact /= rawTotalT;
       }
       const dur = swipeThrow
-        ? THREE.MathUtils.clamp(rawTotalT * 0.96, 0.82, 2.20) / speedClamp
+        ? THREE.MathUtils.clamp(rawTotalT * 0.96, 1.04, 2.48) / speedClamp
         : THREE.MathUtils.clamp(rawTotalT * 1.04, 1.32, 2.68) / speedClamp;
       const startDelay = swipeThrow ? dIdx * 0.025 : dIdx * (0.04 + Math.random() * 0.055);
 

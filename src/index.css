@@ -251,20 +251,21 @@ button {
 }
 
 /* Active roller 3D portrait card positioned cleanly beside EACH player's own corner!
-   Strictly capped at <= 50% of screen width; right-side cards place the character portrait on the RIGHT! */
+   Shrink-wraps snugly to text content (never stretched wide!) and stays <= 50% screen width;
+   right-side cards place the character portrait on the RIGHT! */
 .roller-spotlight {
   position: absolute;
-  width: min(264px, calc(50vw - 12px));
-  max-width: calc(50vw - 12px);
+  width: fit-content;
+  max-width: min(246px, calc(50vw - 12px));
   z-index: 16;
   pointer-events: none;
-  transition: width 0.28s cubic-bezier(0.34, 1.56, 0.64, 1), transform 0.28s cubic-bezier(0.34, 1.56, 0.64, 1);
+  transition: transform 0.28s cubic-bezier(0.34, 1.56, 0.64, 1);
 }
 
-/* During dice rolling, enlarge cleanly while ALWAYS staying <= 50% of viewport width! */
+/* During dice rolling, enlarge portrait cleanly while keeping a snug, compact card width! */
 .roller-spotlight.is-rolling {
-  width: min(326px, calc(50vw - 12px));
-  max-width: calc(50vw - 12px);
+  width: fit-content;
+  max-width: min(296px, calc(50vw - 12px));
   z-index: 22;
 }
 
@@ -316,8 +317,9 @@ button {
 }
 
 .roller-spotlight-info {
-  flex: 1 1 0%;
+  flex: 0 1 auto;
   min-width: 0;
+  max-width: 144px;
 }
 
 .roller-badge-row {
@@ -345,13 +347,16 @@ button {
 }
 
 .roller-spotlight.is-rolling .roller-char-name {
-  font-size: 21px;
+  font-size: 20px;
 }
 
 .roller-speech-bubble {
+  display: inline-block;
+  max-width: 100%;
   font-size: 12px;
   font-weight: 800;
   line-height: 1.28;
+  text-align: left;
   margin-top: 5px;
   padding: 5px 8px;
   border-radius: 12px;
@@ -503,14 +508,17 @@ button {
 }
 
 @media (max-width: 1180px) and (min-width: 1021px) {
-  /* Keep landscape tablet rolling expansion crisp and strictly <= 50vw */
+  /* Keep landscape tablet card snug and strictly <= 50vw */
   .roller-spotlight {
-    width: min(252px, calc(50vw - 14px));
-    max-width: calc(50vw - 14px);
+    width: fit-content;
+    max-width: min(236px, calc(50vw - 14px));
   }
   .roller-spotlight.is-rolling {
-    width: min(296px, calc(50vw - 14px));
-    max-width: calc(50vw - 14px);
+    width: fit-content;
+    max-width: min(268px, calc(50vw - 14px));
+  }
+  .roller-spotlight-info {
+    max-width: 134px;
   }
   .roller-spotlight.is-rolling .roller-portrait-box {
     width: 112px;
@@ -555,22 +563,25 @@ button {
     box-shadow: 0 6px 20px rgba(74, 46, 20, 0.22);
     z-index: 28;
   }
-  /* Compact horizontal spotlight card strictly capped at <= 50% screen width so it NEVER covers the centered 3D board! */
+  /* Snug horizontal spotlight card sized to actual content (never stretched wide on tablets!) & strictly <= 50vw */
   .roller-spotlight {
-    width: min(286px, calc(50vw - 10px));
-    max-width: calc(50vw - 10px);
+    width: fit-content;
+    max-width: min(232px, calc(50vw - 10px));
   }
   .roller-spotlight.is-rolling {
-    width: min(306px, calc(50vw - 10px));
-    max-width: calc(50vw - 10px);
+    width: fit-content;
+    max-width: min(258px, calc(50vw - 10px));
+  }
+  .roller-spotlight-info {
+    max-width: 138px;
   }
   .roller-spotlight.seat-0 { left: 8px; top: 64px; }
   .roller-spotlight.seat-1 { right: 8px; top: 64px; }
   .roller-spotlight.seat-2 { right: 8px; bottom: 60px; }
   .roller-spotlight.seat-3 { left: 8px; bottom: 60px; }
   .roller-spotlight.orient-90 {
-    width: min(228px, calc(50vw - 10px));
-    max-width: calc(50vw - 10px);
+    width: fit-content;
+    max-width: min(224px, calc(50vw - 10px));
     left: 8px;
     right: auto;
     top: 70px;
@@ -582,8 +593,8 @@ button {
     top: max(70px, calc(100dvh - 348px));
   }
   .roller-spotlight.orient-270 {
-    width: min(228px, calc(50vw - 10px));
-    max-width: calc(50vw - 10px);
+    width: fit-content;
+    max-width: min(224px, calc(50vw - 10px));
     right: 8px;
     left: auto;
     top: 70px;
@@ -596,8 +607,8 @@ button {
   }
   .roller-spotlight.orient-90.is-rolling,
   .roller-spotlight.orient-270.is-rolling {
-    width: min(246px, calc(50vw - 10px));
-    max-width: calc(50vw - 10px);
+    width: fit-content;
+    max-width: min(244px, calc(50vw - 10px));
   }
   .roller-spotlight-inner {
     gap: 8px;
@@ -605,7 +616,7 @@ button {
     border-radius: 18px;
   }
   .roller-spotlight.is-rolling .roller-spotlight-inner {
-    gap: 11px;
+    gap: 10px;
     padding: 8px 10px;
     border-radius: 20px;
   }
@@ -640,12 +651,18 @@ button {
 
 @media (max-width: 640px) {
   .roller-spotlight {
-    width: calc(50vw - 8px);
+    width: fit-content;
     max-width: calc(50vw - 8px);
   }
   .roller-spotlight.is-rolling {
-    width: calc(50vw - 6px);
+    width: fit-content;
     max-width: calc(50vw - 6px);
+  }
+  .roller-spotlight-info {
+    max-width: calc(50vw - 82px);
+  }
+  .roller-spotlight.is-rolling .roller-spotlight-info {
+    max-width: calc(50vw - 98px);
   }
   .roller-spotlight.seat-0 { left: 6px; top: 62px; }
   .roller-spotlight.seat-1 { right: 6px; top: 62px; }
