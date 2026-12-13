@@ -27,6 +27,30 @@ const DIE_DIE_MIN_DIST = 1.24;
 const PIN_COLLIDE_TOP_Y = BOARD_TOP_Y + 1.82;
 const BOARD_DIE_BOUND = 4.65;
 
+export interface DiceSwipeThrowInput {
+  /** Normalized horizontal throw direction on the board XZ plane */
+  dirX: number;
+  dirZ: number;
+  /** Swipe speed normalized to 0.16..1.0 (gentle drop -> fast energetic fling) */
+  power: number;
+  /** Raw world-space velocity magnitude (units/sec) at release */
+  worldSpeed: number;
+}
+
+/** Reflect a 1D coordinate back inside [-bound, +bound] like a wooden rim bank shot! */
+function foldIntoBound(val: number, bound: number): { pos: number; bounced: boolean } {
+  if (Math.abs(val) <= bound) return { pos: val, bounced: false };
+  let p = val;
+  let b = false;
+  let guard = 0;
+  while (Math.abs(p) > bound && guard < 4) {
+    p = p > bound ? 2 * bound - p : -2 * bound - p;
+    b = true;
+    guard++;
+  }
+  return { pos: THREE.MathUtils.clamp(p, -bound, bound), bounced: b };
+}
+
 interface Particle {
   mesh: THREE.Mesh;
   vel: THREE.Vector3;
@@ -159,11 +183,25 @@ export class LudoScene3D {
 
   private raycaster = new THREE.Raycaster();
   private pointer = new THREE.Vector2();
+  private rayPlaneHit = new THREE.Vector3();
   private hoveredTokenId: string | null = null;
   private onTokenClick: ((tokenId: string) => void) | null = null;
-  private onDiceClick: (() => void) | null = null;
+  private onDiceClick: ((swipe?: DiceSwipeThrowInput) => void) | null = null;
+  private onDieGrab: (() => void) | null = null;
   private onBoardRotateChange: ((deg: number) => void) | null = null;
   private diceClickable = false;
+
+  // Tactile human die grab & swipe-velocity throw state
+  private isHoldingDie = false;
+  private dieDragPointerId: number | null = null;
+  private dieDragStartX = 0;
+  private dieDragStartY = 0;
+  private dieDragSamples: { x: number; y: number; wx: number; wz: number; t: number }[] = [];
+  private dieReadyRingMesh: THREE.Mesh;
+  private dieSwipeGuideGroup: THREE.Group;
+  private dieSwipeArrowShaft: THREE.Mesh;
+  private dieSwipeArrowHead: THREE.Mesh;
+  private dieSwipeGuideMat: THREE.MeshBasicMaterial;
 
   private lastFrameMs = 0;
   private rafId = 0;
@@ -229,6 +267,60 @@ export class LudoScene3D {
 
     this.setupLights();
     this.buildTabletop();
+
+    // Inviting warm pulsing ring shown under the waiting die when it's a human player's turn to swipe-roll
+    this.dieReadyRingMesh = new THREE.Mesh(
+      new THREE.RingGeometry(0.76, 1.08, 36),
+      new THREE.MeshBasicMaterial({
+        color: '#FFB703',
+        transparent: true,
+        opacity: 0.72,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      })
+    );
+    this.dieReadyRingMesh.rotation.x = -Math.PI / 2;
+    this.dieReadyRingMesh.position.set(0, BOARD_TOP_Y + 0.04, 0);
+    this.dieReadyRingMesh.visible = false;
+    this.scene.add(this.dieReadyRingMesh);
+
+    // Live 3D swipe-direction & speed indicator shown while the player holds & drags the die
+    this.dieSwipeGuideGroup = new THREE.Group();
+    this.dieSwipeGuideMat = new THREE.MeshBasicMaterial({
+      color: '#FF922B',
+      transparent: true,
+      opacity: 0.88,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+    const holdRing = new THREE.Mesh(new THREE.RingGeometry(0.68, 0.94, 32), this.dieSwipeGuideMat);
+    holdRing.rotation.x = -Math.PI / 2;
+    this.dieSwipeGuideGroup.add(holdRing);
+
+    const shaftGeo = new THREE.PlaneGeometry(0.28, 1.0);
+    shaftGeo.rotateX(-Math.PI / 2);
+    shaftGeo.translate(0, 0, 0.5);
+    this.dieSwipeArrowShaft = new THREE.Mesh(shaftGeo, this.dieSwipeGuideMat);
+    this.dieSwipeArrowShaft.position.set(0, 0.01, 0.85);
+    this.dieSwipeArrowShaft.visible = false;
+    this.dieSwipeGuideGroup.add(this.dieSwipeArrowShaft);
+
+    const headShape = new THREE.Shape();
+    headShape.moveTo(0, 0.48);
+    headShape.lineTo(-0.34, 0);
+    headShape.lineTo(0.34, 0);
+    headShape.closePath();
+    const headGeo = new THREE.ShapeGeometry(headShape);
+    headGeo.rotateX(Math.PI / 2);
+    this.dieSwipeArrowHead = new THREE.Mesh(headGeo, this.dieSwipeGuideMat);
+    this.dieSwipeArrowHead.position.set(0, 0.01, 1.85);
+    this.dieSwipeArrowHead.visible = false;
+    this.dieSwipeGuideGroup.add(this.dieSwipeArrowHead);
+
+    this.dieSwipeGuideGroup.position.set(0, BOARD_TOP_Y + 0.05, 0);
+    this.dieSwipeGuideGroup.visible = false;
+    this.scene.add(this.dieSwipeGuideGroup);
+
     this.rebuildBoard(this.boardType);
     this.bindEvents();
     this.animate();
@@ -249,8 +341,12 @@ export class LudoScene3D {
     this.onTokenClick = cb;
   }
 
-  public setOnDiceClick(cb: () => void) {
+  public setOnDiceClick(cb: (swipe?: DiceSwipeThrowInput) => void) {
     this.onDiceClick = cb;
+  }
+
+  public setOnDieGrab(cb: () => void) {
+    this.onDieGrab = cb;
   }
 
   public setOnBoardRotateChange(cb: (deg: number) => void) {
@@ -259,6 +355,13 @@ export class LudoScene3D {
 
   public setDiceClickable(clickable: boolean) {
     this.diceClickable = clickable;
+    if (!clickable) {
+      this.isHoldingDie = false;
+      this.dieDragPointerId = null;
+      this.dieDragSamples = [];
+      this.dieReadyRingMesh.visible = false;
+      this.dieSwipeGuideGroup.visible = false;
+    }
   }
 
   public setDiceCount(count: 1 | 2) {
@@ -1432,9 +1535,13 @@ export class LudoScene3D {
       onPinDodge?: () => void;
       onDiceCollide?: (strength: number) => void;
       onDieLift?: (charId: CharacterId, setDownDelay: number) => void;
-    }
+    },
+    swipeThrow?: DiceSwipeThrowInput
   ): Promise<void> {
     if (this.dieObjs.length === 0 || values.length === 0) return Promise.resolve();
+
+    this.dieReadyRingMesh.visible = false;
+    this.dieSwipeGuideGroup.visible = false;
 
     const isDual = values.length >= 2 && this.dieObjs.length >= 2;
     this.dieObjs[0].visible = true;
@@ -1447,7 +1554,7 @@ export class LudoScene3D {
     const baseScale = isDual ? 0.96 : 1.08;
     const dieMinDist = baseScale * 1.18; // Accurate 3D rigid collision diameter
 
-    // Choose one of 6 distinct throw styles (never repeating the exact same style twice in a row!)
+    // Choose one of 6 distinct throw styles for CPU throws (never repeating the exact same style twice in a row!)
     const ALL_STYLES = ['sky_high', 'pop_drop', 'low_skim', 'curve_hook', 'gentle_plop', 'power_bank'] as const;
     type ThrowStyle = (typeof ALL_STYLES)[number];
     const pickStyle = (avoid?: string): ThrowStyle => {
@@ -1473,82 +1580,113 @@ export class LudoScene3D {
       const style: ThrowStyle =
         dIdx === 1 && Math.random() < 0.35 ? pickStyle(primaryStyle) : primaryStyle;
 
-      // Launch directly from the recalled die's exact current hand position (zero teleport!)
+      // Launch directly from the die's exact current hand/held position (zero teleport!)
       const startX = die.position.x;
-      const startY = Math.max(restY + 1.25, die.position.y);
+      const startY = swipeThrow
+        ? Math.max(restY + 0.48, die.position.y)
+        : Math.max(restY + 1.25, die.position.y);
       const startZ = die.position.z;
 
       const toCenterAng = Math.atan2(-startZ, -startX);
       const distToCenter = Math.max(2.2, Math.hypot(startX, startZ));
 
-      // Configure expressive physical parameters per throw style
+      // Configure expressive physical parameters (either from human swipe velocity or CPU throw style!)
       let power = 0.9;
       let vy0 = 7.0;
       let restitution = 0.48;
       let curveAmt = (Math.random() - 0.5) * 0.9;
       let rollTail = 0.22;
       let spinMult = 1.0;
+      let endX = 0;
+      let endZ = 0;
+      let useRimRicochet = false;
+      let swipeForwardAxis: THREE.Vector3 | null = null;
 
-      if (style === 'sky_high') {
-        // Dramatic sky-high lob soaring 7.5..9.6 units above the wooden board!
-        power = 0.78 + Math.random() * 0.44;
-        vy0 = 16.5 + Math.random() * 4.0 + dIdx * 0.7;
-        restitution = 0.56 + Math.random() * 0.08;
-        curveAmt = (Math.random() - 0.5) * 1.1;
-        rollTail = 0.18 + Math.random() * 0.14;
-        spinMult = 1.35;
-      } else if (style === 'pop_drop') {
-        // High near-vertical pop-up that spins briskly at apex and cascades down near the thrower
-        power = 0.42 + Math.random() * 0.34;
-        vy0 = 14.0 + Math.random() * 3.5 + dIdx * 0.6;
-        restitution = 0.50 + Math.random() * 0.10;
-        curveAmt = (Math.random() - 0.5) * 0.8;
-        rollTail = 0.14 + Math.random() * 0.12;
-        spinMult = 1.45;
-      } else if (style === 'low_skim') {
-        // Low, fast skimming liner with crisp quick hops and a long brisk slide across the wood!
-        power = 1.05 + Math.random() * 0.45;
-        vy0 = 0.2 + Math.random() * 2.0;
-        restitution = 0.36 + Math.random() * 0.10;
-        curveAmt = (Math.random() - 0.5) * 0.85;
-        rollTail = 0.34 + Math.random() * 0.18;
-        spinMult = 0.95;
-      } else if (style === 'curve_hook') {
-        // Sweeping banana-curve wrist flick across the board!
-        power = 0.85 + Math.random() * 0.42;
-        vy0 = 7.5 + Math.random() * 4.2;
-        restitution = 0.45 + Math.random() * 0.10;
-        const side = (Math.random() > 0.5 ? 1 : -1) * (dIdx === 1 ? -1 : 1);
-        curveAmt = side * (1.85 + Math.random() * 1.05);
-        rollTail = 0.22 + Math.random() * 0.14;
-        spinMult = 1.25;
-      } else if (style === 'gentle_plop') {
-        // Soft, short gentle drop with just 1–2 cute wooden plops!
-        power = 0.38 + Math.random() * 0.30;
-        vy0 = 2.4 + Math.random() * 2.8;
-        restitution = 0.33 + Math.random() * 0.09;
-        curveAmt = (Math.random() - 0.5) * 0.55;
-        rollTail = 0.14 + Math.random() * 0.10;
-        spinMult = 0.72;
+      if (swipeThrow) {
+        const p = THREE.MathUtils.clamp(swipeThrow.power, 0.16, 1.0);
+        const jitterAng = isDual ? (dIdx === 0 ? -0.14 : 0.14) + (Math.random() - 0.5) * 0.08 : (Math.random() - 0.5) * 0.05;
+        const baseAng = Math.atan2(swipeThrow.dirZ, swipeThrow.dirX) + jitterAng;
+        const dxDir = Math.cos(baseAng);
+        const dzDir = Math.sin(baseAng);
+
+        power = 0.28 + p * 1.25;
+        // Swipe speed directly drives launch height, restitution (bounce count 1..6), distance, and spin speed!
+        vy0 = 1.6 + p * 11.4 + dIdx * 0.45;
+        restitution = 0.30 + p * 0.30;
+        curveAmt = (Math.random() - 0.5) * (0.28 + p * 0.45);
+        rollTail = 0.14 + p * 0.30;
+        spinMult = 0.55 + p * 1.38;
+
+        // Travel distance reflects swipe momentum; fast swipes bank naturally off the wooden board edges!
+        const travelDist = (1.55 + p * 8.4) * (0.94 + Math.random() * 0.12);
+        endX = startX + dxDir * travelDist;
+        endZ = startZ + dzDir * travelDist;
+        useRimRicochet = true;
+
+        // True physical forward-rolling axis perpendicular to swipe direction: up × dir = (dz, 0, -dx)
+        swipeForwardAxis = new THREE.Vector3(dzDir, 0.14 * (Math.random() > 0.5 ? 1 : -1), -dxDir).normalize();
       } else {
-        // 'power_bank': Strong long energetic throw flying deep across the board with lively bounces!
-        power = 1.28 + Math.random() * 0.38;
-        vy0 = 9.5 + Math.random() * 4.0;
-        restitution = 0.54 + Math.random() * 0.10;
-        curveAmt = (Math.random() - 0.5) * 1.4;
-        rollTail = 0.26 + Math.random() * 0.18;
-        spinMult = 1.30;
+        if (style === 'sky_high') {
+          // Dramatic sky-high lob soaring 7.5..9.6 units above the wooden board!
+          power = 0.78 + Math.random() * 0.44;
+          vy0 = 16.5 + Math.random() * 4.0 + dIdx * 0.7;
+          restitution = 0.56 + Math.random() * 0.08;
+          curveAmt = (Math.random() - 0.5) * 1.1;
+          rollTail = 0.18 + Math.random() * 0.14;
+          spinMult = 1.35;
+        } else if (style === 'pop_drop') {
+          // High near-vertical pop-up that spins briskly at apex and cascades down near the thrower
+          power = 0.42 + Math.random() * 0.34;
+          vy0 = 14.0 + Math.random() * 3.5 + dIdx * 0.6;
+          restitution = 0.50 + Math.random() * 0.10;
+          curveAmt = (Math.random() - 0.5) * 0.8;
+          rollTail = 0.14 + Math.random() * 0.12;
+          spinMult = 1.45;
+        } else if (style === 'low_skim') {
+          // Low, fast skimming liner with crisp quick hops and a long brisk slide across the wood!
+          power = 1.05 + Math.random() * 0.45;
+          vy0 = 0.2 + Math.random() * 2.0;
+          restitution = 0.36 + Math.random() * 0.10;
+          curveAmt = (Math.random() - 0.5) * 0.85;
+          rollTail = 0.34 + Math.random() * 0.18;
+          spinMult = 0.95;
+        } else if (style === 'curve_hook') {
+          // Sweeping banana-curve wrist flick across the board!
+          power = 0.85 + Math.random() * 0.42;
+          vy0 = 7.5 + Math.random() * 4.2;
+          restitution = 0.45 + Math.random() * 0.10;
+          const side = (Math.random() > 0.5 ? 1 : -1) * (dIdx === 1 ? -1 : 1);
+          curveAmt = side * (1.85 + Math.random() * 1.05);
+          rollTail = 0.22 + Math.random() * 0.14;
+          spinMult = 1.25;
+        } else if (style === 'gentle_plop') {
+          // Soft, short gentle drop with just 1–2 cute wooden plops!
+          power = 0.38 + Math.random() * 0.30;
+          vy0 = 2.4 + Math.random() * 2.8;
+          restitution = 0.33 + Math.random() * 0.09;
+          curveAmt = (Math.random() - 0.5) * 0.55;
+          rollTail = 0.14 + Math.random() * 0.10;
+          spinMult = 0.72;
+        } else {
+          // 'power_bank': Strong long energetic throw flying deep across the board with lively bounces!
+          power = 1.28 + Math.random() * 0.38;
+          vy0 = 9.5 + Math.random() * 4.0;
+          restitution = 0.54 + Math.random() * 0.10;
+          curveAmt = (Math.random() - 0.5) * 1.4;
+          rollTail = 0.26 + Math.random() * 0.18;
+          spinMult = 1.30;
+        }
+
+        const spread = isDual ? (dIdx === 0 ? -0.16 : 0.16) + (Math.random() - 0.5) * 0.18 : 0;
+        const throwAng = toCenterAng + baseFanOffset + spread;
+        const travelDist = distToCenter * (0.48 + power * 0.72);
+
+        // Allow strong bank throws to aim slightly past center/rim so the board edge deflects them naturally
+        const rawEndX = startX + Math.cos(throwAng) * travelDist;
+        const rawEndZ = startZ + Math.sin(throwAng) * travelDist;
+        endX = THREE.MathUtils.clamp(rawEndX, -4.15, 4.15);
+        endZ = THREE.MathUtils.clamp(rawEndZ, -4.15, 4.15);
       }
-
-      const spread = isDual ? (dIdx === 0 ? -0.16 : 0.16) + (Math.random() - 0.5) * 0.18 : 0;
-      const throwAng = toCenterAng + baseFanOffset + spread;
-      const travelDist = distToCenter * (0.48 + power * 0.72);
-
-      // Allow strong bank throws to aim slightly past center/rim so the board edge deflects them naturally
-      const rawEndX = startX + Math.cos(throwAng) * travelDist;
-      const rawEndZ = startZ + Math.sin(throwAng) * travelDist;
-      const endX = THREE.MathUtils.clamp(rawEndX, -4.15, 4.15);
-      const endZ = THREE.MathUtils.clamp(rawEndZ, -4.15, 4.15);
 
       const dxBase = endX - startX;
       const dzBase = endZ - startZ;
@@ -1568,7 +1706,7 @@ export class LudoScene3D {
       // First tabletop impact always happens at curT
       bounceEvents.push({
         tImpact: curT,
-        intensity: THREE.MathUtils.clamp(vImpact / 11.5, 0.36, 1.45),
+        intensity: THREE.MathUtils.clamp(vImpact / 11.5, 0.28, 1.45),
         fired: false,
       });
 
@@ -1583,7 +1721,7 @@ export class LudoScene3D {
         vImpact = vyNext;
         bounceEvents.push({
           tImpact: curT,
-          intensity: THREE.MathUtils.clamp(vImpact / 11.5, 0.22, 1.25),
+          intensity: THREE.MathUtils.clamp(vImpact / 11.5, 0.20, 1.25),
           fired: false,
         });
       }
@@ -1597,15 +1735,19 @@ export class LudoScene3D {
       for (const ev of bounceEvents) {
         ev.tImpact /= rawTotalT;
       }
-      const dur = THREE.MathUtils.clamp(rawTotalT * 1.04, 1.32, 2.68) / speedClamp;
-      const startDelay = dIdx * (0.04 + Math.random() * 0.055);
+      const dur = swipeThrow
+        ? THREE.MathUtils.clamp(rawTotalT * 0.96, 0.82, 2.20) / speedClamp
+        : THREE.MathUtils.clamp(rawTotalT * 1.04, 1.32, 2.68) / speedClamp;
+      const startDelay = swipeThrow ? dIdx * 0.025 : dIdx * (0.04 + Math.random() * 0.055);
 
       const targetQ = getDieTargetQuaternion(values[dIdx]);
-      const axisA = new THREE.Vector3(
-        (Math.random() > 0.5 ? 1 : -1) * (0.85 + Math.random() * 0.35),
-        0.25 + Math.random() * 0.32,
-        (Math.random() > 0.5 ? 1 : -1) * (0.80 + Math.random() * 0.35)
-      ).normalize();
+      const axisA =
+        swipeForwardAxis ??
+        new THREE.Vector3(
+          (Math.random() > 0.5 ? 1 : -1) * (0.85 + Math.random() * 0.35),
+          0.25 + Math.random() * 0.32,
+          (Math.random() > 0.5 ? 1 : -1) * (0.80 + Math.random() * 0.35)
+        ).normalize();
       const axisB = new THREE.Vector3(-axisA.z, 0.28, axisA.x).normalize();
 
       die.scale.setScalar(baseScale);
@@ -1622,17 +1764,19 @@ export class LudoScene3D {
         perpX,
         perpZ,
         curveAmt,
+        useRimRicochet,
+        rimSparkFired: false,
         bounceSegs,
         bounceEvents,
         rawTotalT,
         dur,
-        hPow: style === 'low_skim' ? 2.4 : 1.65 + power * 0.45,
+        hPow: swipeThrow ? 2.15 : style === 'low_skim' ? 2.4 : 1.65 + power * 0.45,
         targetQ,
         axisA,
         axisB,
-        totalAngleA: Math.PI * 2 * Math.max(2, Math.round((3 + power * 2.2) * spinMult)),
-        totalAngleB: Math.PI * 2 * Math.max(1, Math.round((1 + Math.random() * 2.2) * spinMult)),
-        totalAngleY: (Math.random() > 0.5 ? 1 : -1) * Math.PI * 2 * (1.0 + Math.random() * 1.6) * spinMult,
+        totalAngleA: Math.PI * 2 * Math.max(1, Math.round((swipeThrow ? 1.8 + swipeThrow.power * 3.8 : 3 + power * 2.2) * spinMult)),
+        totalAngleB: Math.PI * 2 * Math.max(1, Math.round((swipeThrow ? 0.6 + swipeThrow.power * 1.8 : 1 + Math.random() * 2.2) * spinMult)),
+        totalAngleY: (Math.random() > 0.5 ? 1 : -1) * Math.PI * 2 * (swipeThrow ? 0.4 + swipeThrow.power * 1.4 : 1.0 + Math.random() * 1.6) * spinMult,
         elapsed: -startDelay,
         t: 0,
         done: false,
@@ -1672,8 +1816,21 @@ export class LudoScene3D {
 
             const hEase = 1 - Math.pow(1 - t, st.hPow);
             const curveArc = Math.sin(hEase * Math.PI) * st.curveAmt;
-            const baseX = THREE.MathUtils.lerp(st.startX, st.endX, hEase) + st.perpX * curveArc;
-            const baseZ = THREE.MathUtils.lerp(st.startZ, st.endZ, hEase) + st.perpZ * curveArc;
+            let baseX = THREE.MathUtils.lerp(st.startX, st.endX, hEase) + st.perpX * curveArc;
+            let baseZ = THREE.MathUtils.lerp(st.startZ, st.endZ, hEase) + st.perpZ * curveArc;
+
+            // Natural wooden rim bank-shot reflection for fast human swipes!
+            if (st.useRimRicochet) {
+              const fx = foldIntoBound(baseX, 4.28);
+              const fz = foldIntoBound(baseZ, 4.28);
+              baseX = fx.pos;
+              baseZ = fz.pos;
+              if ((fx.bounced || fz.bounced) && !st.rimSparkFired) {
+                st.rimSparkFired = true;
+                callbacks?.onBounce?.(0, 0.85);
+                this.spawnBurst(new THREE.Vector3(baseX, BOARD_TOP_Y + 0.35, baseZ), '#FFE066', 5);
+              }
+            }
 
             // Evaluate exact gravity parabola for whichever bounce segment we're currently in
             let baseY = restY;
@@ -2857,6 +3014,17 @@ export class LudoScene3D {
     this.renderer.setSize(w, h);
   };
 
+  /** Project pointer coordinates onto a horizontal plane at y = planeY */
+  private raycastBoardPlane(ev: PointerEvent, planeY = BOARD_TOP_Y + 0.58): { x: number; z: number } | null {
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    this.pointer.x = ((ev.clientX - rect.left) / rect.width) * 2 - 1;
+    this.pointer.y = -((ev.clientY - rect.top) / rect.height) * 2 + 1;
+    this.raycaster.setFromCamera(this.pointer, this.camera);
+    const plane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -planeY);
+    if (!this.raycaster.ray.intersectPlane(plane, this.rayPlaneHit)) return null;
+    return { x: this.rayPlaneHit.x, z: this.rayPlaneHit.z };
+  }
+
   private pickToken(ev: PointerEvent): string | null {
     const rect = this.renderer.domElement.getBoundingClientRect();
     this.pointer.x = ((ev.clientX - rect.left) / rect.width) * 2 - 1;
@@ -2874,6 +3042,22 @@ export class LudoScene3D {
       const tid = h.object.userData.tokenId as string | undefined;
       if (tid) return tid;
     }
+
+    // Touch-friendly proximity fallback on board plane so tapping glowing pins on small phones never misses!
+    const pt = this.raycastBoardPlane(ev, BOARD_TOP_Y + 0.55);
+    if (pt) {
+      let bestId: string | null = null;
+      let bestDist = 1.28;
+      for (const tv of this.tokenVisuals.values()) {
+        if (!tv.isSelectable) continue;
+        const d = Math.hypot(tv.root.position.x - pt.x, tv.root.position.z - pt.z);
+        if (d < bestDist) {
+          bestDist = d;
+          bestId = tv.tokenId;
+        }
+      }
+      if (bestId) return bestId;
+    }
     return null;
   }
 
@@ -2885,10 +3069,86 @@ export class LudoScene3D {
     this.raycaster.setFromCamera(this.pointer, this.camera);
     const visibleDice = this.dieObjs.filter((d) => d.visible);
     if (visibleDice.length === 0) return false;
-    return this.raycaster.intersectObjects(visibleDice, true).length > 0;
+    if (this.raycaster.intersectObjects(visibleDice, true).length > 0) return true;
+
+    // Touch-friendly grab halo around visible die(s) so fingertips easily catch the wooden die on phones!
+    const pt = this.raycastBoardPlane(ev, BOARD_TOP_Y + 0.58);
+    if (pt) {
+      for (const d of visibleDice) {
+        if (Math.hypot(d.position.x - pt.x, d.position.z - pt.z) <= 1.75) {
+          return true;
+        }
+      }
+    }
+    return false;
   }
 
   private handlePointerMove = (ev: PointerEvent) => {
+    // 1. Holding & swiping the 3D wooden die directly with fingertip/mouse!
+    if (this.isHoldingDie && ev.pointerId === this.dieDragPointerId) {
+      const now = performance.now();
+      const pt = this.raycastBoardPlane(ev, BOARD_TOP_Y + 1.05);
+      if (pt) {
+        // Clamp held die cleanly inside the wooden board surface
+        const r = Math.hypot(pt.x, pt.z);
+        const maxR = 4.9;
+        const wx = r > maxR ? (pt.x / r) * maxR : pt.x;
+        const wz = r > maxR ? (pt.z / r) * maxR : pt.z;
+
+        const prevSample = this.dieDragSamples[this.dieDragSamples.length - 1];
+        this.dieDragSamples.push({ x: ev.clientX, y: ev.clientY, wx, wz, t: now });
+        while (this.dieDragSamples.length > 2 && now - this.dieDragSamples[0].t > 120) {
+          this.dieDragSamples.shift();
+        }
+
+        const visibleDice = this.dieObjs.filter((d) => d.visible);
+        const isDual = visibleDice.length >= 2;
+        const dxW = prevSample ? wx - prevSample.wx : 0;
+        const dzW = prevSample ? wz - prevSample.wz : 0;
+
+        visibleDice.forEach((die, idx) => {
+          const offsetX = isDual ? (idx === 0 ? -0.68 : 0.68) : 0;
+          die.position.set(
+            THREE.MathUtils.clamp(wx + offsetX, -4.85, 4.85),
+            BOARD_TOP_Y + 1.18,
+            THREE.MathUtils.clamp(wz, -4.85, 4.85)
+          );
+          // Tactile hand-roll feedback: tilt/tumble the wooden cube dynamically as you drag it!
+          die.rotation.z -= dxW * 1.15;
+          die.rotation.x += dzW * 1.15;
+        });
+
+        // Update live 3D swipe-direction & speed arrow guide under the held die
+        const ref = this.dieDragSamples[0];
+        const dtSec = Math.max(0.016, (now - ref.t) / 1000);
+        const vwx = (wx - ref.wx) / dtSec;
+        const vwz = (wz - ref.wz) / dtSec;
+        const worldSpd = Math.hypot(vwx, vwz);
+        const pxSpd = Math.hypot(ev.clientX - ref.x, ev.clientY - ref.y) / dtSec;
+        const livePower = THREE.MathUtils.clamp(Math.max(pxSpd / 1650, worldSpd / 24), 0, 1);
+
+        this.dieSwipeGuideGroup.visible = true;
+        this.dieSwipeGuideGroup.position.set(wx, BOARD_TOP_Y + 0.06, wz);
+        if (worldSpd > 0.8) {
+          this.dieSwipeGuideGroup.rotation.y = Math.atan2(vwx, vwz);
+          const arrowLen = 0.55 + livePower * 2.15;
+          this.dieSwipeArrowShaft.visible = true;
+          this.dieSwipeArrowHead.visible = true;
+          this.dieSwipeArrowShaft.scale.set(1 + livePower * 0.4, 1, arrowLen);
+          this.dieSwipeArrowHead.position.set(0, 0.01, 0.85 + arrowLen);
+          this.dieSwipeArrowHead.scale.setScalar(0.95 + livePower * 0.45);
+          // Shift color from warm golden yellow (gentle) -> vibrant orange-red (fast power fling!)
+          this.dieSwipeGuideMat.color.setHSL(0.11 - livePower * 0.085, 0.96, 0.54);
+        } else {
+          this.dieSwipeArrowShaft.visible = false;
+          this.dieSwipeArrowHead.visible = false;
+          this.dieSwipeGuideMat.color.set('#FFB703');
+        }
+      }
+      this.renderer.domElement.style.cursor = 'grabbing';
+      return;
+    }
+
     const prev = this.activePointers.get(ev.pointerId);
     if (prev) {
       const nextPos = { x: ev.clientX, y: ev.clientY };
@@ -2994,8 +3254,44 @@ export class LudoScene3D {
       this.onTokenClick(tid);
       return;
     }
-    if (this.pickDie(ev) && this.onDiceClick) {
-      this.onDiceClick();
+    if (!this.isHoldingDie && this.pickDie(ev) && this.onDiceClick) {
+      // Grab the 3D wooden die(s) and track fingertip/mouse swipe velocity until release!
+      this.isHoldingDie = true;
+      this.dieDragPointerId = ev.pointerId;
+      this.dieDragStartX = ev.clientX;
+      this.dieDragStartY = ev.clientY;
+      this.isDraggingBoard = false;
+      this.suppressDragUntilRelease = true;
+      try {
+        this.renderer.domElement.setPointerCapture(ev.pointerId);
+      } catch {
+        // Ignore capture errors on synthetic events
+      }
+
+      const visibleDice = this.dieObjs.filter((d) => d.visible);
+      const pt = this.raycastBoardPlane(ev, BOARD_TOP_Y + 0.95);
+      const wx = pt ? THREE.MathUtils.clamp(pt.x, -4.85, 4.85) : visibleDice[0]?.position.x ?? 0;
+      const wz = pt ? THREE.MathUtils.clamp(pt.z, -4.85, 4.85) : visibleDice[0]?.position.z ?? 0;
+      this.dieDragSamples = [{ x: ev.clientX, y: ev.clientY, wx, wz, t: performance.now() }];
+
+      const isDual = visibleDice.length >= 2;
+      visibleDice.forEach((die, idx) => {
+        const offsetX = isDual ? (idx === 0 ? -0.68 : 0.68) : 0;
+        die.position.set(
+          THREE.MathUtils.clamp(wx + offsetX, -4.85, 4.85),
+          BOARD_TOP_Y + 1.15,
+          wz
+        );
+      });
+
+      this.dieReadyRingMesh.visible = false;
+      this.dieSwipeGuideGroup.visible = true;
+      this.dieSwipeGuideGroup.position.set(wx, BOARD_TOP_Y + 0.06, wz);
+      this.dieSwipeArrowShaft.visible = false;
+      this.dieSwipeArrowHead.visible = false;
+      this.dieSwipeGuideMat.color.set('#FFB703');
+      this.renderer.domElement.style.cursor = 'grabbing';
+      this.onDieGrab?.();
       return;
     }
     this.activePointers.set(ev.pointerId, { x: ev.clientX, y: ev.clientY });
@@ -3015,6 +3311,85 @@ export class LudoScene3D {
   };
 
   private handlePointerUp = (ev: PointerEvent) => {
+    // Release the held 3D wooden die -> fling with measured swipe direction & speed!
+    if (this.isHoldingDie && ev.pointerId === this.dieDragPointerId) {
+      this.isHoldingDie = false;
+      this.dieDragPointerId = null;
+      this.suppressDragUntilRelease = false;
+      this.dieSwipeGuideGroup.visible = false;
+      this.renderer.domElement.style.cursor = 'grab';
+      try {
+        if (this.renderer.domElement.hasPointerCapture(ev.pointerId)) {
+          this.renderer.domElement.releasePointerCapture(ev.pointerId);
+        }
+      } catch {
+        // Ignore capture release errors
+      }
+
+      const now = performance.now();
+      const pt = this.raycastBoardPlane(ev, BOARD_TOP_Y + 1.05);
+      const lastPrev = this.dieDragSamples[this.dieDragSamples.length - 1];
+      const finalWx = pt ? THREE.MathUtils.clamp(pt.x, -4.85, 4.85) : lastPrev?.wx ?? 0;
+      const finalWz = pt ? THREE.MathUtils.clamp(pt.z, -4.85, 4.85) : lastPrev?.wz ?? 0;
+
+      // Pick reference sample from ~85ms ago for crisp release velocity (handles quick flicks accurately!)
+      let ref = this.dieDragSamples[0] ?? {
+        x: this.dieDragStartX,
+        y: this.dieDragStartY,
+        wx: finalWx,
+        wz: finalWz,
+        t: now - 32,
+      };
+      for (let i = this.dieDragSamples.length - 1; i >= 0; i--) {
+        ref = this.dieDragSamples[i];
+        if (now - ref.t >= 45) break;
+      }
+
+      const dtSec = Math.max(0.016, (now - ref.t) / 1000);
+      const totalDragPx = Math.hypot(ev.clientX - this.dieDragStartX, ev.clientY - this.dieDragStartY);
+      const pxSpeed = Math.hypot(ev.clientX - ref.x, ev.clientY - ref.y) / dtSec;
+      const vwx = (finalWx - ref.wx) / dtSec;
+      const vwz = (finalWz - ref.wz) / dtSec;
+      const worldSpeed = Math.hypot(vwx, vwz);
+
+      let power: number;
+      if (pxSpeed < 130 && totalDragPx < 14) {
+        // Gentle tap / soft release -> short gentle tumble!
+        power = 0.18;
+      } else {
+        // Responsive continuous speed mapping: slow swipe (~0.25) -> medium (~0.55) -> fast flick (1.0)!
+        power = THREE.MathUtils.clamp(Math.max(pxSpeed / 1600, worldSpeed / 23), 0.20, 1.0);
+      }
+
+      let dirX = 0;
+      let dirZ = 0;
+      if (worldSpeed > 1.0) {
+        dirX = vwx / worldSpeed;
+        dirZ = vwz / worldSpeed;
+      } else if (totalDragPx >= 12 && this.dieDragSamples.length > 0) {
+        const d0 = this.dieDragSamples[0];
+        const ddx = finalWx - d0.wx;
+        const ddz = finalWz - d0.wz;
+        const dlen = Math.hypot(ddx, ddz);
+        if (dlen > 0.08) {
+          dirX = ddx / dlen;
+          dirZ = ddz / dlen;
+        }
+      }
+      if (Math.hypot(dirX, dirZ) < 0.5) {
+        // Near-stationary drop: gently roll toward center of the wooden board with natural angle
+        const toCenter = Math.atan2(-finalWz, -finalWx) + (Math.random() - 0.5) * 1.4;
+        dirX = Math.cos(toCenter);
+        dirZ = Math.sin(toCenter);
+      }
+
+      this.dieDragSamples = [];
+      if (this.diceClickable && this.onDiceClick) {
+        this.onDiceClick({ dirX, dirZ, power, worldSpeed });
+      }
+      return;
+    }
+
     this.activePointers.delete(ev.pointerId);
     if (this.activePointers.size < 2) {
       this.lastPinchDist = 0;
@@ -3150,6 +3525,32 @@ export class LudoScene3D {
       tv.shadowMesh.position.y = -heightAboveBoard + 0.02;
       const shScale = Math.max(0.45, 1.0 - heightAboveBoard * 0.12) * tv.targetScale;
       tv.shadowMesh.scale.setScalar(shScale);
+    }
+
+    // Inviting warm pulsing halo under the waiting die(s) when a human player can grab & swipe to roll
+    if (!this.lobbyOrbit && this.diceClickable && !this.isHoldingDie && this.anims.length === 0) {
+      const visibleDice = this.dieObjs.filter((d) => d.visible);
+      if (visibleDice.length > 0) {
+        let cx = 0;
+        let cz = 0;
+        for (const d of visibleDice) {
+          cx += d.position.x;
+          cz += d.position.z;
+        }
+        cx /= visibleDice.length;
+        cz /= visibleDice.length;
+        this.dieReadyRingMesh.visible = true;
+        this.dieReadyRingMesh.position.set(cx, BOARD_TOP_Y + 0.045, cz);
+        const pulse = 1 + Math.sin(this.elapsed * 5.2) * 0.14;
+        const baseRingScale = visibleDice.length >= 2 ? 1.48 : 1.05;
+        this.dieReadyRingMesh.scale.setScalar(baseRingScale * pulse);
+        (this.dieReadyRingMesh.material as THREE.MeshBasicMaterial).opacity =
+          0.45 + Math.sin(this.elapsed * 5.2) * 0.25;
+      } else {
+        this.dieReadyRingMesh.visible = false;
+      }
+    } else {
+      this.dieReadyRingMesh.visible = false;
     }
 
     // Update burst particles (shared geo/mat -> never dispose per-particle!)

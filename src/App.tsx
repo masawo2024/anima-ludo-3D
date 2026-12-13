@@ -36,7 +36,7 @@ import {
   isExtraRoll,
   promoteContiguousGoalTokens,
 } from './game/ludoRules';
-import { LudoScene3D } from './three/LudoScene3D';
+import { DiceSwipeThrowInput, LudoScene3D } from './three/LudoScene3D';
 
 type ScreenMode = 'lobby' | 'playing' | 'finished';
 type TurnPhase = 'waiting_roll' | 'rolling' | 'choosing_move' | 'animating';
@@ -373,9 +373,9 @@ export default function App() {
       const nextPlayer = playersRef.current.find((pl) => pl.seatIndex === nextSeat);
       const readyLine = nextPlayer
         ? nextPlayer.type === 'human'
-          ? '🎲 サイコロをふってね！'
+          ? '🎲 サイコロをスワイプ！'
           : getCharacter(nextPlayer.characterId).lines.roll
-        : '🎲 サイコロをふってね！';
+        : '🎲 サイコロをスワイプ！';
       setSixStreak(0);
       setDiceValues([]);
       diceRef.current = [];
@@ -577,7 +577,7 @@ export default function App() {
   }, [executeMove]);
 
   // Roll 1 die (normal) or 2 dice (accelerated mode once turnCount reaches threshold!)
-  const handleRollDice = useCallback(async () => {
+  const handleRollDice = useCallback(async (swipeThrow?: DiceSwipeThrowInput) => {
     if (phaseRef.current !== 'waiting_roll' || screen !== 'playing') return;
     const sid = sessionIdRef.current;
     const sc = sceneRef.current;
@@ -609,47 +609,60 @@ export default function App() {
 
     setStepCount(null);
     setIsThrowingPose(false);
-
-    // 1. Recall the resting 3D die(s) from the board right into the active character's corner!
     sayLine(seat, ch.lines.roll);
-    voiceEngine.playDiceRecall();
-    const recallPromise = sc.animateDiceRecallToSeat(seat, useTwoDice ? 2 : 1, mult);
 
-    // 2. Right as the 3D die arrives at the character, trigger BOTH the 2D portrait throw pose & 3D pin throw pose!
-    const flyDelayMs = Math.round(285 / Math.max(0.85, Math.min(1.4, mult)));
-    setTimeout(() => {
-      if (sid === sessionIdRef.current) {
-        setIsThrowingPose(true);
-        setRollAnimSeq((n) => n + 1);
-        voiceEngine.playDiceRattle();
-        sc.animateCharacterThrowPose(seat, mult);
-      }
-    }, flyDelayMs);
+    if (swipeThrow) {
+      // Human swiped the 3D die directly on the board: launch IMMEDIATELY from fingertip with exact swipe momentum!
+      setIsThrowingPose(true);
+      setRollAnimSeq((n) => n + 1);
+      voiceEngine.playDiceRattle();
+      sc.animateCharacterThrowPose(seat, mult);
+      voiceEngine.playVoice(p.characterId, 'roll');
+    } else {
+      // CPU (or Spacebar): recall resting 3D die(s) from the board into the active character's corner, then throw!
+      voiceEngine.playDiceRecall();
+      const recallPromise = sc.animateDiceRecallToSeat(seat, useTwoDice ? 2 : 1, mult);
 
-    await recallPromise;
-    if (sid !== sessionIdRef.current) return;
+      const flyDelayMs = Math.round(285 / Math.max(0.85, Math.min(1.4, mult)));
+      setTimeout(() => {
+        if (sid === sessionIdRef.current) {
+          setIsThrowingPose(true);
+          setRollAnimSeq((n) => n + 1);
+          voiceEngine.playDiceRattle();
+          sc.animateCharacterThrowPose(seat, mult);
+        }
+      }, flyDelayMs);
 
-    voiceEngine.playVoice(p.characterId, 'roll');
+      await recallPromise;
+      if (sid !== sessionIdRef.current) return;
+      voiceEngine.playVoice(p.characterId, 'roll');
+    }
 
-    await sc.animateDiceRoll(rolledValues, seat, mult, {
-      onBounce: (bounceIdx, intensity) => {
-        const vol = intensity ?? Math.max(0.3, 1.25 - bounceIdx * 0.22);
-        const pitch = Math.min(1.42, 0.92 + bounceIdx * 0.11);
-        voiceEngine.playWoodTap(0, vol, pitch);
+    await sc.animateDiceRoll(
+      rolledValues,
+      seat,
+      mult,
+      {
+        onBounce: (bounceIdx, intensity) => {
+          const vol = intensity ?? Math.max(0.3, 1.25 - bounceIdx * 0.22);
+          const pitch = Math.min(1.42, 0.92 + bounceIdx * 0.11);
+          voiceEngine.playWoodTap(0, vol, pitch);
+        },
+        onPinDeflect: (hitCharId) => {
+          voiceEngine.playPinDeflect(hitCharId);
+        },
+        onPinDodge: () => {
+          voiceEngine.playPinDodge();
+        },
+        onDiceCollide: (strength) => {
+          voiceEngine.playDiceCollide(strength);
+        },
+        onDieLift: (liftCharId, setDownDelay) => {
+          voiceEngine.playDieLift(liftCharId, setDownDelay);
+        },
       },
-      onPinDeflect: (hitCharId) => {
-        voiceEngine.playPinDeflect(hitCharId);
-      },
-      onPinDodge: () => {
-        voiceEngine.playPinDodge();
-      },
-      onDiceCollide: (strength) => {
-        voiceEngine.playDiceCollide(strength);
-      },
-      onDieLift: (liftCharId, setDownDelay) => {
-        voiceEngine.playDieLift(liftCharId, setDownDelay);
-      },
-    });
+      swipeThrow
+    );
     setIsThrowingPose(false);
     if (sid !== sessionIdRef.current) return;
 
@@ -691,13 +704,16 @@ export default function App() {
     setLegalMoves(moves);
     setPhase('choosing_move');
     sc.setSelectableTokens(moves.map((m) => m.tokenId));
-    sayLine(seat, '光っているピンをクリックしてね♪');
+    sayLine(seat, '✨ 光るピンをタッチ！');
   }, [advanceTurn, executeMove, sayLine, screen]);
 
-  // Wire up clicking the 3D wooden dice directly to roll!
+  // Wire up holding & swiping the 3D wooden dice directly on the board to roll!
   useEffect(() => {
-    sceneRef.current?.setOnDiceClick(() => {
-      handleRollDice();
+    sceneRef.current?.setOnDiceClick((swipe) => {
+      handleRollDice(swipe);
+    });
+    sceneRef.current?.setOnDieGrab(() => {
+      voiceEngine.playWoodTap(0, 0.36, 1.38);
     });
   }, [handleRollDice]);
 
@@ -813,7 +829,7 @@ export default function App() {
     if (resumeP) {
       const resumeLine =
         resumeP.type === 'human'
-          ? '🎲 サイコロをふってね！'
+          ? '🎲 サイコロをスワイプ！'
           : getCharacter(resumeP.characterId).lines.roll;
       setSeatSpeeches((prev) => ({ ...prev, [resumeSeat]: resumeLine }));
     }
@@ -1765,9 +1781,11 @@ export default function App() {
             const isRolling = phase === 'rolling';
             const isHumanTurn = currentPlayer.type === 'human';
             const seatTc = teamColors[currentSeat];
-            // ALWAYS rotate character graphic, speech bubble, and buttons to face the player's chosen edge!
+            // ALWAYS rotate character graphic & speech bubble to face the player's chosen edge!
             const cardRotateDeg = currentPlayer.facingDeg;
-            const isSideways = cardRotateDeg === 90 || cardRotateDeg === 270;
+            // Keep character portrait on the RIGHT side for right-edge cards (seat-1 / seat-2) and LEFT for left-edge cards!
+            const portraitOnRight =
+              cardRotateDeg === 0 ? !isLeftSlot : cardRotateDeg === 180 ? isLeftSlot : false;
 
             // Choose local portrait & throw direction so the character ALWAYS faces and throws toward board center
             let faceLocalRight: boolean;
@@ -1791,7 +1809,7 @@ export default function App() {
 
             return (
               <div
-                className={`roller-spotlight seat-${visualSeatSlot} orient-${cardRotateDeg} ${isRolling ? 'is-rolling' : ''}`}
+                className={`roller-spotlight seat-${visualSeatSlot} orient-${cardRotateDeg} ${portraitOnRight ? 'portrait-right' : ''} ${isRolling ? 'is-rolling' : ''}`}
               >
                 <div className="spotlight-orient-wrap">
                 <div
@@ -1853,25 +1871,19 @@ export default function App() {
                     </div>
                   </div>
 
-                  {/* Opaque Name, Speech/Count Bubble, and Interactive Human Roll / Pin Picker */}
-                  <div style={{ width: '100%', minWidth: 0, flex: isSideways ? 1 : undefined }}>
-                    <div
-                      style={{
-                        display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: isSideways ? 'flex-start' : 'center',
-                        flexWrap: 'wrap',
-                        gap: 4,
-                      }}
-                    >
+                  {/* Opaque Name & Speech/Count Bubble (board touch handles die swipe & pin selection!) */}
+                  <div className="roller-spotlight-info">
+                    <div className="roller-badge-row">
                       <span
+                        className="roller-seat-badge"
                         style={{
-                          fontSize: isRolling ? 12 : 10,
+                          fontSize: isRolling ? 11 : 10,
                           fontWeight: 900,
-                          padding: '2px 9px',
+                          padding: '2px 7px',
                           borderRadius: 999,
                           background: seatTc.hex,
                           color: '#FFFDF8',
+                          whiteSpace: 'nowrap',
                         }}
                       >
                         P{currentSeat + 1}・{isHumanTurn ? '人間' : 'CPU'}
@@ -1879,58 +1891,44 @@ export default function App() {
                       {sixStreak > 0 && (
                         <span
                           style={{
-                            fontSize: 11,
+                            fontSize: 10,
                             fontWeight: 900,
-                            padding: '2px 7px',
+                            padding: '2px 6px',
                             borderRadius: 999,
                             background: '#FFE8CC',
                             color: '#C25700',
+                            whiteSpace: 'nowrap',
                           }}
                         >
                           🔥×{sixStreak}
                         </span>
                       )}
                     </div>
-                    <div
-                      style={{
-                        fontSize: isSideways ? (isRolling ? 18 : 16) : isRolling ? 24 : 19,
-                        fontWeight: 900,
-                        lineHeight: 1.2,
-                        marginTop: 3,
-                        color: '#3E2A1B',
-                        textShadow: '0 1px 6px rgba(255, 250, 240, 1)',
-                      }}
-                    >
+                    <div className="roller-char-name">
                       {currentPlayer.name}
                     </div>
 
                     {/* Opaque Speech / Count / Dice Result Bubble (strictly scoped to currentSeat!) */}
                     {(() => {
-                      const activeSpeechText = seatSpeeches[currentSeat] ?? '🎲 サイコロをふってね！';
+                      const activeSpeechText = seatSpeeches[currentSeat] ?? '🎲 サイコロをスワイプ！';
                       return (
                         <div
+                          className="roller-speech-bubble"
                           style={{
-                            fontSize: isRolling ? 14 : 12,
-                            fontWeight: 800,
                             color: seatTc.deepHex,
-                            marginTop: 5,
-                            padding: isRolling ? '6px 10px' : '5px 8px',
-                            borderRadius: 12,
-                            background: '#FFFDF8',
-                            border: `1.5px solid ${seatTc.hex}`,
-                            boxShadow: '0 2px 6px rgba(74, 46, 20, 0.12)',
+                            borderColor: seatTc.hex,
                           }}
                         >
                           {stepCount !== null ? (
-                            <span key={stepCount} className="animate-count-pop" style={{ display: 'inline-block', fontSize: 16 }}>
+                            <span key={stepCount} className="animate-count-pop" style={{ display: 'inline-block', fontSize: 15 }}>
                               🐾 {COUNT_WORDS[(stepCount - 1) % COUNT_WORDS.length]}
                             </span>
                           ) : isRolling ? (
                             isTwoDiceActive ? '🎲🎲 えいっ！！' : '🎲 えいっ！！'
                           ) : diceValues.length > 0 ? (
                             <div>
-                              <div style={{ fontSize: 15 }}>{formatDiceDisplay(diceValues)}</div>
-                              <div style={{ fontSize: 11, color: '#5A402A', marginTop: 2 }}>{activeSpeechText}</div>
+                              <div style={{ fontSize: 14 }}>{formatDiceDisplay(diceValues)}</div>
+                              <div style={{ fontSize: 10.5, color: '#5A402A', marginTop: 1 }}>{activeSpeechText}</div>
                             </div>
                           ) : (
                             activeSpeechText
@@ -1938,78 +1936,6 @@ export default function App() {
                         </div>
                       );
                     })()}
-
-                    {/* Interactive Human Controls embedded right inside the side card (touch-friendly 44px+ buttons!) */}
-                    {isHumanTurn && phase === 'waiting_roll' && (
-                      <button
-                        onClick={handleRollDice}
-                        className="wood-btn animate-pulse-soft"
-                        style={{
-                          pointerEvents: 'auto',
-                          marginTop: 8,
-                          width: '100%',
-                          minHeight: 46,
-                          display: 'flex',
-                          alignItems: 'center',
-                          justifyContent: 'center',
-                          gap: 6,
-                          padding: '11px 12px',
-                          borderRadius: 15,
-                          fontSize: 14,
-                          fontWeight: 900,
-                        }}
-                      >
-                        <Dices size={18} />
-                        {isTwoDiceActive ? '2個ふる' : '🎲 ふる'}
-                      </button>
-                    )}
-
-                    {isHumanTurn && phase === 'choosing_move' && legalMoves.length > 0 && (
-                      <div
-                        style={{
-                          pointerEvents: 'auto',
-                          marginTop: 8,
-                          display: 'flex',
-                          flexDirection: 'column',
-                          gap: 5,
-                        }}
-                      >
-                        {legalMoves.map((m) => (
-                          <button
-                            key={m.tokenId}
-                            onClick={() => executeMove(m)}
-                            className="pill-btn"
-                            style={{
-                              width: '100%',
-                              minHeight: 40,
-                              padding: '7px 9px',
-                              borderRadius: 11,
-                              fontSize: 12,
-                              fontWeight: 800,
-                              borderColor:
-                                m.capturedTokenIds.length > 0
-                                  ? '#D9534F'
-                                  : m.isGoal
-                                  ? '#E6AE2E'
-                                  : '#D9C3A2',
-                              background:
-                                m.capturedTokenIds.length > 0
-                                  ? '#FFF0EE'
-                                  : m.isGoal
-                                  ? '#FFF9E0'
-                                  : '#FFFDF8',
-                            }}
-                          >
-                            {m.isDeploy
-                              ? `🚀 ピン${m.tokenIndex + 1}を出撃`
-                              : m.isGoal
-                              ? `👑 ピン${m.tokenIndex + 1}ゴール！`
-                              : `🐾 ピン${m.tokenIndex + 1}をすすめる`}
-                            {m.capturedTokenIds.length > 0 ? ' 💥' : ''}
-                          </button>
-                        ))}
-                      </div>
-                    )}
                   </div>
                 </div>
                 </div>
