@@ -30,8 +30,39 @@ class CuteVoiceEngine {
   private ctx: AudioContext | null = null;
   private masterGain: GainNode | null = null;
   private noiseBuf: AudioBuffer | null = null;
+  private idleSuspendTimer: number | null = null;
+  private powerSaveMode = false;
   public muted = false;
   public volume = 1.0;
+
+  public setPowerSaveMode(enabled: boolean) {
+    this.powerSaveMode = enabled;
+    if (enabled) this.scheduleIdleSuspend();
+  }
+
+  /** Suspend Web Audio immediately when app goes to background or is muted to save battery */
+  public suspendNow() {
+    if (this.idleSuspendTimer !== null) {
+      window.clearTimeout(this.idleSuspendTimer);
+      this.idleSuspendTimer = null;
+    }
+    if (this.ctx && this.ctx.state === 'running') {
+      this.ctx.suspend().catch(() => {});
+    }
+  }
+
+  private scheduleIdleSuspend() {
+    if (this.idleSuspendTimer !== null) {
+      window.clearTimeout(this.idleSuspendTimer);
+    }
+    const delayMs = this.powerSaveMode ? 4000 : 8000;
+    this.idleSuspendTimer = window.setTimeout(() => {
+      this.idleSuspendTimer = null;
+      if (this.ctx && this.ctx.state === 'running') {
+        this.ctx.suspend().catch(() => {});
+      }
+    }, delayMs);
+  }
 
   /** Kept for compatibility (formant character voices are 100% real-time, zero network delay!) */
   public preloadCountVoices() {
@@ -104,6 +135,7 @@ class CuteVoiceEngine {
     const pair = this.ensureContext();
     if (!pair) return;
     const { ctx, out } = pair;
+    this.scheduleIdleSuspend();
     if (ctx.state === 'suspended') {
       ctx
         .resume()

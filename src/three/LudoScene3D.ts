@@ -303,6 +303,9 @@ export class LudoScene3D {
   private lobbyOrbit = true;
   private disposed = false;
   private lastThrowStyle = '';
+  private powerSaveMode = false;
+  private activeMotionUntilMs = 0;
+  private shadowDirty = true;
 
   // Fixed-board tabletop perspective-lean camera state:
   // `boardAzRad` ONLY changes when the user explicitly rotates the board (buttons or turntable drag).
@@ -349,11 +352,13 @@ export class LudoScene3D {
     this.camera = new THREE.PerspectiveCamera(44, w / h, 1.5, 95);
     this.camera.position.set(0, 13.4, 12.4);
 
-    this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+    this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'default' });
     this.renderer.setSize(w, h);
-    // Cap pixel ratio to 1.5 for silky-smooth 60fps even on integrated GPUs
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.5));
+    // Cap pixel ratio cleanly (dynamically lowered further when Power Save Mode is ON!)
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
     this.renderer.shadowMap.enabled = true;
+    this.renderer.shadowMap.autoUpdate = false;
+    this.renderer.shadowMap.needsUpdate = true;
     this.renderer.shadowMap.type = THREE.PCFShadowMap;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.08;
@@ -473,8 +478,25 @@ export class LudoScene3D {
     }
   }
 
+  public setPowerSaveMode(enabled: boolean) {
+    this.powerSaveMode = enabled;
+    const maxDpr = enabled ? 1.15 : 1.5;
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, maxDpr));
+    this.shadowDirty = true;
+    this.markActiveMotion(350);
+  }
+
+  private markActiveMotion(durationMs = 700) {
+    const until = performance.now() + durationMs;
+    if (until > this.activeMotionUntilMs) {
+      this.activeMotionUntilMs = until;
+    }
+  }
+
   public setDiceCount(rawCount: number, resetPositions = false) {
     if (this.dieObjs.length === 0) return;
+    this.shadowDirty = true;
+    this.markActiveMotion(500);
     const count = Math.max(1, Math.min(this.dieObjs.length, Math.floor(rawCount)));
     const scale = getDieScaleForCount(count);
     const offsets = getDiceClusterOffsets(count, 0.84);
@@ -578,6 +600,8 @@ export class LudoScene3D {
   public setLobbyMode(enabled: boolean) {
     const wasLobby = this.lobbyOrbit;
     this.lobbyOrbit = enabled;
+    this.shadowDirty = true;
+    this.markActiveMotion(900);
     if (!enabled && wasLobby) {
       // Start cleanly from directly above the board with board-locked `up`, then glide smoothly into active player's perspective!
       const { pos, up } = this.computeTargetCameraPose(
@@ -596,6 +620,7 @@ export class LudoScene3D {
   /** Manually rotate the wooden board by `deltaDeg` (e.g. +90 or -90 degrees) */
   public rotateBoardBy(deltaDeg: number) {
     this.targetBoardAzRad += THREE.MathUtils.degToRad(deltaDeg);
+    this.markActiveMotion(900);
   }
 
   /**
@@ -607,6 +632,7 @@ export class LudoScene3D {
     if (leanFacingDeg !== undefined) {
       this.viewLeanFacingDeg = leanFacingDeg;
     }
+    this.markActiveMotion(950);
   }
 
   public resetCamera(tiltDeg = 34) {
@@ -621,6 +647,7 @@ export class LudoScene3D {
     this.userZoomScale = 1.0;
     this.userPanUp = 0;
     this.userPanRight = 0;
+    this.markActiveMotion(750);
   }
 
   private setupLights() {
@@ -663,6 +690,8 @@ export class LudoScene3D {
   }
 
   private rebuildBoard(type: BoardType) {
+    this.shadowDirty = true;
+    this.markActiveMotion(500);
     if (this.boardGroup) {
       this.scene.remove(this.boardGroup);
       this.boardGroup.traverse((obj) => {
@@ -3596,6 +3625,7 @@ export class LudoScene3D {
 
   private bindEvents() {
     window.addEventListener('resize', this.handleResize);
+    document.addEventListener('visibilitychange', this.handleVisibilityChange);
     const el = this.renderer.domElement;
     el.addEventListener('pointermove', this.handlePointerMove);
     el.addEventListener('pointerdown', this.handlePointerDown);
@@ -3603,6 +3633,20 @@ export class LudoScene3D {
     el.addEventListener('pointercancel', this.handlePointerUp);
     el.addEventListener('wheel', this.handleWheel, { passive: false });
   }
+
+  private handleVisibilityChange = () => {
+    if (this.disposed) return;
+    if (document.hidden) {
+      cancelAnimationFrame(this.rafId);
+      this.rafId = 0;
+      this.lastFrameMs = 0;
+    } else if (this.rafId === 0) {
+      this.lastFrameMs = 0;
+      this.shadowDirty = true;
+      this.markActiveMotion(500);
+      this.rafId = requestAnimationFrame(this.animate);
+    }
+  };
 
   private handleResize = () => {
     if (this.disposed) return;
@@ -4170,14 +4214,52 @@ export class LudoScene3D {
       0.65,
       1.55
     );
+    this.markActiveMotion(500);
   };
 
   private animate = (nowMs = performance.now()) => {
     if (this.disposed) return;
+    if (document.hidden) {
+      this.rafId = 0;
+      return;
+    }
     this.rafId = requestAnimationFrame(this.animate);
-    const dt = this.lastFrameMs ? Math.min((nowMs - this.lastFrameMs) / 1000, 0.05) : 0.016;
+
+    const diceMoving =
+      this.isDiceAnimating ||
+      this.isHoldingDie ||
+      this.dieRimHops.some((h) => h.active) ||
+      this.dieKickAnimating.some(Boolean);
+    const isHighActivity =
+      diceMoving ||
+      this.anims.length > 0 ||
+      this.particles.length > 0 ||
+      this.isDraggingBoard ||
+      this.activePointers.size > 0 ||
+      this.boardShakeTime > 0 ||
+      this.pendingRimPinImpulses.length > 0 ||
+      nowMs < this.activeMotionUntilMs;
+
+    // Adaptive FPS throttling:
+    // - Full 60fps during active animations/swipes (capped at 60fps even on 120Hz displays!)
+    // - In Power Save Mode: drops smoothly to ~15fps while idle/waiting & ~12fps in lobby!
+    const minFrameMs = this.powerSaveMode
+      ? this.lobbyOrbit
+        ? 80
+        : isHighActivity
+        ? 16
+        : 64
+      : 16;
+    if (this.lastFrameMs && nowMs - this.lastFrameMs < minFrameMs - 1) {
+      return;
+    }
+
+    const dt = this.lastFrameMs ? Math.min((nowMs - this.lastFrameMs) / 1000, 0.08) : 0.016;
     this.lastFrameMs = nowMs;
     this.elapsed += dt;
+    if (diceMoving) {
+      this.shadowDirty = true;
+    }
 
     if (this.lobbyOrbit) {
       const angle = this.elapsed * 0.22;
@@ -4483,6 +4565,10 @@ export class LudoScene3D {
       }
     }
 
+    if (this.shadowDirty) {
+      this.renderer.shadowMap.needsUpdate = true;
+      this.shadowDirty = false;
+    }
     this.renderer.render(this.scene, this.camera);
   };
 
@@ -4490,6 +4576,7 @@ export class LudoScene3D {
     this.disposed = true;
     cancelAnimationFrame(this.rafId);
     window.removeEventListener('resize', this.handleResize);
+    document.removeEventListener('visibilitychange', this.handleVisibilityChange);
     const el = this.renderer.domElement;
     el.removeEventListener('pointermove', this.handlePointerMove);
     el.removeEventListener('pointerdown', this.handlePointerDown);

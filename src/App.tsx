@@ -49,7 +49,23 @@ type TurnPhase = 'waiting_roll' | 'rolling' | 'choosing_move' | 'animating';
 type SpeedMode = 'normal' | 'fast' | 'turbo';
 
 const TILT_STORAGE_KEY = 'animaludo_tilt_deg';
+const POWER_SAVE_STORAGE_KEY = 'animaludo_power_save_v1';
 const RANK_STAR_REWARDS = [3, 2, 1, 0] as const;
+
+function loadSavedPowerSave(): boolean {
+  try {
+    const raw = window.localStorage.getItem(POWER_SAVE_STORAGE_KEY);
+    if (raw === '1' || raw === 'true') return true;
+    if (raw === '0' || raw === 'false') return false;
+  } catch {
+    // ignore storage errors
+  }
+  // Default ON on touch smartphones & tablets for automatic battery protection!
+  if (typeof window !== 'undefined') {
+    return window.innerWidth <= 1020 || navigator.maxTouchPoints > 0;
+  }
+  return false;
+}
 const ROUND_PRESETS = [1, 3, 5, 7, 10] as const;
 const DICE_COUNT_OPTIONS = [1, 2, 3, 4] as const;
 const TILT_PRESETS: { deg: number; label: string }[] = [
@@ -201,6 +217,7 @@ export default function App() {
   const [autoMoveSingle, setAutoMoveSingle] = useState(true);
   const [speedMode, setSpeedMode] = useState<SpeedMode>('fast');
   const [muted, setMuted] = useState(false);
+  const [powerSaveMode, setPowerSaveMode] = useState<boolean>(() => loadSavedPowerSave());
   const [cameraTiltDeg, setCameraTiltDeg] = useState<number>(() => loadSavedTiltDeg());
   const [showAnglePopover, setShowAnglePopover] = useState(false);
   const [showHudMenu, setShowHudMenu] = useState<boolean>(() =>
@@ -326,17 +343,33 @@ export default function App() {
     }
   };
 
-  // Preload & unlock Web Audio on first user gesture
+  // Preload & unlock Web Audio on first user gesture + suspend cleanly in background!
   useEffect(() => {
     voiceEngine.preloadCountVoices();
     const unlock = () => voiceEngine.unlock();
+    const onVis = () => {
+      if (document.hidden) voiceEngine.suspendNow();
+    };
     window.addEventListener('pointerdown', unlock, { passive: true });
     window.addEventListener('keydown', unlock, { passive: true });
+    document.addEventListener('visibilitychange', onVis);
     return () => {
       window.removeEventListener('pointerdown', unlock);
       window.removeEventListener('keydown', unlock);
+      document.removeEventListener('visibilitychange', onVis);
     };
   }, []);
+
+  // Sync Power Save Mode across Three.js renderer, Web Audio engine, and localStorage
+  useEffect(() => {
+    sceneRef.current?.setPowerSaveMode(powerSaveMode);
+    voiceEngine.setPowerSaveMode(powerSaveMode);
+    try {
+      window.localStorage.setItem(POWER_SAVE_STORAGE_KEY, powerSaveMode ? '1' : '0');
+    } catch {
+      // ignore storage errors
+    }
+  }, [powerSaveMode]);
 
   // Mobile/Tablet Back-Button & Browser Back Guard ("ほんとうにおわっていい？")
   useEffect(() => {
@@ -462,6 +495,7 @@ export default function App() {
     if (!mountRef.current) return;
     const sc = new LudoScene3D(mountRef.current);
     sceneRef.current = sc;
+    sc.setPowerSaveMode(powerSaveMode);
     sc.setOnBoardRotateChange((deg) => setBoardRotationDeg(deg));
 
     sc.preloadAssets()
@@ -1432,7 +1466,9 @@ export default function App() {
     const next = !muted;
     setMuted(next);
     voiceEngine.muted = next;
-    if (!next) {
+    if (next) {
+      voiceEngine.suspendNow();
+    } else {
       voiceEngine.unlock();
       voiceEngine.playStepHop(4);
     }
@@ -1482,7 +1518,7 @@ export default function App() {
   };
 
   return (
-    <div className="app-viewport">
+    <div className={`app-viewport ${powerSaveMode ? 'power-save-mode' : ''}`}>
       {/* Fullscreen 3D Wooden Ludo Canvas (touchAction: none for crisp 1-finger orbit & 2-finger pinch zoom) */}
       <div ref={mountRef} style={{ width: '100%', height: '100%', touchAction: 'none' }} />
 
@@ -1742,6 +1778,14 @@ export default function App() {
                     title="動かせるピンが1つだけのときに自動で移動します"
                   >
                     1択自動: {autoMoveSingle ? 'ON' : 'OFF'}
+                  </button>
+                  <button
+                    onClick={() => setPowerSaveMode((v) => !v)}
+                    className={`pill-btn ${powerSaveMode ? 'active' : ''}`}
+                    style={{ padding: '4px 9px', borderRadius: 9, fontSize: 11, fontWeight: 800 }}
+                    title="待機時の描画FPS・影更新・ブラー合成を抑えてスマホやタブレットの電池消費を大幅に減らします"
+                  >
+                    🔋 省電力モード: {powerSaveMode ? 'ON' : 'OFF'}
                   </button>
                   <button
                     onClick={() => sceneRef.current?.resetBoardPosition()}
