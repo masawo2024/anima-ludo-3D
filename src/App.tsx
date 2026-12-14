@@ -375,6 +375,7 @@ export default function App() {
       }
       if (exitGuardPushedRef.current) {
         exitGuardPushedRef.current = false;
+        showExitConfirmRef.current = true;
         setExitFallbackHint(false);
         setShowExitConfirm(true);
         voiceEngine.playStepHop(2);
@@ -419,25 +420,30 @@ export default function App() {
     // Disarm all guards BEFORE navigating so beforeunload / popstate never intercept exit
     allowRealExitRef.current = true;
     exitGuardPushedRef.current = false;
+    showExitConfirmRef.current = false;
     setShowExitConfirm(false);
 
-    // 1. Try synchronous window.close() INSIDE the user click gesture (works immediately on standalone PWAs!)
-    try {
-      window.close();
-    } catch {
-      // Ignore if browser disallows window.close()
-    }
+    const isStandalone =
+      window.matchMedia('(display-mode: standalone)').matches ||
+      (window.navigator as Navigator & { standalone?: boolean }).standalone === true;
 
-    // 2. Navigate back immediately past any remaining guard entry so previous page opens in 1 tap!
     const st = window.history.state as Record<string, unknown> | null;
-    if (st?.animaludoExitGuard) {
-      window.history.go(-2);
+    const stepsBack = st?.animaludoExitGuard ? -2 : -1;
+
+    if (isStandalone) {
+      // Installed PWA: try synchronous window.close() inside the user click gesture first!
+      try {
+        window.close();
+      } catch {
+        // Ignore if browser disallows window.close()
+      }
+      window.history.go(stepsBack);
     } else {
-      window.history.back();
+      // Regular browser tab: navigate straight back to the previous page in 1 tap!
+      window.history.go(stepsBack);
     }
 
-    // 3. If browser refused both (only happens when opened in a brand-new tab with no prior history):
-    //    try about:blank or show a brief hint while keeping the back guard completely disarmed!
+    // Fallback if opened directly in a fresh browser tab with zero prior history (browser forbids JS tab-close)
     setTimeout(() => {
       if (document.visibilityState === 'visible') {
         try {
@@ -447,7 +453,7 @@ export default function App() {
         }
         setExitFallbackHint(true);
       }
-    }, 280);
+    }, 320);
   };
 
   // Initialize Three.js 3D scene and load Blender GLB models
