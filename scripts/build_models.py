@@ -474,14 +474,14 @@ def build_character(char_id, mats):
             )
             parts += [iris, pupil, hi, ch]
 
-        # Delicate white kitten whiskers!
+        # Crisp, clearly visible cute dark kitten whiskers (3 per cheek)!
         for sgn in (-1, 1):
-            for wi, (dz, ang) in enumerate(((0.015, 0.12), (-0.032, -0.10))):
+            for wi, (dz, ang) in enumerate(((0.026, 0.16), (-0.006, 0.01), (-0.038, -0.14))):
                 wh = add_cylinder(
-                    f"cat_whisker_{sgn}_{wi}", 0.0085, 0.155,
-                    (sgn * 0.355, -0.255, 0.955 + dz),
-                    rot=(0, math.radians(90) + sgn * ang, sgn * math.radians(16)),
-                    mat=fur_white, verts=10
+                    f"cat_whisker_{sgn}_{wi}", 0.0105, 0.175,
+                    (sgn * 0.345, -0.265, 0.962 + dz),
+                    rot=(0, math.radians(90) + sgn * ang, sgn * math.radians(18)),
+                    mat=dark, verts=12
                 )
                 parts.append(wh)
 
@@ -676,29 +676,30 @@ def build_character(char_id, mats):
             parts.append(ear)
 
         # Signature tilted oval eye patches + gentle dark vertical-oval eyes + soft circular peach cheeks!
+        # Eye patch & dark eye sit cleanly IN FRONT of the peach cheek so pink NEVER overlaps the eye!
         for side, sgn in (("L", -1), ("R", 1)):
             # Tilted oval eye patch: top leans inward toward nose bridge, bottom leans outward toward cheek!
             patch = add_sphere(
                 f"panda_patch_{side}", 0.114,
-                (sgn * 0.168, -0.312, 1.045),
-                scale=(0.82, 0.36, 1.16),
+                (sgn * 0.165, -0.324, 1.050),
+                scale=(0.82, 0.38, 1.15),
                 rot=(math.radians(6), -sgn * math.radians(32), sgn * math.radians(16)),
                 mat=brown, segs=26, rings=18
             )
             # Calm, cozy vertical-oval dark eye nestled slightly inward inside the patch (no harsh white dots!)
             eye = add_sphere(
                 f"panda_eye_{side}", 0.053,
-                (sgn * 0.146, -0.344, 1.052),
+                (sgn * 0.145, -0.356, 1.057),
                 scale=(0.66, 0.45, 1.12),
                 rot=(0, -sgn * math.radians(10), sgn * math.radians(14)),
                 mat=eye_dark, segs=22, rings=14
             )
-            # Soft circular pastel-peach blush cheek right below the outer eye patch
+            # Soft circular pastel-peach blush cheek tucked cleanly BELOW & BEHIND the eye patch!
             ch = add_sphere(
-                f"panda_cheek_{side}", 0.072,
-                (sgn * 0.258, -0.286, 0.948),
-                scale=(1.02, 0.36, 0.92),
-                rot=(0, 0, sgn * math.radians(36)),
+                f"panda_cheek_{side}", 0.064,
+                (sgn * 0.256, -0.264, 0.928),
+                scale=(1.02, 0.24, 0.88),
+                rot=(0, 0, sgn * math.radians(38)),
                 mat=peach_cheek, segs=18, rings=12
             )
             parts += [patch, eye, ch]
@@ -1498,6 +1499,74 @@ def main():
         "seal_spot": make_mat("SealSpot", "#4B515C", roughness=0.38, coat=0.14),
         "seal_scarf": make_mat("SealScarf", "#5EC2E6", roughness=0.34, coat=0.22),
     }
+
+    if os.environ.get("ONLY_CAT_PANDA") == "1":
+        cat_obj = build_character("cat", mats)
+        export_glb(cat_obj, os.path.join(MODELS_DIR, "cat.glb"))
+        print(f"Exported cat.glb ({len(cat_obj.data.polygons)} polys)")
+        panda_obj = build_character("panda", mats)
+        export_glb(panda_obj, os.path.join(MODELS_DIR, "panda.glb"))
+        print(f"Exported panda.glb ({len(panda_obj.data.polygons)} polys)")
+        die_obj = build_wooden_die(mats)
+
+        # Render fast side-by-side close-up of Matarou (whiskers!) & Panda (clean eye/cheek!)
+        scene = bpy.context.scene
+        scene.render.engine = "CYCLES"
+        scene.cycles.device = "CPU"
+        scene.cycles.samples = 20
+        scene.cycles.use_denoising = True
+        scene.render.resolution_x = 720
+        scene.render.resolution_y = 420
+        scene.render.filepath = os.path.join(BLENDER_DIR, "cat_panda_preview.png")
+        world = bpy.data.worlds.new("PreviewWorld")
+        scene.world = world
+        world.use_nodes = True
+        bg = next(n for n in world.node_tree.nodes if n.type == "BACKGROUND")
+        bg.inputs["Color"].default_value = hex_to_rgba("#F7EFE2")
+        bg.inputs["Strength"].default_value = 0.95
+        bpy.ops.object.light_add(type="AREA", location=(-2.0, -3.8, 3.8))
+        key = bpy.context.active_object
+        key.data.energy = 360
+        key.data.size = 3.2
+        key.rotation_euler = (math.radians(52), 0, math.radians(-26))
+        cat_obj.location = (-0.65, 0, 0)
+        cat_obj.rotation_euler = (0, 0, math.radians(10))
+        panda_obj.location = (0.65, 0, 0)
+        panda_obj.rotation_euler = (0, 0, math.radians(-10))
+        die_obj.hide_render = True
+        bpy.ops.object.camera_add(location=(0.0, -3.25, 1.18))
+        cam = bpy.context.active_object
+        cam.data.lens = 46
+        cam.rotation_euler = (Vector((0, 0, 0.95)) - cam.location).to_track_quat("-Z", "Y").to_euler()
+        scene.camera = cam
+        bpy.ops.render.render(write_still=True)
+        print("Rendered cat_panda_preview.png")
+
+        # Refresh PWA icons with Matarou's new cute whiskers!
+        icons_dir = os.path.join(PROJECT_DIR, "public", "icons")
+        os.makedirs(icons_dir, exist_ok=True)
+        panda_obj.hide_render = True
+        die_obj.hide_render = False
+        cat_obj.location = (-0.28, 0.0, 0.0)
+        cat_obj.rotation_euler = (0, 0, math.radians(16))
+        die_obj.location = (0.56, -0.18, 0.42)
+        die_obj.scale = (0.78, 0.78, 0.78)
+        die_obj.rotation_euler = (math.radians(16), math.radians(-14), math.radians(-28))
+        for fname, res, cam_dist in (
+            ("icon-512.png", 512, 3.35),
+            ("icon-192.png", 192, 3.35),
+            ("apple-touch-icon.png", 180, 3.35),
+            ("icon-maskable-512.png", 512, 4.15),
+        ):
+            scene.render.resolution_x = res
+            scene.render.resolution_y = res
+            cam.location = (0.08, -cam_dist, 1.48)
+            cam.data.lens = 46
+            cam.rotation_euler = (Vector((0.08, 0.0, 0.76)) - cam.location).to_track_quat("-Z", "Y").to_euler()
+            scene.render.filepath = os.path.join(icons_dir, fname)
+            bpy.ops.render.render(write_still=True)
+            print(f"Updated PWA icon {fname} ({res}x{res})")
+        return
 
     if os.environ.get("ONLY_PANDA") == "1":
         obj = build_character("panda", mats)

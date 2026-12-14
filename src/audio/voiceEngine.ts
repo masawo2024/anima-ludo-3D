@@ -645,6 +645,36 @@ class CuteVoiceEngine {
     this.playWoodBoardKnock(0, strength, pitch);
   }
 
+  /** Cute disappointed descending "wah-wah-waaah" ("てれれ〜ん…") when a player rolls but has no legal moves! */
+  public playNoMoveSad(charId?: CharacterId) {
+    // Classic playful cartoon descending chromatic sigh (E5 -> Eb5 -> D5 -> drooping C5)
+    this.playTone(587.33, 0.00, 0.14, 'triangle', 0.17, 570);
+    this.playTone(554.37, 0.15, 0.14, 'triangle', 0.17, 538);
+    this.playTone(523.25, 0.30, 0.15, 'triangle', 0.18, 505);
+    this.playTone(466.16, 0.46, 0.42, 'triangle', 0.19, 392);
+    // Warm soft sub-harmonic cushion
+    this.playTone(233.08, 0.46, 0.40, 'sine', 0.10, 196);
+    if (charId) {
+      const baseMap: Record<CharacterId, number> = {
+        dog: 500, cat: 640, rabbit: 820, frog: 420,
+        ghost: 600, bear: 340, chick: 900, panda: 470,
+        sheep: 580, monkey: 710, mouse: 960, eel: 510,
+        squid: 590, calico: 680, chihuahua: 880, seal: 740,
+      };
+      const b = baseMap[charId];
+      this.playFormant({
+        delay: 0.14,
+        dur: 0.30,
+        fStart: b * 0.98,
+        fMid: b * 0.86,
+        fEnd: b * 0.72,
+        vStart: 'o',
+        vEnd: 'u',
+        vol: 0.38,
+      });
+    }
+  }
+
   /** Bright, crisp metallic hand-bell ("chin! chin! chin!") rung `count` times (2..4) when a group forms/grows! */
   public playGroupBell(count: number) {
     const rings = Math.max(1, Math.min(4, Math.floor(count)));

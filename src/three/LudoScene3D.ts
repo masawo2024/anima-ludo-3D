@@ -1254,6 +1254,8 @@ export class LudoScene3D {
       const root = new THREE.Group();
       const model = tmpl.clone(true);
       model.scale.setScalar(PIN_SCALE);
+      // Use 'YXZ' so local forward hop pitch (rotation.x) always leans straight along heading (rotation.y)!
+      model.rotation.order = 'YXZ';
 
       // Tint the Blender 'PlayerColorRing' material to match this board's team color for this seat!
       const teamColor = new THREE.Color(spec.teamColors[tok.seatIndex].hex);
@@ -1521,6 +1523,7 @@ export class LudoScene3D {
         }
       }
     }
+    this.groupLinksGroup.visible = true;
   }
 
   /**
@@ -1608,6 +1611,91 @@ export class LudoScene3D {
     });
   }
 
+  private drawTriangularPennantCanvas(
+    rank: number,
+    teamHex: string,
+    pointRight: boolean
+  ): THREE.CanvasTexture {
+    const cw = 320;
+    const ch = 224;
+    const canvas = document.createElement('canvas');
+    canvas.width = cw;
+    canvas.height = ch;
+    const ctx = canvas.getContext('2d')!;
+    ctx.clearRect(0, 0, cw, ch);
+
+    const themes: Record<number, { bgTop: string; bgBot: string; border: string; text: string; badge?: string }> = {
+      1: { bgTop: '#FFF3A8', bgBot: '#F59F00', border: '#A16207', text: '#5C3000', badge: '👑' },
+      2: { bgTop: '#FFFFFF', bgBot: '#CBD5E1', border: '#475569', text: '#1E293B' },
+      3: { bgTop: '#FFE4C4', bgBot: '#D97706', border: '#7C2D12', text: '#451A03' },
+      4: { bgTop: '#FFFDF8', bgBot: '#F3E5D0', border: teamHex, text: '#3E2A1B' },
+    };
+    const th = themes[rank] ?? themes[4];
+
+    // Define crisp triangular pennant path (pole edge on left when pointRight=true, on right when pointRight=false)
+    const pad = 10;
+    const poleX = pointRight ? pad : cw - pad;
+    const tipX = pointRight ? cw - pad : pad;
+    const traceTriangle = () => {
+      ctx.beginPath();
+      ctx.moveTo(poleX, pad);
+      ctx.lineTo(tipX, ch * 0.5);
+      ctx.lineTo(poleX, ch - pad);
+      ctx.closePath();
+    };
+
+    // Clip to triangle and fill rich vertical gradient + team-color stripe along the pole edge
+    ctx.save();
+    traceTriangle();
+    ctx.clip();
+
+    const grad = ctx.createLinearGradient(0, 0, 0, ch);
+    grad.addColorStop(0, th.bgTop);
+    grad.addColorStop(1, th.bgBot);
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, cw, ch);
+
+    ctx.fillStyle = teamHex;
+    if (pointRight) {
+      ctx.fillRect(pad, 0, 26, ch);
+    } else {
+      ctx.fillRect(cw - pad - 26, 0, 26, ch);
+    }
+    ctx.restore();
+
+    // Crisp outer border tracing all 3 edges of the triangular pennant!
+    traceTriangle();
+    ctx.strokeStyle = th.border;
+    ctx.lineWidth = 14;
+    ctx.lineJoin = 'round';
+    ctx.stroke();
+
+    // Center the rank digit nicely inside the wide part of the triangle (always reads left-to-right!)
+    const textCenterX = pointRight ? cw * 0.38 : cw * 0.62;
+    if (th.badge) {
+      ctx.font = 'bold 40px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(th.badge, textCenterX, ch * 0.30);
+    }
+
+    ctx.font = "900 102px 'M PLUS Rounded 1c', 'Hiragino Maru Gothic ProN', sans-serif";
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.lineWidth = 10;
+    ctx.strokeStyle = '#FFFDF8';
+    ctx.lineJoin = 'round';
+    const numY = th.badge ? ch * 0.64 : ch * 0.52;
+    ctx.strokeText(String(rank), textCenterX, numY);
+    ctx.fillStyle = th.text;
+    ctx.fillText(String(rank), textCenterX, numY);
+
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.anisotropy = 4;
+    return tex;
+  }
+
   private createRankFlagVisual(
     rank: number,
     teamHex: string
@@ -1631,79 +1719,34 @@ export class LudoScene3D {
     finial.position.y = 2.02;
     group.add(finial);
 
-    // Draw crisp high-res rank pennant canvas (1=Gold+Crown, 2=Silver, 3=Bronze, 4=Team Cream)
-    const cw = 256;
-    const ch = 192;
-    const canvas = document.createElement('canvas');
-    canvas.width = cw;
-    canvas.height = ch;
-    const ctx = canvas.getContext('2d')!;
-
-    const themes: Record<number, { bgTop: string; bgBot: string; border: string; text: string; badge?: string }> = {
-      1: { bgTop: '#FFF3A8', bgBot: '#F59F00', border: '#A16207', text: '#5C3000', badge: '👑' },
-      2: { bgTop: '#FFFFFF', bgBot: '#CBD5E1', border: '#475569', text: '#1E293B' },
-      3: { bgTop: '#FFE4C4', bgBot: '#D97706', border: '#7C2D12', text: '#451A03' },
-      4: { bgTop: '#FFFDF8', bgBot: '#F3E5D0', border: teamHex, text: '#3E2A1B' },
-    };
-    const th = themes[rank] ?? themes[4];
-
-    const grad = ctx.createLinearGradient(0, 0, 0, ch);
-    grad.addColorStop(0, th.bgTop);
-    grad.addColorStop(1, th.bgBot);
-    ctx.fillStyle = grad;
-    ctx.fillRect(0, 0, cw, ch);
-
-    // Crisp outer border & inner accent ribbon
-    ctx.strokeStyle = th.border;
-    ctx.lineWidth = 14;
-    ctx.strokeRect(7, 7, cw - 14, ch - 14);
-
-    // Subtle left team-color stripe beside flagpole
-    ctx.fillStyle = teamHex;
-    ctx.fillRect(14, 14, 22, ch - 28);
-
-    // Crown icon for 1st place
-    if (th.badge) {
-      ctx.font = 'bold 42px sans-serif';
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.fillText(th.badge, cw * 0.56, 44);
-    }
-
-    // Giant unmistakable rank digit ("1", "2", "3", "4")
-    ctx.font = "900 108px 'M PLUS Rounded 1c', 'Hiragino Maru Gothic ProN', sans-serif";
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.lineWidth = 10;
-    ctx.strokeStyle = '#FFFDF8';
-    ctx.lineJoin = 'round';
-    const numY = th.badge ? 124 : 102;
-    ctx.strokeText(String(rank), cw * 0.56, numY);
-    ctx.fillStyle = th.text;
-    ctx.fillText(String(rank), cw * 0.56, numY);
-
-    const tex = new THREE.CanvasTexture(canvas);
-    tex.colorSpace = THREE.SRGBColorSpace;
-    tex.anisotropy = 4;
-
     const pivot = new THREE.Group();
     pivot.position.set(0.02, 1.62, 0);
 
-    // Two back-to-back planes so the rank digit reads left-to-right (never mirrored!) from both sides!
-    const flagW = 0.94;
-    const flagH = 0.70;
-    const clothMat = new THREE.MeshStandardMaterial({
-      map: tex,
+    // Crisp double-sided TRIANGULAR pennant (front points +X, back points +X when rotated PI, digit reads L->R both sides!)
+    const flagW = 1.18;
+    const flagH = 0.82;
+    const frontTex = this.drawTriangularPennantCanvas(rank, teamHex, true);
+    const backTex = this.drawTriangularPennantCanvas(rank, teamHex, false);
+
+    const frontMat = new THREE.MeshStandardMaterial({
+      map: frontTex,
+      transparent: true,
+      alphaTest: 0.15,
       roughness: 0.42,
       metalness: 0.06,
     });
-    const frontGeo = new THREE.PlaneGeometry(flagW, flagH);
-    const frontMesh = new THREE.Mesh(frontGeo, clothMat);
+    const frontMesh = new THREE.Mesh(new THREE.PlaneGeometry(flagW, flagH), frontMat);
     frontMesh.position.set(flagW * 0.5, 0, 0.012);
     pivot.add(frontMesh);
 
-    const backGeo = new THREE.PlaneGeometry(flagW, flagH);
-    const backMesh = new THREE.Mesh(backGeo, clothMat.clone());
+    const backMat = new THREE.MeshStandardMaterial({
+      map: backTex,
+      transparent: true,
+      alphaTest: 0.15,
+      roughness: 0.42,
+      metalness: 0.06,
+    });
+    const backMesh = new THREE.Mesh(new THREE.PlaneGeometry(flagW, flagH), backMat);
     backMesh.rotation.y = Math.PI;
     backMesh.position.set(flagW * 0.5, 0, -0.012);
     pivot.add(backMesh);
@@ -2990,23 +3033,25 @@ export class LudoScene3D {
         die.position.y = restY;
         die.quaternion.copy(lockedQ);
 
-        // Smooth chain-nudge (also without rotation!) if this sliding die touches the other die
-        const otherIdx = 1 - dIdx;
-        const other = this.dieObjs[otherIdx];
-        if (other && other.visible && !this.dieKickAnimating[otherIdx] && t > 0.1) {
-          const dist = Math.hypot(die.position.x - other.position.x, die.position.z - other.position.z);
-          if (dist < DIE_DIE_MIN_DIST) {
-            this.nudgeDieOutOfWay(
-              otherIdx,
-              die.position,
-              other.position.x - die.position.x,
-              other.position.z - die.position.z,
-              speedMult,
-              avoidCells,
-              onNudge,
-              carrierPin,
-              onLift
-            );
+        // Smooth chain-nudge (also without rotation!) if this sliding die touches any other visible die
+        for (let otherIdx = 0; otherIdx < this.dieObjs.length; otherIdx++) {
+          if (otherIdx === dIdx) continue;
+          const other = this.dieObjs[otherIdx];
+          if (other && other.visible && !this.dieKickAnimating[otherIdx] && t > 0.1) {
+            const dist = Math.hypot(die.position.x - other.position.x, die.position.z - other.position.z);
+            if (dist < DIE_DIE_MIN_DIST) {
+              this.nudgeDieOutOfWay(
+                otherIdx,
+                die.position,
+                other.position.x - die.position.x,
+                other.position.z - die.position.z,
+                speedMult,
+                avoidCells,
+                onNudge,
+                carrierPin,
+                onLift
+              );
+            }
           }
         }
 
@@ -3131,6 +3176,17 @@ export class LudoScene3D {
       let landFired = false;
       let captureImpactFired = false;
       let hitStopRemain = 0;
+      let lastMoveYaw = tv.model.rotation.y;
+
+      // Immediately face the first destination waypoint before taking off!
+      if (waypoints.length >= 2) {
+        const initDx = waypoints[1].x - waypoints[0].x;
+        const initDz = waypoints[1].z - waypoints[0].z;
+        if (Math.hypot(initDx, initDz) > 0.04) {
+          lastMoveYaw = Math.atan2(initDx, initDz);
+          tv.model.rotation.y = lastMoveYaw;
+        }
+      }
 
       this.anims.push({
         update: (dt) => {
@@ -3147,8 +3203,13 @@ export class LudoScene3D {
           const dx = toPos.x - fromPos.x;
           const dz = toPos.z - fromPos.z;
           const stepDist = Math.hypot(dx, dz);
-          if (stepDist > 0.05) {
-            tv.model.rotation.y = Math.atan2(dx, dz);
+          if (stepDist > 0.04) {
+            const desiredYaw = Math.atan2(dx, dz);
+            lastMoveYaw = desiredYaw;
+            let diff = desiredYaw - tv.model.rotation.y;
+            while (diff > Math.PI) diff -= Math.PI * 2;
+            while (diff < -Math.PI) diff += Math.PI * 2;
+            tv.model.rotation.y += diff * Math.min(1, dt * 26);
           }
 
           const isFinalCaptureStep = stepIdx === pathProgresses.length - 1 && captureTargetIds.length > 0;
@@ -3188,7 +3249,8 @@ export class LudoScene3D {
                 return false;
               }
             } else {
-              tv.model.rotation.x *= Math.max(0, 1 - dt * 14);
+              // Subtle joyful forward lean into the direction of travel during each hop!
+              tv.model.rotation.x = Math.sin(p * Math.PI) * 0.16;
             }
 
             // Check if any wooden die is blocking this step's path or landing cell -> gently slide aside (or lift if boxed in!)
@@ -3281,7 +3343,8 @@ export class LudoScene3D {
               tv.dodgeJumpY = 0;
               tv.dodgeJumpVel = 0;
               tv.root.position.copy(dest);
-              tv.model.rotation.set(0, tv.facingYaw, 0);
+              // Keep facing the travel heading on landing (animate() smoothly turns back to seat facing once settled!)
+              tv.model.rotation.set(0, lastMoveYaw, 0);
               tv.model.scale.setScalar(PIN_SCALE);
               resolve();
               return true;
@@ -3355,7 +3418,7 @@ export class LudoScene3D {
     });
 
     await Promise.all(jobs);
-    this.groupLinksGroup.visible = true;
+    // Keep groupLinksGroup hidden until layoutTokens(nextTokens) rebuilds the markers at the NEW squares!
   }
 
   /**
@@ -4300,7 +4363,7 @@ export class LudoScene3D {
         let yawDiff = tv.facingYaw - tv.model.rotation.y;
         while (yawDiff > Math.PI) yawDiff -= Math.PI * 2;
         while (yawDiff < -Math.PI) yawDiff += Math.PI * 2;
-        tv.model.rotation.y += yawDiff * Math.min(1, dt * 10);
+        tv.model.rotation.y += yawDiff * Math.min(1, dt * 5.2);
 
         // Cute damped recoil wobble when a pin deflects a die (or subtle dodge lean!)
         if (tv.hitWobble > 0) {

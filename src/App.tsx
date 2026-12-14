@@ -1098,8 +1098,9 @@ export default function App() {
 
     if (moves.length === 0) {
       const sum = rolledValues.reduce((a, b) => a + b, 0);
+      voiceEngine.playNoMoveSad(p.characterId);
       sayLine(seat, `${sum}が出たけど、動かせるピンがないよ〜`);
-      await sleep(Math.round(580 / mult));
+      await sleep(Math.round(680 / mult));
       if (sid !== sessionIdRef.current) return;
       advanceTurn(false);
       return;
@@ -2451,7 +2452,6 @@ export default function App() {
               const tc = teamColors[p.seatIndex];
               const ch = getCharacter(p.characterId);
               const isTurn = screen === 'playing' && currentSeat === p.seatIndex;
-              const rankIdx = rankings.indexOf(p.seatIndex);
               const stars = seatStars[p.seatIndex] ?? 0;
               const bigStars = Math.floor(stars / 5);
               const smallStars = stars % 5;
@@ -2515,20 +2515,6 @@ export default function App() {
                         <span style={{ color: '#8A6F56', display: 'inline-flex', alignItems: 'center' }}>
                           {p.type === 'human' ? <User size={11} /> : <Bot size={11} />}
                         </span>
-                        {rankIdx >= 0 && (
-                          <span
-                            style={{
-                              fontSize: 10,
-                              padding: '1px 6px',
-                              borderRadius: 999,
-                              background: '#FFD84D',
-                              color: '#5C3B00',
-                              fontWeight: 900,
-                            }}
-                          >
-                            {rankIdx + 1}位!
-                          </span>
-                        )}
                       </div>
                       {/* Earned ★ Stars (replaces goal-pin count! 5★ = 1 big gleaming ★) */}
                       <div
