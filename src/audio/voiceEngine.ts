@@ -645,6 +645,28 @@ class CuteVoiceEngine {
     this.playWoodBoardKnock(0, strength, pitch);
   }
 
+  /** Bright, crisp metallic hand-bell ("chin! chin! chin!") rung `count` times (2..4) when a group forms/grows! */
+  public playGroupBell(count: number) {
+    const rings = Math.max(1, Math.min(4, Math.floor(count)));
+    const spacing = 0.175;
+    for (let i = 0; i < rings; i++) {
+      const t = i * spacing;
+      // Gently lift pitch slightly on the final ring for extra cute musical polish!
+      const isLast = i === rings - 1;
+      const baseFreq = isLast ? 1318.51 : 1174.66; // E6 finale, D6 leading chimes
+      const ringDur = isLast ? 0.52 : 0.28;
+
+      // Crisp metallic striker clink
+      this.playConsonantPuff(t, 5200, 0.014, 0.24);
+      // Fundamental bright bell tone
+      this.playTone(baseFreq, t, ringDur, 'sine', 0.25);
+      // Rich metallic bell partials (octave + classic 2.756x bell overtone + sparkle shimmer)
+      this.playTone(baseFreq * 2.0, t, ringDur * 0.68, 'sine', 0.13);
+      this.playTone(baseFreq * 2.756, t, ringDur * 0.42, 'sine', 0.085);
+      this.playTone(baseFreq * 4.07, t, ringDur * 0.24, 'triangle', 0.045);
+    }
+  }
+
   /** Bright, snappy short fanfare when a single pin reaches the goal! */
   public playPinGoalFanfare() {
     // Cheerful ascending C-major triad fanfare + sparkling finish bell

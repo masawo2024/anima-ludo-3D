@@ -511,6 +511,12 @@ export default function App() {
     sceneRef.current?.setDiceCount(turnDiceInfo.count, false);
   }, [assetsLoaded, screen, phase, turnDiceInfo.count]);
 
+  // Keep 3D waving rank flags synced on the lead finished pin of any 4-pin completed team!
+  useEffect(() => {
+    if (!assetsLoaded) return;
+    sceneRef.current?.syncRankFlags(tokens, rankings);
+  }, [assetsLoaded, tokens, rankings, screen]);
+
   // Persist user's preferred overhead tilt angle
   useEffect(() => {
     try {
@@ -774,10 +780,11 @@ export default function App() {
       setStepCount(null);
 
       // 2. Apply state update (handle both solo & group member moves; pack goal slots; reset captured pins to -1)
+      const prevTokens = tokensRef.current;
       const memberMoveMap = new Map(
         (move.groupMemberMoves ?? []).map((mm) => [mm.tokenId, mm])
       );
-      let nextTokens = tokensRef.current.map((t) => {
+      let nextTokens = prevTokens.map((t) => {
         const gmm = memberMoveMap.get(t.id);
         if (gmm) {
           return {
@@ -811,6 +818,43 @@ export default function App() {
       );
       setTokens(nextTokens);
       tokensRef.current = nextTokens;
+
+      // Detect newly formed or grown group in Group Move Mode -> ring bell N times (N = group member count)!
+      if (optionalRulesRef.current.groupMoveMode) {
+        const prevGroupSizes = new Map<string, number>();
+        for (const pt of prevTokens) {
+          if (pt.seatIndex === move.seatIndex && !pt.finished && pt.groupId) {
+            prevGroupSizes.set(pt.groupId, (prevGroupSizes.get(pt.groupId) ?? 0) + 1);
+          }
+        }
+        const nextByGroup = new Map<string, TokenState[]>();
+        for (const nt of nextTokens) {
+          if (nt.seatIndex === move.seatIndex && !nt.finished && nt.groupId) {
+            const arr = nextByGroup.get(nt.groupId) ?? [];
+            arr.push(nt);
+            nextByGroup.set(nt.groupId, arr);
+          }
+        }
+        let formedGroupSize = 0;
+        for (const members of nextByGroup.values()) {
+          if (members.length < 2) continue;
+          let maxPrevSizeForMembers = 0;
+          for (const m of members) {
+            const prevTok = prevTokens.find((pt) => pt.id === m.id);
+            const prevSz = prevTok?.groupId ? (prevGroupSizes.get(prevTok.groupId) ?? 0) : 0;
+            if (prevSz > maxPrevSizeForMembers) maxPrevSizeForMembers = prevSz;
+          }
+          if (members.length > maxPrevSizeForMembers && members.length > formedGroupSize) {
+            formedGroupSize = members.length;
+          }
+        }
+        if (formedGroupSize >= 2) {
+          voiceEngine.playGroupBell(formedGroupSize);
+          if (!move.isGoal && move.capturedTokenIds.length === 0) {
+            sayLine(mover.seatIndex, `🔔 ${formedGroupSize}人グループけっせい！`);
+          }
+        }
+      }
 
       // 3. Wait for all launched physical collision knockback flights (plus any unlaunched fallback) to finish landing at home!
       if (move.capturedTokenIds.length > 0) {
@@ -852,6 +896,9 @@ export default function App() {
 
           // Award placement ★ stars immediately (1st: +3★, 2nd: +2★, 3rd: +1★)!
           const earnedStars = awardRankStars(move.seatIndex, rankIdx);
+
+          // Immediately pop a waving 3D rank flag onto the lead finished pin of this 4-pin team!
+          sc.syncRankFlags(nextTokens, updatedRankings);
 
           // Grand 4-pin victory fanfare + 3D confetti fountain + breaking Kusudama & fluttering confetti!
           voiceEngine.playGrandWinFanfare();

@@ -115,6 +115,9 @@ interface TokenVisual {
   hitDirX: number;
   hitDirZ: number;
   reactCooldown: number;
+  rankFlagGroup?: THREE.Group;
+  rankFlagPivot?: THREE.Group;
+  rankFlagRank?: number;
 }
 
 /** Soft radial gradient drop-shadow texture so 16 pins cast crisp shadows at 1/35th the GPU cost */
@@ -1518,6 +1521,195 @@ export class LudoScene3D {
         }
       }
     }
+  }
+
+  /**
+   * Attach a waving 3D Rank Number Flag (1, 2, 3, 4) to the lead finished pin (deepest goal slot)
+   * of every team whose 4 pins have all reached Goal!
+   */
+  public syncRankFlags(tokens: TokenState[], rankings: number[]) {
+    const spec = getBoardSpec(this.boardType);
+
+    // Determine which lead tokenId should hold which rank flag (1-based)
+    const desiredFlags = new Map<string, { rank: number; teamHex: string }>();
+    rankings.forEach((seatIdx, rIdx) => {
+      const seatFinished = tokens.filter((t) => t.seatIndex === seatIdx && t.finished);
+      if (seatFinished.length < 4) return;
+      // Lead finished pin = deepest goal slot (highest progress, i.e., goalZoneMax)
+      seatFinished.sort((a, b) => (b.progress !== a.progress ? b.progress - a.progress : a.tokenIndex - b.tokenIndex));
+      const lead = seatFinished[0];
+      if (lead) {
+        desiredFlags.set(lead.id, {
+          rank: rIdx + 1,
+          teamHex: spec.teamColors[seatIdx]?.hex ?? '#E85555',
+        });
+      }
+    });
+
+    for (const tv of this.tokenVisuals.values()) {
+      const want = desiredFlags.get(tv.tokenId);
+      if (!want) {
+        if (tv.rankFlagGroup) {
+          tv.model.remove(tv.rankFlagGroup);
+          this.disposeFlagGroup(tv.rankFlagGroup);
+          tv.rankFlagGroup = undefined;
+          tv.rankFlagPivot = undefined;
+          tv.rankFlagRank = undefined;
+        }
+        continue;
+      }
+
+      if (tv.rankFlagGroup && tv.rankFlagRank === want.rank) {
+        continue; // Already holding the exact right rank flag!
+      }
+
+      if (tv.rankFlagGroup) {
+        tv.model.remove(tv.rankFlagGroup);
+        this.disposeFlagGroup(tv.rankFlagGroup);
+      }
+
+      const { group, pivot } = this.createRankFlagVisual(want.rank, want.teamHex);
+      tv.model.add(group);
+      tv.rankFlagGroup = group;
+      tv.rankFlagPivot = pivot;
+      tv.rankFlagRank = want.rank;
+
+      // Bouncy triumphant pop-in animation when the flag appears!
+      group.scale.setScalar(0.05);
+      let elapsed = 0;
+      const popDur = 0.42;
+      this.anims.push({
+        update: (dt) => {
+          if (tv.rankFlagGroup !== group) return true;
+          elapsed += dt;
+          const p = Math.min(1, elapsed / popDur);
+          const overshoot = 1 + Math.sin(p * Math.PI) * 0.28 * (1 - p * 0.5);
+          const sc = p < 1 ? THREE.MathUtils.lerp(0.05, 1.0, 1 - Math.pow(1 - p, 3)) * overshoot : 1.0;
+          group.scale.setScalar(sc);
+          return p >= 1;
+        },
+      });
+    }
+  }
+
+  private disposeFlagGroup(group: THREE.Group) {
+    group.traverse((child) => {
+      if ((child as THREE.Mesh).isMesh) {
+        const m = child as THREE.Mesh;
+        m.geometry?.dispose?.();
+        const mats = Array.isArray(m.material) ? m.material : [m.material];
+        for (const mat of mats) {
+          if (!mat) continue;
+          const std = mat as THREE.MeshStandardMaterial;
+          std.map?.dispose?.();
+          mat.dispose();
+        }
+      }
+    });
+  }
+
+  private createRankFlagVisual(
+    rank: number,
+    teamHex: string
+  ): { group: THREE.Group; pivot: THREE.Group } {
+    const group = new THREE.Group();
+    // Position pole cleanly in the character's right hand/side, rising heroically above the head
+    group.position.set(0.36, 0.34, 0.08);
+    group.rotation.z = -0.10;
+
+    // Warm maple wooden flagpole
+    const poleGeo = new THREE.CylinderGeometry(0.036, 0.042, 1.98, 12);
+    const poleMat = new THREE.MeshStandardMaterial({ color: '#C89252', roughness: 0.44, metalness: 0.08 });
+    const pole = new THREE.Mesh(poleGeo, poleMat);
+    pole.position.y = 0.99;
+    group.add(pole);
+
+    // Gleaming golden finial ball on top of the pole
+    const finialGeo = new THREE.SphereGeometry(0.072, 14, 10);
+    const finialMat = new THREE.MeshStandardMaterial({ color: '#FFD43B', roughness: 0.24, metalness: 0.65 });
+    const finial = new THREE.Mesh(finialGeo, finialMat);
+    finial.position.y = 2.02;
+    group.add(finial);
+
+    // Draw crisp high-res rank pennant canvas (1=Gold+Crown, 2=Silver, 3=Bronze, 4=Team Cream)
+    const cw = 256;
+    const ch = 192;
+    const canvas = document.createElement('canvas');
+    canvas.width = cw;
+    canvas.height = ch;
+    const ctx = canvas.getContext('2d')!;
+
+    const themes: Record<number, { bgTop: string; bgBot: string; border: string; text: string; badge?: string }> = {
+      1: { bgTop: '#FFF3A8', bgBot: '#F59F00', border: '#A16207', text: '#5C3000', badge: '👑' },
+      2: { bgTop: '#FFFFFF', bgBot: '#CBD5E1', border: '#475569', text: '#1E293B' },
+      3: { bgTop: '#FFE4C4', bgBot: '#D97706', border: '#7C2D12', text: '#451A03' },
+      4: { bgTop: '#FFFDF8', bgBot: '#F3E5D0', border: teamHex, text: '#3E2A1B' },
+    };
+    const th = themes[rank] ?? themes[4];
+
+    const grad = ctx.createLinearGradient(0, 0, 0, ch);
+    grad.addColorStop(0, th.bgTop);
+    grad.addColorStop(1, th.bgBot);
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, cw, ch);
+
+    // Crisp outer border & inner accent ribbon
+    ctx.strokeStyle = th.border;
+    ctx.lineWidth = 14;
+    ctx.strokeRect(7, 7, cw - 14, ch - 14);
+
+    // Subtle left team-color stripe beside flagpole
+    ctx.fillStyle = teamHex;
+    ctx.fillRect(14, 14, 22, ch - 28);
+
+    // Crown icon for 1st place
+    if (th.badge) {
+      ctx.font = 'bold 42px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(th.badge, cw * 0.56, 44);
+    }
+
+    // Giant unmistakable rank digit ("1", "2", "3", "4")
+    ctx.font = "900 108px 'M PLUS Rounded 1c', 'Hiragino Maru Gothic ProN', sans-serif";
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.lineWidth = 10;
+    ctx.strokeStyle = '#FFFDF8';
+    ctx.lineJoin = 'round';
+    const numY = th.badge ? 124 : 102;
+    ctx.strokeText(String(rank), cw * 0.56, numY);
+    ctx.fillStyle = th.text;
+    ctx.fillText(String(rank), cw * 0.56, numY);
+
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.anisotropy = 4;
+
+    const pivot = new THREE.Group();
+    pivot.position.set(0.02, 1.62, 0);
+
+    // Two back-to-back planes so the rank digit reads left-to-right (never mirrored!) from both sides!
+    const flagW = 0.94;
+    const flagH = 0.70;
+    const clothMat = new THREE.MeshStandardMaterial({
+      map: tex,
+      roughness: 0.42,
+      metalness: 0.06,
+    });
+    const frontGeo = new THREE.PlaneGeometry(flagW, flagH);
+    const frontMesh = new THREE.Mesh(frontGeo, clothMat);
+    frontMesh.position.set(flagW * 0.5, 0, 0.012);
+    pivot.add(frontMesh);
+
+    const backGeo = new THREE.PlaneGeometry(flagW, flagH);
+    const backMesh = new THREE.Mesh(backGeo, clothMat.clone());
+    backMesh.rotation.y = Math.PI;
+    backMesh.position.set(flagW * 0.5, 0, -0.012);
+    pivot.add(backMesh);
+
+    group.add(pivot);
+    return { group, pivot };
   }
 
   public setSelectableTokens(tokenIds: string[]) {
@@ -3800,11 +3992,11 @@ export class LudoScene3D {
     this.spawnShockwave(new THREE.Vector3(tapX, BOARD_TOP_Y + 0.08, tapZ), '#F7D08A');
     this.spawnBurst(new THREE.Vector3(tapX, BOARD_TOP_Y + 0.22, tapZ), '#FFE8A3', 4);
 
-    // 2. Subtle damped micro-shudder on the wooden board itself!
+    // 2. Crisp visible physical vibration & rocking recoil on the wooden board itself!
     const tapLen = Math.max(0.1, Math.hypot(tapX, tapZ));
     this.boardShakeDirX = tapX / tapLen;
     this.boardShakeDirZ = tapZ / tapLen;
-    this.boardShakeDur = 0.28;
+    this.boardShakeDur = 0.44;
     this.boardShakeTime = this.boardShakeDur;
 
     // 3. Wave-propagated rattle-hop & cute wobble across every stationary 3D pin!
@@ -3957,18 +4149,29 @@ export class LudoScene3D {
       this.camera.lookAt(this.camLookCurr);
     }
 
-    // Board rim-tap micro-shudder & wave-propagated pin/die vibration!
+    // Board rim-tap tactile physical vibration (visible tilt, vertical bounce & tabletop rattle from any angle!)
     if (this.boardGroup && this.boardShakeTime > 0) {
       this.boardShakeTime = Math.max(0, this.boardShakeTime - dt);
       const u = 1 - this.boardShakeTime / this.boardShakeDur;
-      const damp = Math.exp(-u * 6.5);
-      const wave = Math.sin(u * Math.PI * 3.5) * damp;
-      this.boardGroup.position.y = -Math.sin(u * Math.PI) * 0.035 * damp;
-      // Dip slightly toward the tapped rim then spring back cleanly!
-      this.boardGroup.rotation.x = this.boardShakeDirZ * wave * 0.016;
-      this.boardGroup.rotation.z = -this.boardShakeDirX * wave * 0.016;
+      const damp = Math.exp(-u * 4.6);
+      const tiltWave = Math.sin(u * Math.PI * 4.5) * damp;
+      const rattleWave = Math.sin(u * Math.PI * 8.5) * damp;
+      const crossWave = Math.cos(u * Math.PI * 7.0) * damp;
+
+      // Vertical dip & elastic wooden rebound
+      this.boardGroup.position.y = -Math.sin(u * Math.PI * 3.5) * 0.14 * damp;
+      // Crisp horizontal tabletop tremor (clearly visible even at 0° top-down view!)
+      this.boardGroup.position.x =
+        (-this.boardShakeDirX * rattleWave * 0.16) + (-this.boardShakeDirZ * crossWave * 0.065);
+      this.boardGroup.position.z =
+        (-this.boardShakeDirZ * rattleWave * 0.16) + (this.boardShakeDirX * crossWave * 0.065);
+      // Seesaw dip toward the tapped rim & lively torsional buzz!
+      this.boardGroup.rotation.x = this.boardShakeDirZ * tiltWave * 0.055;
+      this.boardGroup.rotation.z = -this.boardShakeDirX * tiltWave * 0.055;
+      this.boardGroup.rotation.y = rattleWave * 0.015;
+
       if (this.boardShakeTime === 0) {
-        this.boardGroup.position.y = 0;
+        this.boardGroup.position.set(0, 0, 0);
         this.boardGroup.rotation.set(0, 0, 0);
       }
     }
@@ -4124,6 +4327,11 @@ export class LudoScene3D {
       tv.shadowMesh.position.y = -heightAboveBoard + 0.02;
       const shScale = Math.max(0.45, 1.0 - heightAboveBoard * 0.12) * tv.targetScale;
       tv.shadowMesh.scale.setScalar(shScale);
+
+      // Gentle joyful flutter on rank flags held by finished team lead pins!
+      if (tv.rankFlagPivot) {
+        tv.rankFlagPivot.rotation.y = Math.sin(this.elapsed * 5.2 + tv.seatIndex * 1.4) * 0.22;
+      }
     }
 
     // Smoothly magnet-pull held 3D dice (1..4) into the player's fingertips (curved arc flight when dice are far away!)
