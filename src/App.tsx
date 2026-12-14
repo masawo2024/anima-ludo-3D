@@ -9,6 +9,8 @@ import {
   FastForward,
   Flame,
   Home,
+  Maximize2,
+  Minimize2,
   Play,
   RotateCcw,
   RotateCw,
@@ -218,6 +220,16 @@ export default function App() {
   const [speedMode, setSpeedMode] = useState<SpeedMode>('fast');
   const [muted, setMuted] = useState(false);
   const [powerSaveMode, setPowerSaveMode] = useState<boolean>(() => loadSavedPowerSave());
+  const fullscreenSupported = useMemo(() => {
+    if (typeof document === 'undefined') return false;
+    const doc = document as Document & { webkitFullscreenEnabled?: boolean };
+    const el = document.documentElement as HTMLElement & { webkitRequestFullscreen?: () => Promise<void> | void };
+    return Boolean(
+      (doc.fullscreenEnabled || doc.webkitFullscreenEnabled) &&
+        (el.requestFullscreen || el.webkitRequestFullscreen)
+    );
+  }, []);
+  const [isFullscreen, setIsFullscreen] = useState(false);
   const [cameraTiltDeg, setCameraTiltDeg] = useState<number>(() => loadSavedTiltDeg());
   const [showAnglePopover, setShowAnglePopover] = useState(false);
   const [showHudMenu, setShowHudMenu] = useState<boolean>(() =>
@@ -559,6 +571,50 @@ export default function App() {
       // ignore storage errors
     }
   }, [cameraTiltDeg]);
+
+  // Track browser / Android Immersive Fullscreen state (hides OS navigation bar; swipe up from bottom to reveal!)
+  useEffect(() => {
+    const syncFs = () => {
+      const doc = document as Document & { webkitFullscreenElement?: Element | null };
+      setIsFullscreen(Boolean(document.fullscreenElement || doc.webkitFullscreenElement));
+    };
+    document.addEventListener('fullscreenchange', syncFs);
+    document.addEventListener('webkitfullscreenchange', syncFs);
+    syncFs();
+    return () => {
+      document.removeEventListener('fullscreenchange', syncFs);
+      document.removeEventListener('webkitfullscreenchange', syncFs);
+    };
+  }, []);
+
+  const toggleFullscreen = useCallback(async () => {
+    const doc = document as Document & {
+      webkitFullscreenElement?: Element | null;
+      webkitExitFullscreen?: () => Promise<void> | void;
+    };
+    const el = document.documentElement as HTMLElement & {
+      webkitRequestFullscreen?: () => Promise<void> | void;
+    };
+    try {
+      if (document.fullscreenElement || doc.webkitFullscreenElement) {
+        if (document.exitFullscreen) {
+          await document.exitFullscreen();
+        } else if (doc.webkitExitFullscreen) {
+          await doc.webkitExitFullscreen();
+        }
+      } else if (el.requestFullscreen) {
+        try {
+          await el.requestFullscreen({ navigationUI: 'hide' });
+        } catch {
+          await el.requestFullscreen();
+        }
+      } else if (el.webkitRequestFullscreen) {
+        await el.webkitRequestFullscreen();
+      }
+    } catch {
+      // Ignore browser/OS rejection
+    }
+  }, []);
 
   // Shift the 3D overhead perspective lean toward the active player's side AND glide board away from spotlight card!
   useEffect(() => {
@@ -1772,7 +1828,7 @@ export default function App() {
                   )}
                 </div>
 
-                <div style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: 11, fontWeight: 800, color: '#5A3E24' }}>
+                <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 5, fontSize: 11, fontWeight: 800, color: '#5A3E24' }}>
                   <Compass size={14} />
                   <button
                     onClick={() => setFollowPlayerView((v) => !v)}
@@ -1798,6 +1854,16 @@ export default function App() {
                   >
                     🔋 省電力モード: {powerSaveMode ? 'ON' : 'OFF'}
                   </button>
+                  {fullscreenSupported && (
+                    <button
+                      onClick={toggleFullscreen}
+                      className={`pill-btn ${isFullscreen ? 'active' : ''}`}
+                      style={{ padding: '4px 9px', borderRadius: 9, fontSize: 11, fontWeight: 800 }}
+                      title="OSのナビゲーションバーやアドレスバーを隠して全画面表示にします（下からスワイプで一時表示）"
+                    >
+                      {isFullscreen ? '✕ 全画面解除' : '⛶ 全画面'}
+                    </button>
+                  )}
                   <button
                     onClick={() => sceneRef.current?.resetBoardPosition()}
                     className="pill-btn"
@@ -2526,32 +2592,18 @@ export default function App() {
                   }}
                 >
                   <div
-                    className="wood-panel"
+                    className="wood-panel player-hud-card"
                     style={{
-                      display: 'flex',
-                      alignItems: 'center',
-                      gap: 8,
-                      padding: '6px 10px',
-                      borderRadius: 16,
                       borderColor: isTurn ? tc.hex : '#DEC8A6',
                       borderWidth: isTurn ? 3 : 2,
-                      transition: 'border-color 0.2s ease, background 0.2s ease',
                       background: isTurn ? '#FFFDF8' : 'rgba(255, 250, 240, 0.86)',
                     }}
                   >
                     <div
+                      className="player-hud-avatar"
                       style={{
-                        width: 34,
-                        height: 34,
-                        borderRadius: 999,
                         background: tc.softHex,
                         border: `2px solid ${tc.hex}`,
-                        display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: 'center',
-                        overflow: 'hidden',
-                        fontSize: 16,
-                        flexShrink: 0,
                       }}
                     >
                       {portraits.right[p.characterId] ? (
@@ -2564,10 +2616,10 @@ export default function App() {
                         ch.emoji
                       )}
                     </div>
-                    <div>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: 12, fontWeight: 800 }}>
-                        <span>{p.name}</span>
-                        <span style={{ color: '#8A6F56', display: 'inline-flex', alignItems: 'center' }}>
+                    <div style={{ minWidth: 0 }}>
+                      <div className="player-hud-name-row">
+                        <span className="player-hud-name-text">{p.name}</span>
+                        <span style={{ color: '#8A6F56', display: 'inline-flex', alignItems: 'center', flexShrink: 0 }}>
                           {p.type === 'human' ? <User size={11} /> : <Bot size={11} />}
                         </span>
                       </div>
@@ -2706,6 +2758,17 @@ export default function App() {
               {muted ? <VolumeX size={15} /> : <Volume2 size={15} />}
               <span>{muted ? '消音' : '音声'}</span>
             </button>
+            {fullscreenSupported && (
+              <button
+                onClick={toggleFullscreen}
+                className={`pill-btn touch-pill ${isFullscreen ? 'active' : ''}`}
+                title="OSのナビゲーションバーを隠して全画面表示（下からスワイプで一時表示）"
+                aria-label="全画面切替"
+              >
+                {isFullscreen ? <Minimize2 size={14} /> : <Maximize2 size={14} />}
+                <span>{isFullscreen ? '解除' : '全画面'}</span>
+              </button>
+            )}
             <button
               onClick={openSettings}
               className="pill-btn touch-pill"

@@ -581,8 +581,13 @@ export class LudoScene3D {
     const dirAngle = boardAz - theta;
     const dirX = Math.sin(dirAngle);
     const dirZ = Math.cos(dirAngle);
-    // Perspective centering shift so near & far board edges stay evenly framed at any tilt angle
-    const centerShift = leanHoriz * (0.09 + 0.04 * sinT);
+    // Exact geometric perspective-centering shift so near & far board edges stay identically centered
+    // at EVERY aspect ratio (desktop, tablet, portrait phone) and 0° vs 180° face-to-face views match 1:1!
+    const boardHalfSpan = this.boardType === 'octagon' ? 5.8 : 6.0;
+    const centerShift =
+      sinT > 0.001
+        ? (-radius + Math.sqrt(radius * radius + 4 * boardHalfSpan * boardHalfSpan * sinT * sinT)) / (2 * sinT)
+        : 0;
 
     // Keep the 3D board stably centered on screen (never shift automatically on turn switches or expanded rolling character);
     // only apply explicit manual pan offsets from the user's 1-finger swipe!
@@ -590,7 +595,7 @@ export class LudoScene3D {
     const totalRight = THREE.MathUtils.clamp(this.userPanRight, -5.2, 5.2);
     this.camLookTarget.set(
       dirX * centerShift + up.x * totalUp + right.x * totalRight,
-      0.2,
+      BOARD_TOP_Y,
       dirZ * centerShift + up.z * totalUp + right.z * totalRight
     );
     const pos = new THREE.Vector3(
@@ -641,7 +646,7 @@ export class LudoScene3D {
     if (leanFacingDeg !== undefined) {
       this.viewLeanFacingDeg = leanFacingDeg;
     }
-    this.markActiveMotion(950);
+    this.markActiveMotion(1200);
   }
 
   public resetCamera(tiltDeg = 34) {
@@ -663,13 +668,15 @@ export class LudoScene3D {
     const hemi = new THREE.HemisphereLight('#FFF8EC', '#C8A882', 0.95);
     this.scene.add(hemi);
 
-    const sun = new THREE.DirectionalLight('#FFF5E0', 1.22);
-    sun.position.set(9, 24, 10);
+    // Symmetrical North/South lighting (centered on Z≈0) so Top (180°) and Bottom (0°) face-to-face views
+    // have identical bevel shading, shadow cues, and perceived tilt angle!
+    const sun = new THREE.DirectionalLight('#FFF5E0', 1.18);
+    sun.position.set(11, 26, 1.5);
     sun.castShadow = true;
     // Tight frustum focused on board + lightweight 512px shadow map (used only by wooden die & frame -> locked 60fps!)
     sun.shadow.mapSize.set(512, 512);
     sun.shadow.camera.near = 6;
-    sun.shadow.camera.far = 46;
+    sun.shadow.camera.far = 48;
     const d = 13.0;
     sun.shadow.camera.left = -d;
     sun.shadow.camera.right = d;
@@ -679,9 +686,8 @@ export class LudoScene3D {
     sun.shadow.normalBias = 0.025;
     this.scene.add(sun);
 
-    // Balanced warm-neutral opposite fill so the top wooden bevel looks just as bright & natural as the bottom bevel!
-    const fill = new THREE.DirectionalLight('#FFF3E0', 0.78);
-    fill.position.set(-9, 20, -11);
+    const fill = new THREE.DirectionalLight('#FFF3E0', 0.82);
+    fill.position.set(-11, 24, -1.5);
     this.scene.add(fill);
   }
 
@@ -1484,7 +1490,7 @@ export class LudoScene3D {
     }
   }
 
-  /** Rebuild glowing visual group-link rings & dotted train connectors for living groups */
+  /** Rebuild bold 3D group-link rings & continuous connectors that stay crisp even on small zoomed-out phone screens */
   private rebuildGroupLinks(tokens: TokenState[]) {
     while (this.groupLinksGroup.children.length > 0) {
       const child = this.groupLinksGroup.children[0] as THREE.Mesh;
@@ -1506,20 +1512,32 @@ export class LudoScene3D {
     }
 
     const spec = getBoardSpec(this.boardType);
-    const linkY = BOARD_TOP_Y + 0.036;
+    const haloY = BOARD_TOP_Y + 0.058;
+    const tubeY = BOARD_TOP_Y + 0.095;
 
     for (const members of byGroup.values()) {
       if (members.length < 2) continue;
       members.sort((a, b) => (b.progress !== a.progress ? b.progress - a.progress : a.tokenIndex - b.tokenIndex));
       const seatHex = spec.teamColors[members[0].seatIndex]?.hex ?? '#F59E0B';
 
-      const ringGeo = new THREE.RingGeometry(0.41, 0.50, 24);
-      const ringMat = new THREE.MeshBasicMaterial({
-        color: seatHex,
+      // White contrast backing halo + bold raised 3D torus ring (never vanishes into sub-pixel or depth z-fighting on phones!)
+      const haloGeo = new THREE.RingGeometry(0.36, 0.60, 28);
+      const haloMat = new THREE.MeshBasicMaterial({
+        color: '#FFFDF5',
         side: THREE.DoubleSide,
         transparent: true,
-        opacity: 0.72,
+        opacity: 0.90,
         depthWrite: false,
+        polygonOffset: true,
+        polygonOffsetFactor: -4,
+        polygonOffsetUnits: -4,
+      });
+      const torusGeo = new THREE.TorusGeometry(0.48, 0.068, 10, 28);
+      const torusMat = new THREE.MeshBasicMaterial({
+        color: seatHex,
+        polygonOffset: true,
+        polygonOffsetFactor: -5,
+        polygonOffsetUnits: -5,
       });
 
       const positions: THREE.Vector3[] = [];
@@ -1527,37 +1545,85 @@ export class LudoScene3D {
         const tv = this.tokenVisuals.get(m.id);
         if (!tv) continue;
         positions.push(tv.basePos.clone());
-        const rMesh = new THREE.Mesh(ringGeo.clone(), ringMat.clone());
-        rMesh.rotation.x = -Math.PI / 2;
-        rMesh.position.set(tv.basePos.x, linkY, tv.basePos.z);
-        this.groupLinksGroup.add(rMesh);
-      }
-      ringGeo.dispose();
-      ringMat.dispose();
 
-      // Draw glowing cute stepping beads connecting consecutive group members across cells!
+        const hMesh = new THREE.Mesh(haloGeo.clone(), haloMat.clone());
+        hMesh.rotation.x = -Math.PI / 2;
+        hMesh.position.set(tv.basePos.x, haloY, tv.basePos.z);
+        hMesh.renderOrder = 4;
+        this.groupLinksGroup.add(hMesh);
+
+        const tMesh = new THREE.Mesh(torusGeo.clone(), torusMat.clone());
+        tMesh.rotation.x = Math.PI / 2;
+        tMesh.position.set(tv.basePos.x, tubeY, tv.basePos.z);
+        tMesh.renderOrder = 5;
+        this.groupLinksGroup.add(tMesh);
+      }
+      haloGeo.dispose();
+      haloMat.dispose();
+      torusGeo.dispose();
+      torusMat.dispose();
+
+      // Bold continuous white-backed 3D connector bar + crisp link beads connecting consecutive group members!
       for (let i = 0; i < positions.length - 1; i++) {
         const a = positions[i];
         const b = positions[i + 1];
-        const dist = Math.hypot(b.x - a.x, b.z - a.z);
-        if (dist < 0.35) continue;
-        const beadCount = Math.max(3, Math.min(7, Math.round(dist * 3.4)));
+        const dx = b.x - a.x;
+        const dz = b.z - a.z;
+        const dist = Math.hypot(dx, dz);
+        if (dist < 0.25) continue;
+
+        const mx = (a.x + b.x) * 0.5;
+        const mz = (a.z + b.z) * 0.5;
+        const yaw = Math.atan2(dx, dz);
+
+        // White contrast ribbon underneath
+        const backGeo = new THREE.PlaneGeometry(0.26, dist);
+        const backMat = new THREE.MeshBasicMaterial({
+          color: '#FFFDF5',
+          side: THREE.DoubleSide,
+          transparent: true,
+          opacity: 0.90,
+          depthWrite: false,
+          polygonOffset: true,
+          polygonOffsetFactor: -4,
+          polygonOffsetUnits: -4,
+        });
+        const backRibbon = new THREE.Mesh(backGeo, backMat);
+        backRibbon.rotation.order = 'YXZ';
+        backRibbon.rotation.y = yaw;
+        backRibbon.rotation.x = -Math.PI / 2;
+        backRibbon.position.set(mx, haloY + 0.004, mz);
+        backRibbon.renderOrder = 4;
+        this.groupLinksGroup.add(backRibbon);
+
+        // Raised 3D team-colored connector rod (always clearly visible even when zoomed way out!)
+        const rodGeo = new THREE.CylinderGeometry(0.068, 0.068, dist, 10);
+        const rodMat = new THREE.MeshBasicMaterial({
+          color: seatHex,
+          polygonOffset: true,
+          polygonOffsetFactor: -5,
+          polygonOffsetUnits: -5,
+        });
+        const rod = new THREE.Mesh(rodGeo, rodMat);
+        rod.rotation.order = 'YXZ';
+        rod.rotation.y = yaw;
+        rod.rotation.x = Math.PI / 2;
+        rod.position.set(mx, tubeY, mz);
+        rod.renderOrder = 5;
+        this.groupLinksGroup.add(rod);
+
+        // Cute white highlight beads along the tether
+        const beadCount = Math.max(2, Math.min(6, Math.round(dist * 2.4)));
         for (let bi = 1; bi < beadCount; bi++) {
           const f = bi / beadCount;
           const bx = THREE.MathUtils.lerp(a.x, b.x, f);
           const bz = THREE.MathUtils.lerp(a.z, b.z, f);
-          const dotGeo = new THREE.CircleGeometry(0.11, 14);
-          const dotMat = new THREE.MeshBasicMaterial({
-            color: seatHex,
-            side: THREE.DoubleSide,
-            transparent: true,
-            opacity: 0.78,
-            depthWrite: false,
-          });
-          const dot = new THREE.Mesh(dotGeo, dotMat);
-          dot.rotation.x = -Math.PI / 2;
-          dot.position.set(bx, linkY + 0.005, bz);
-          this.groupLinksGroup.add(dot);
+          const beadGeo = new THREE.SphereGeometry(0.088, 10, 8);
+          const beadMat = new THREE.MeshBasicMaterial({ color: '#FFFDF5' });
+          const bead = new THREE.Mesh(beadGeo, beadMat);
+          bead.position.set(bx, tubeY + 0.02, bz);
+          bead.renderOrder = 6;
+          this.groupLinksGroup.add(bead);
         }
       }
     }
