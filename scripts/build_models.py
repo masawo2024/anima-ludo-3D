@@ -623,31 +623,80 @@ def build_character(char_id, mats):
 
         parts += add_cute_eyes("bear", -0.34, 1.08, x_off=0.14, eye_r=0.052, dark_mat=dark, white_mat=white, cheek_mat=cheek, cheek_z_off=-0.08, cheek_x_off=0.24)
 
-    elif char_id == "chick":
-        # Piyo — Chubby Chick Ludo Pin
-        yellow = mats["chick_yellow"]
-        orange = mats["beak_orange"]
-        parts += create_ludo_pin_base("chick", yellow, team, wood_base)
+    elif char_id == "shimaenaga":
+        # Shimae — Hokkaido Shima-enaga ("Snow Fairy") Ludo Pin!
+        # Iconic pure snow-white mochi head, glossy bead eyes & tiny black beak (• ▲ •),
+        # dusty-rose & charcoal-black layered wings, and signature slender long tail!
+        snow = mats["shima_white"]
+        wing_dark = mats["shima_wing"]
+        wing_rose = mats["shima_rose"]
+        beak_dark = mats["shima_beak"]
+        blush = mats["shima_cheek"]
+        parts += create_ludo_pin_base("shima", snow, team, wood_base)
 
-        # Egg-round chick head
-        head = add_sphere("chick_head", 0.36, (0, 0, 1.02), scale=(1.02, 0.98, 1.02), mat=yellow)
+        # Plump fluffy snow-white round chest/belly
+        belly = add_sphere("shima_belly", 0.30, (0, -0.02, 0.56), scale=(1.04, 0.98, 1.02), mat=snow, segs=28, rings=20)
+        parts.append(belly)
+
+        # Wide, soft mochi-snowball head (pure snowy white!)
+        head = add_sphere("shima_head", 0.382, (0, 0, 1.04), scale=(1.10, 0.97, 0.94), mat=snow, segs=36, rings=24)
         parts.append(head)
 
-        # Tiny side wings on pin body
-        for sgn in (-1, 1):
-            wing = add_sphere(f"chick_wing_{sgn}", 0.11, (sgn * 0.28, 0.0, 0.56), scale=(0.55, 0.95, 1.25), rot=(0, sgn * math.radians(-18), 0), mat=yellow)
-            parts.append(wing)
-
-        # Cute cowlick tuft on top
-        tuft1 = add_sphere("chick_tuft1", 0.055, (-0.02, 0.0, 1.40), scale=(0.65, 0.65, 1.45), rot=(0, math.radians(-18), 0), mat=yellow)
-        tuft2 = add_sphere("chick_tuft2", 0.048, (0.04, 0.0, 1.39), scale=(0.65, 0.65, 1.35), rot=(0, math.radians(22), 0), mat=yellow)
+        # Delicate fluffy crown snow-tuft
+        tuft1 = add_sphere("shima_tuft1", 0.044, (-0.018, 0.01, 1.39), scale=(0.85, 0.78, 1.22), rot=(0, math.radians(-14), 0), mat=snow)
+        tuft2 = add_sphere("shima_tuft2", 0.036, (0.032, 0.015, 1.38), scale=(0.82, 0.75, 1.15), rot=(0, math.radians(18), 0), mat=snow)
         parts += [tuft1, tuft2]
 
-        # Beak
-        beak = add_cone("chick_beak", 0.072, 0.014, 0.14, (0, -0.39, 0.98), scale=(1.1, 0.85, 1.0), rot=(math.radians(-92), 0, 0), mat=orange)
+        # Back mantle subtle dusty-rose/charcoal patch (authentic Hokkaido Shima-enaga upper back!)
+        mantle = add_sphere("shima_mantle", 0.24, (0, 0.14, 0.68), scale=(1.02, 0.68, 0.95), mat=wing_rose)
+        parts.append(mantle)
+
+        # Layered folded wings on both sides (dusty-rose shoulder + sleek charcoal primary + crisp white bar)
+        for sgn in (-1, 1):
+            shldr = add_sphere(
+                f"shima_shldr_{sgn}", 0.115, (sgn * 0.28, 0.045, 0.65),
+                scale=(0.54, 0.96, 1.08), rot=(math.radians(12), sgn * math.radians(-16), sgn * math.radians(10)),
+                mat=wing_rose,
+            )
+            wing = add_sphere(
+                f"shima_wing_{sgn}", 0.13, (sgn * 0.295, 0.095, 0.54),
+                scale=(0.48, 1.05, 1.32), rot=(math.radians(24), sgn * math.radians(-14), sgn * math.radians(14)),
+                mat=wing_dark,
+            )
+            wbar = add_sphere(
+                f"shima_wbar_{sgn}", 0.058, (sgn * 0.322, 0.085, 0.585),
+                scale=(0.42, 1.08, 0.58), rot=(math.radians(20), sgn * math.radians(-12), sgn * math.radians(14)),
+                mat=snow,
+            )
+            parts += [shldr, wing, wbar]
+
+        # Signature long slender dark tail with snow-white outer feather edges ("エナガ"!)
+        tail_main = add_cone(
+            "shima_tail_main", 0.052, 0.028, 0.54, (0, 0.41, 0.68),
+            scale=(1.15, 0.48, 1.0), rot=(math.radians(52), 0, 0), mat=wing_dark,
+        )
+        parts.append(tail_main)
+        for sgn in (-1, 1):
+            tail_edge = add_cone(
+                f"shima_tail_edge_{sgn}", 0.022, 0.013, 0.48, (sgn * 0.044, 0.395, 0.675),
+                scale=(0.82, 0.46, 1.0), rot=(math.radians(52), sgn * math.radians(-4), 0), mat=snow,
+            )
+            parts.append(tail_edge)
+
+        # Tiny petite glossy black triangular beak right between the eyes
+        beak = add_cone(
+            "shima_beak", 0.044, 0.005, 0.088, (0, -0.378, 1.005),
+            scale=(1.08, 0.72, 0.88), rot=(math.radians(-86), 0, 0), mat=beak_dark,
+        )
         parts.append(beak)
 
-        parts += add_cute_eyes("chick", -0.335, 1.06, x_off=0.145, eye_r=0.056, dark_mat=dark, white_mat=white, cheek_mat=cheek, cheek_z_off=-0.075, cheek_x_off=0.23)
+        # Wide-set shiny jet-black bead eyes + flush white catchlights + delicate snow-blush cheeks!
+        for sgn in (-1, 1):
+            eye = add_sphere(f"shima_eye_{sgn}", 0.050, (sgn * 0.146, -0.346, 1.032), scale=(0.98, 0.72, 1.04), mat=beak_dark, segs=20, rings=14)
+            hl1 = add_sphere(f"shima_hl1_{sgn}", 0.017, (sgn * 0.146 - 0.015, -0.376, 1.049), scale=(0.95, 0.42, 0.95), mat=white, segs=12, rings=8)
+            hl2 = add_sphere(f"shima_hl2_{sgn}", 0.009, (sgn * 0.146 + 0.014, -0.376, 1.017), scale=(0.95, 0.42, 0.95), mat=white, segs=10, rings=6)
+            chk = add_sphere(f"shima_cheek_{sgn}", 0.056, (sgn * 0.228, -0.305, 0.952), scale=(1.18, 0.42, 0.78), mat=blush, segs=18, rings=12)
+            parts += [eye, hl1, hl2, chk]
 
     elif char_id == "panda":
         # Panda — Warm Minimalist Kawaii Picture-Book Panda (modeled closely after user's reference!)
@@ -1498,7 +1547,58 @@ def main():
         "seal_back": make_mat("SealBack", "#C8CED6", roughness=0.40, coat=0.16),
         "seal_spot": make_mat("SealSpot", "#4B515C", roughness=0.38, coat=0.14),
         "seal_scarf": make_mat("SealScarf", "#5EC2E6", roughness=0.34, coat=0.22),
+        "shima_white": make_mat("ShimaWhite", "#FEFEFC", roughness=0.50, coat=0.06),
+        "shima_wing": make_mat("ShimaWing", "#383434", roughness=0.44, coat=0.10),
+        "shima_rose": make_mat("ShimaRose", "#D9A7A0", roughness=0.46, coat=0.08),
+        "shima_beak": make_mat("ShimaBeak", "#1E1B1A", roughness=0.18, coat=0.50),
+        "shima_cheek": make_mat("ShimaCheek", "#FFC2CE", roughness=0.50, coat=0.06),
     }
+
+    if os.environ.get("ONLY_SHIMAENAGA") == "1":
+        sh_obj = build_character("shimaenaga", mats)
+        export_glb(sh_obj, os.path.join(MODELS_DIR, "shimaenaga.glb"))
+        print(f"Exported shimaenaga.glb ({len(sh_obj.data.polygons)} polys)")
+
+        # Duplicate for a side-by-side front & 3/4-side preview (shows snow face, layered wings & long tail!)
+        sh_side = sh_obj.copy()
+        sh_side.data = sh_obj.data.copy()
+        bpy.context.collection.objects.link(sh_side)
+        sh_obj.location = (-0.65, 0.0, 0.0)
+        sh_obj.rotation_euler = (0, 0, math.radians(10))
+        sh_side.location = (0.68, 0.0, 0.0)
+        sh_side.rotation_euler = (0, 0, math.radians(-62))
+
+        scene = bpy.context.scene
+        scene.render.engine = "CYCLES"
+        scene.cycles.device = "CPU"
+        scene.cycles.samples = 20
+        scene.cycles.use_denoising = True
+        scene.render.resolution_x = 720
+        scene.render.resolution_y = 420
+        scene.render.filepath = os.path.join(BLENDER_DIR, "shimaenaga_preview.png")
+        world = bpy.data.worlds.new("ShimaWorld")
+        scene.world = world
+        world.use_nodes = True
+        bg = next(n for n in world.node_tree.nodes if n.type == "BACKGROUND")
+        bg.inputs["Color"].default_value = hex_to_rgba("#EBF3F9")
+        bg.inputs["Strength"].default_value = 0.95
+        bpy.ops.object.light_add(type="AREA", location=(-2.2, -3.6, 3.6))
+        key = bpy.context.active_object
+        key.data.energy = 320
+        key.data.size = 3.2
+        key.rotation_euler = (math.radians(52), 0, math.radians(-26))
+        bpy.ops.object.light_add(type="AREA", location=(2.6, -2.0, 2.2))
+        fill = bpy.context.active_object
+        fill.data.energy = 140
+        fill.data.size = 2.6
+        bpy.ops.object.camera_add(location=(0.0, -3.4, 1.25))
+        cam = bpy.context.active_object
+        cam.data.lens = 48
+        cam.rotation_euler = (Vector((0, 0, 0.85)) - cam.location).to_track_quat("-Z", "Y").to_euler()
+        scene.camera = cam
+        bpy.ops.render.render(write_still=True)
+        print("Rendered shimaenaga_preview.png")
+        return
 
     if os.environ.get("ONLY_CAT_PANDA") == "1":
         cat_obj = build_character("cat", mats)
@@ -1606,7 +1706,7 @@ def main():
         "cat", "panda", "seal", "squid",
         "calico", "chihuahua", "sheep", "monkey",
         "mouse", "eel", "dog", "rabbit",
-        "frog", "ghost", "bear", "chick",
+        "frog", "ghost", "bear", "shimaenaga",
     ]
     created = []
     for cid in char_ids:

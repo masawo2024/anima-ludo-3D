@@ -5,7 +5,7 @@ export type CharacterId =
   | 'frog'
   | 'ghost'
   | 'bear'
-  | 'chick'
+  | 'shimaenaga'
   | 'panda'
   | 'sheep'
   | 'monkey'
@@ -47,20 +47,20 @@ export const TEAM_COLORS: TeamColorDef[] = [
 
 export const CHARACTERS: CharacterDef[] = [
   {
-    id: 'dog',
-    name: 'しばくん',
-    species: 'しば犬',
+    id: 'chihuahua',
+    name: 'ハッピー',
+    species: 'ちわわ',
     emoji: '🐶',
-    modelUrl: './models/dog.glb',
-    accentHex: '#E89F55',
-    softHex: '#FFF0DF',
+    modelUrl: './models/chihuahua.glb',
+    accentHex: '#E86A82',
+    softHex: '#FFF0F3',
     lines: {
-      roll: 'わんっ！いっくよー！',
-      deploy: 'わふわふ！しゅつげきだわん！',
-      extra: 'わんわんっ！６だ！もういっかい！',
-      capture: 'えいっ！ぽいっだわん♪',
-      captured: 'きゅーん…おうちにもどされたぁ',
-      goal: 'わーい！ゴールだわんっ！！',
+      roll: 'きゃんっ♪ ハッピーいくよ〜！',
+      deploy: 'わくわくっ！ハッピーしゅつげき♪',
+      extra: 'きゃんきゃんっ！もういっかい！',
+      capture: 'えいっ♪ ハッピーのおとおりだわん！',
+      captured: 'くぅーん…ハッピーもどっちゃったぁ',
+      goal: 'やったー♪ ハッピーごーるだわん！！',
     },
   },
   {
@@ -149,20 +149,20 @@ export const CHARACTERS: CharacterDef[] = [
     },
   },
   {
-    id: 'chick',
-    name: 'ぴよ',
-    species: 'ひよこ',
-    emoji: '🐥',
-    modelUrl: './models/chick.glb',
-    accentHex: '#F5C43D',
-    softHex: '#FFF6D6',
+    id: 'shimaenaga',
+    name: 'しまえ',
+    species: 'しまえなが',
+    emoji: '🐦',
+    modelUrl: './models/shimaenaga.glb',
+    accentHex: '#6EA8D6',
+    softHex: '#EEF6FC',
     lines: {
-      roll: 'ぴよっ！いくぴよ！',
-      deploy: 'ぴよぴよー！しゅっぱつだぴよ！',
-      extra: 'ぴぴぴっ！６でたーもういっかい！',
-      capture: 'つんっ！あっちいくぴよ♪',
-      captured: 'ぴぃぃ…たまごにもどるぴよ',
-      goal: 'ぴよよーん！やったーごーるぴよ！',
+      roll: 'ちゅぴっ♪ いくよ〜！',
+      deploy: 'ふわっ♪ しまえしゅつげきっ！',
+      extra: 'ちゅぴぴっ！もういっかい♪',
+      capture: 'えいっ！ひらりっととぶよ〜♪',
+      captured: 'ちゅぴぃ…おうちにもどるよぉ',
+      goal: 'やったぁ♪ しまえごーるっ！！',
     },
   },
   {
@@ -285,20 +285,20 @@ export const CHARACTERS: CharacterDef[] = [
     },
   },
   {
-    id: 'chihuahua',
-    name: 'ハッピー',
-    species: 'ちわわ',
+    id: 'dog',
+    name: 'しばくん',
+    species: 'しば犬',
     emoji: '🐶',
-    modelUrl: './models/chihuahua.glb',
-    accentHex: '#E86A82',
-    softHex: '#FFF0F3',
+    modelUrl: './models/dog.glb',
+    accentHex: '#E89F55',
+    softHex: '#FFF0DF',
     lines: {
-      roll: 'きゃんっ♪ ハッピーいくよ〜！',
-      deploy: 'わくわくっ！ハッピーしゅつげき♪',
-      extra: 'きゃんきゃんっ！６だ！もういっかい！',
-      capture: 'えいっ♪ ハッピーのおとおりだわん！',
-      captured: 'くぅーん…ハッピーもどっちゃったぁ',
-      goal: 'やったー♪ ハッピーごーるだわん！！',
+      roll: 'わんっ！いっくよー！',
+      deploy: 'わふわふ！しゅつげきだわん！',
+      extra: 'わんわんっ！もういっかい！',
+      capture: 'えいっ！ぽいっだわん♪',
+      captured: 'きゅーん…おうちにもどされたぁ',
+      goal: 'わーい！ゴールだわんっ！！',
     },
   },
   {

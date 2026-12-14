@@ -51,23 +51,7 @@ type TurnPhase = 'waiting_roll' | 'rolling' | 'choosing_move' | 'animating';
 type SpeedMode = 'normal' | 'fast' | 'turbo';
 
 const TILT_STORAGE_KEY = 'animaludo_tilt_deg';
-const POWER_SAVE_STORAGE_KEY = 'animaludo_power_save_v1';
 const RANK_STAR_REWARDS = [3, 2, 1, 0] as const;
-
-function loadSavedPowerSave(): boolean {
-  try {
-    const raw = window.localStorage.getItem(POWER_SAVE_STORAGE_KEY);
-    if (raw === '1' || raw === 'true') return true;
-    if (raw === '0' || raw === 'false') return false;
-  } catch {
-    // ignore storage errors
-  }
-  // Default ON on touch smartphones & tablets for automatic battery protection!
-  if (typeof window !== 'undefined') {
-    return window.innerWidth <= 1020 || navigator.maxTouchPoints > 0;
-  }
-  return false;
-}
 const ROUND_PRESETS = [1, 3, 5, 7, 10] as const;
 const DICE_COUNT_OPTIONS = [1, 2, 3, 4] as const;
 const TILT_PRESETS: { deg: number; label: string }[] = [
@@ -195,7 +179,7 @@ export default function App() {
   const [sixStreak, setSixStreak] = useState<number>(0);
   const [turnCount, setTurnCount] = useState<number>(0);
   const [baseDiceCount, setBaseDiceCount] = useState<number>(1); // 1..4 configurable!
-  const [accelTurnThreshold, setAccelTurnThreshold] = useState<number>(20); // 0 = OFF
+  const [accelTurnThreshold, setAccelTurnThreshold] = useState<number>(0); // 0 = OFF (default)
   const [optionalRules, setOptionalRules] = useState<OptionalRules>(DEFAULT_OPTIONAL_RULES);
   const [totalRounds, setTotalRounds] = useState<number>(5); // Default 5 rounds!
   const [currentRound, setCurrentRound] = useState<number>(1);
@@ -219,7 +203,6 @@ export default function App() {
   const [autoMoveSingle, setAutoMoveSingle] = useState(true);
   const [speedMode, setSpeedMode] = useState<SpeedMode>('fast');
   const [muted, setMuted] = useState(false);
-  const [powerSaveMode, setPowerSaveMode] = useState<boolean>(() => loadSavedPowerSave());
   const fullscreenSupported = useMemo(() => {
     if (typeof document === 'undefined') return false;
     const doc = document as Document & { webkitFullscreenEnabled?: boolean };
@@ -372,16 +355,11 @@ export default function App() {
     };
   }, []);
 
-  // Sync Power Save Mode across Three.js renderer, Web Audio engine, and localStorage
+  // Power Save Mode is always enabled across Three.js renderer and Web Audio engine
   useEffect(() => {
-    sceneRef.current?.setPowerSaveMode(powerSaveMode);
-    voiceEngine.setPowerSaveMode(powerSaveMode);
-    try {
-      window.localStorage.setItem(POWER_SAVE_STORAGE_KEY, powerSaveMode ? '1' : '0');
-    } catch {
-      // ignore storage errors
-    }
-  }, [powerSaveMode]);
+    sceneRef.current?.setPowerSaveMode(true);
+    voiceEngine.setPowerSaveMode(true);
+  }, []);
 
   // Mobile/Tablet Back-Button & Browser Back Guard ("ほんとうにおわっていい？")
   useEffect(() => {
@@ -507,7 +485,7 @@ export default function App() {
     if (!mountRef.current) return;
     const sc = new LudoScene3D(mountRef.current);
     sceneRef.current = sc;
-    sc.setPowerSaveMode(powerSaveMode);
+    sc.setPowerSaveMode(true);
     sc.setOnBoardRotateChange((deg) => setBoardRotationDeg(deg));
 
     sc.preloadAssets()
@@ -1042,18 +1020,19 @@ export default function App() {
         }
       }
 
-      // 5. Extra roll check: 6 on 1 die, OR ALL 6s on multi-dice! (unlimited streak)
+      // 5. Extra roll check: 6 on 1 die, OR ALL SAME NUMBER on multi-dice! (unlimited streak)
       const grantExtra = isExtraRoll(diceRef.current) && !updatedRankings.includes(move.seatIndex);
       if (grantExtra) {
         const nextStreak = sixStreakRef.current + 1;
         setSixStreak(nextStreak);
         voiceEngine.playVoice(mover.characterId, 'extra');
+        const face = diceRef.current[0];
         const prefix =
           diceRef.current.length >= 3
-            ? `🔥 オール６(${diceRef.current.length}個)！`
+            ? `🔥 オール${face}(${diceRef.current.length}個)！`
             : diceRef.current.length === 2
-            ? '🔥 ダブル６！'
-            : '🌟 ';
+            ? `🔥 ゾロ目(${face}・${face})！`
+            : '🌟 ６だ！';
         sayLine(
           move.seatIndex,
           nextStreak >= 2 ? `🔥 ${nextStreak}れんぞく！もういっかい！` : `${prefix}もういっかい！`
@@ -1585,7 +1564,7 @@ export default function App() {
   };
 
   return (
-    <div className={`app-viewport ${powerSaveMode ? 'power-save-mode' : ''}`}>
+    <div className="app-viewport power-save-mode">
       {/* Fullscreen 3D Wooden Ludo Canvas (touchAction: none for crisp 1-finger orbit & 2-finger pinch zoom) */}
       <div ref={mountRef} style={{ width: '100%', height: '100%', touchAction: 'none' }} />
 
@@ -1846,14 +1825,6 @@ export default function App() {
                   >
                     1択自動: {autoMoveSingle ? 'ON' : 'OFF'}
                   </button>
-                  <button
-                    onClick={() => setPowerSaveMode((v) => !v)}
-                    className={`pill-btn ${powerSaveMode ? 'active' : ''}`}
-                    style={{ padding: '4px 9px', borderRadius: 9, fontSize: 11, fontWeight: 800 }}
-                    title="待機時の描画FPS・影更新・ブラー合成を抑えてスマホやタブレットの電池消費を大幅に減らします"
-                  >
-                    🔋 省電力モード: {powerSaveMode ? 'ON' : 'OFF'}
-                  </button>
                   {fullscreenSupported && (
                     <button
                       onClick={toggleFullscreen}
@@ -2015,7 +1986,7 @@ export default function App() {
                   {[
                     '★ 1位+3 / 2位+2 / 3位+1',
                     '🚀 5か6で出撃（複数時は1個でもOK）',
-                    '🔥 6でおかわり（複数時は全部6）',
+                    '🔥 6でおかわり（複数時は全部同じ数字）',
                     optionalRules.instantGoalOnEntry
                       ? '⚡ ゴールゾーン進入で即ゴール'
                       : '👑 ゴール最後4マスに奥から詰め',

@@ -304,7 +304,7 @@ export class LudoScene3D {
   private lobbyOrbit = true;
   private disposed = false;
   private lastThrowStyle = '';
-  private powerSaveMode = false;
+  private powerSaveMode = true;
   private activeMotionUntilMs = 0;
   private shadowDirty = true;
 
@@ -355,8 +355,8 @@ export class LudoScene3D {
 
     this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'default' });
     this.renderer.setSize(w, h);
-    // Cap pixel ratio cleanly (dynamically lowered further when Power Save Mode is ON!)
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
+    // Always-ON Power Save Mode DPR cap for cool, battery-friendly smooth 3D playback
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.15));
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.autoUpdate = false;
     this.renderer.shadowMap.needsUpdate = true;

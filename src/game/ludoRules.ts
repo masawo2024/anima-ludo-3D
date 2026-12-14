@@ -43,7 +43,7 @@ export const DEFAULT_OPTIONAL_RULES: OptionalRules = {
   noStackOwnPins: false,
   instantGoalOnEntry: false,
   stackCountDice: false,
-  groupMoveMode: false,
+  groupMoveMode: true,
 };
 
 export interface GroupMemberMove {
@@ -330,7 +330,9 @@ export function promoteContiguousGoalTokens(
 
 export function isExtraRoll(diceValues: number[]): boolean {
   if (diceValues.length === 0) return false;
-  return diceValues.every((v) => v === 6);
+  if (diceValues.length === 1) return diceValues[0] === 6;
+  // Multi-dice: ALL dice showing the same number (doubles / triples / quads) grants an extra roll!
+  return diceValues.every((v) => v === diceValues[0]);
 }
 
 /**

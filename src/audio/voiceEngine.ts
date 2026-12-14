@@ -31,7 +31,7 @@ class CuteVoiceEngine {
   private masterGain: GainNode | null = null;
   private noiseBuf: AudioBuffer | null = null;
   private idleSuspendTimer: number | null = null;
-  private powerSaveMode = false;
+  private powerSaveMode = true;
   public muted = false;
   public volume = 1.0;
 
@@ -270,7 +270,7 @@ class CuteVoiceEngine {
       frog: { base: 430, shift: 1.05, wave: 'sawtooth', vibRate: 28, vibDepth: 34 },
       ghost: { base: 640, shift: 1.22, wave: 'sine', vibRate: 7.5, vibDepth: 28, echo: true },
       bear: { base: 340, shift: 0.92, wave: 'triangle' },
-      chick: { base: 980, shift: 1.5, wave: 'triangle' },
+      shimaenaga: { base: 1020, shift: 1.54, wave: 'sine', vibRate: 9, vibDepth: 12, echo: true },
       panda: { base: 480, shift: 1.08, wave: 'triangle', vibRate: 5, vibDepth: 8 },
       sheep: { base: 610, shift: 1.24, wave: 'sawtooth', vibRate: 13.5, vibDepth: 22 },
       monkey: { base: 760, shift: 1.38, wave: 'sawtooth', vibRate: 9, vibDepth: 16 },
@@ -300,9 +300,10 @@ class CuteVoiceEngine {
       } else if (charId === 'frog') {
         this.playFormant({ ...common, fStart: b * 0.95, fEnd: b * 1.25, dur: 0.13, vStart: 'e', vEnd: 'o' });
         this.playFormant({ ...common, delay: 0.14, fStart: b * 1.1, fEnd: b * 1.35, dur: 0.13, vStart: 'o', vEnd: 'o' });
-      } else if (charId === 'chick') {
-        this.playFormant({ ...common, fStart: b * 0.9, fMid: b * 1.35, fEnd: b * 1.0, dur: 0.11, vStart: 'i', vEnd: 'o' });
-        this.playFormant({ ...common, delay: 0.13, fStart: b * 1.0, fMid: b * 1.4, fEnd: b * 1.1, dur: 0.11, vStart: 'i', vEnd: 'o' });
+      } else if (charId === 'shimaenaga') {
+        // Airy snowy "chupi-pi!" Hokkaido Shima-enaga bird chirp
+        this.playFormant({ ...common, fStart: b * 0.96, fMid: b * 1.38, fEnd: b * 1.12, dur: 0.10, vStart: 'i', vEnd: 'u' });
+        this.playFormant({ ...common, delay: 0.115, fStart: b * 1.08, fMid: b * 1.46, fEnd: b * 1.24, dur: 0.12, vStart: 'i', vEnd: 'i' });
       } else if (charId === 'sheep') {
         this.playFormant({ ...common, fStart: b * 0.96, fMid: b * 1.12, fEnd: b * 0.98, dur: 0.28, vStart: 'e', vEnd: 'e' });
       } else if (charId === 'monkey') {
@@ -498,7 +499,7 @@ class CuteVoiceEngine {
       frog: { base: 440, shift: 1.06, wave: 'sawtooth', vibRate: 28, vibDepth: 34 },
       ghost: { base: 650, shift: 1.24, wave: 'sine', vibRate: 7.5, vibDepth: 26, echo: true },
       bear: { base: 360, shift: 0.94, wave: 'triangle' },
-      chick: { base: 980, shift: 1.52, wave: 'triangle' },
+      shimaenaga: { base: 1020, shift: 1.55, wave: 'sine', vibRate: 8, vibDepth: 10, echo: true },
       panda: { base: 500, shift: 1.10, wave: 'triangle', vibRate: 5, vibDepth: 8 },
       sheep: { base: 620, shift: 1.26, wave: 'sawtooth', vibRate: 13, vibDepth: 20 },
       monkey: { base: 770, shift: 1.40, wave: 'sawtooth', vibRate: 9, vibDepth: 15 },
@@ -612,7 +613,7 @@ class CuteVoiceEngine {
       // Short surprised cute squeak from the pin that bounced the die!
       const baseMap: Record<CharacterId, number> = {
         dog: 560, cat: 720, rabbit: 900, frog: 460,
-        ghost: 660, bear: 380, chick: 990, panda: 520,
+        ghost: 660, bear: 380, shimaenaga: 1020, panda: 520,
         sheep: 630, monkey: 780, mouse: 1050, eel: 560,
         squid: 640, calico: 750, chihuahua: 960, seal: 810,
       };
@@ -642,7 +643,7 @@ class CuteVoiceEngine {
     if (charId) {
       const baseMap: Record<CharacterId, number> = {
         dog: 560, cat: 720, rabbit: 900, frog: 460,
-        ghost: 660, bear: 380, chick: 990, panda: 520,
+        ghost: 660, bear: 380, shimaenaga: 1020, panda: 520,
         sheep: 630, monkey: 780, mouse: 1050, eel: 560,
         squid: 640, calico: 750, chihuahua: 960, seal: 810,
       };
@@ -679,7 +680,7 @@ class CuteVoiceEngine {
     if (charId) {
       const baseMap: Record<CharacterId, number> = {
         dog: 550, cat: 700, rabbit: 880, frog: 450,
-        ghost: 650, bear: 370, chick: 960, panda: 500,
+        ghost: 650, bear: 370, shimaenaga: 990, panda: 500,
         sheep: 620, monkey: 760, mouse: 1020, eel: 550,
         squid: 630, calico: 730, chihuahua: 940, seal: 790,
       };
@@ -733,7 +734,7 @@ class CuteVoiceEngine {
     if (charId) {
       const baseMap: Record<CharacterId, number> = {
         dog: 500, cat: 640, rabbit: 820, frog: 420,
-        ghost: 600, bear: 340, chick: 900, panda: 470,
+        ghost: 600, bear: 340, shimaenaga: 930, panda: 470,
         sheep: 580, monkey: 710, mouse: 960, eel: 510,
         squid: 590, calico: 680, chihuahua: 880, seal: 740,
       };
