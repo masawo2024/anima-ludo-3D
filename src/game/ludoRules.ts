@@ -24,6 +24,8 @@ export interface TokenState {
    */
   progress: number;
   finished: boolean;
+  /** Alive group ID when Group Move Mode is active (shared by >=2 unfinished pins) */
+  groupId?: string;
 }
 
 export interface OptionalRules {
@@ -33,13 +35,27 @@ export interface OptionalRules {
   instantGoalOnEntry: boolean;
   /** Roll as many dice simultaneously as your largest stack of pins on a single square (up to 4) */
   stackCountDice: boolean;
+  /** Group Move Mode: stacked pins form a conga-line group, roll groupSize dice, capture with any member & wipe all if hit */
+  groupMoveMode: boolean;
 }
 
 export const DEFAULT_OPTIONAL_RULES: OptionalRules = {
   noStackOwnPins: false,
   instantGoalOnEntry: false,
   stackCountDice: false,
+  groupMoveMode: false,
 };
+
+export interface GroupMemberMove {
+  tokenId: string;
+  seatIndex: number;
+  tokenIndex: number;
+  fromProgress: number;
+  toProgress: number;
+  pathProgresses: number[];
+  isGoal: boolean;
+  capturedTokenIds: string[];
+}
 
 export interface MoveOption {
   tokenId: string;
@@ -51,6 +67,10 @@ export interface MoveOption {
   isDeploy: boolean;
   isGoal: boolean;
   capturedTokenIds: string[];
+  /** Present when moving a living 2..4 pin group in Group Move Mode (ordered front-to-back) */
+  groupMemberMoves?: GroupMemberMove[];
+  /** All token IDs belonging to this group so clicking any member triggers the group move */
+  groupTokenIds?: string[];
 }
 
 export interface BoardSpec {
@@ -313,6 +333,130 @@ export function isExtraRoll(diceValues: number[]): boolean {
   return diceValues.every((v) => v === 6);
 }
 
+/**
+ * Reconcile living groups for Group Move Mode:
+ * - Waiting (-1) or finished pins leave their group.
+ * - Any 2+ unfinished pins of the same seat sharing a track square merge into one group.
+ * - Any group with fewer than 2 unfinished pins on the board dissolves.
+ */
+export function reconcileGroups(
+  boardType: BoardType,
+  tokens: TokenState[],
+  enabled: boolean
+): TokenState[] {
+  if (!enabled) {
+    return tokens.map((t) => (t.groupId ? { ...t, groupId: undefined } : { ...t }));
+  }
+
+  const spec = BOARD_SPECS[boardType];
+  const updated = tokens.map((t) => {
+    if (t.finished || t.progress < 0) {
+      return { ...t, groupId: undefined };
+    }
+    return { ...t };
+  });
+
+  // For each seat, merge any tokens sharing the same track square into a single groupId
+  for (let seat = 0; seat < 4; seat++) {
+    const active = updated.filter((t) => t.seatIndex === seat && !t.finished && t.progress >= 0);
+    if (active.length < 2) {
+      for (const t of active) t.groupId = undefined;
+      continue;
+    }
+
+    // Union-Find over active indices: tokens with same existing groupId OR same track square are connected!
+    const parent = active.map((_, i) => i);
+    const find = (i: number): number => {
+      while (parent[i] !== i) {
+        parent[i] = parent[parent[i]];
+        i = parent[i];
+      }
+      return i;
+    };
+    const unite = (a: number, b: number) => {
+      const ra = find(a);
+      const rb = find(b);
+      if (ra !== rb) parent[rb] = ra;
+    };
+
+    for (let i = 0; i < active.length; i++) {
+      for (let j = i + 1; j < active.length; j++) {
+        const ti = active[i];
+        const tj = active[j];
+        const sameGroup = Boolean(ti.groupId && ti.groupId === tj.groupId);
+        const sameTrackSquare =
+          ti.progress <= spec.lastTrackProgress &&
+          tj.progress <= spec.lastTrackProgress &&
+          ti.progress === tj.progress;
+        if (sameGroup || sameTrackSquare) {
+          unite(i, j);
+        }
+      }
+    }
+
+    const clusters = new Map<number, TokenState[]>();
+    for (let i = 0; i < active.length; i++) {
+      const r = find(i);
+      const list = clusters.get(r) ?? [];
+      list.push(active[i]);
+      clusters.set(r, list);
+    }
+
+    for (const members of clusters.values()) {
+      if (members.length >= 2) {
+        const minTok = Math.min(...members.map((m) => m.tokenIndex));
+        const gid = `g-${seat}-${minTok}`;
+        for (const m of members) m.groupId = gid;
+      } else {
+        members[0].groupId = undefined;
+      }
+    }
+  }
+
+  return updated;
+}
+
+/** Returns the largest living group size (0, or 2..4) for a seat in Group Move Mode */
+export function getMaxAliveGroupSize(
+  boardType: BoardType,
+  tokens: TokenState[],
+  seatIndex: number
+): number {
+  const normalized = reconcileGroups(boardType, tokens, true);
+  const counts = new Map<string, number>();
+  let maxSize = 0;
+  for (const tok of normalized) {
+    if (tok.seatIndex !== seatIndex || tok.finished || !tok.groupId) continue;
+    const next = (counts.get(tok.groupId) ?? 0) + 1;
+    counts.set(tok.groupId, next);
+    if (next > maxSize) maxSize = next;
+  }
+  return maxSize >= 2 ? maxSize : 0;
+}
+
+/** Expand directly captured enemy tokens so hitting ANY member of an enemy group knocks back the ENTIRE group! */
+export function expandCapturedGroupTokens(
+  tokens: TokenState[],
+  directCapturedIds: string[],
+  groupMoveMode: boolean
+): string[] {
+  if (!groupMoveMode || directCapturedIds.length === 0) return directCapturedIds;
+  const result = new Set<string>(directCapturedIds);
+  const hitGroupIds = new Set<string>();
+  for (const tid of directCapturedIds) {
+    const tok = tokens.find((t) => t.id === tid);
+    if (tok?.groupId) hitGroupIds.add(tok.groupId);
+  }
+  if (hitGroupIds.size > 0) {
+    for (const tok of tokens) {
+      if (!tok.finished && tok.progress >= 0 && tok.groupId && hitGroupIds.has(tok.groupId)) {
+        result.add(tok.id);
+      }
+    }
+  }
+  return Array.from(result);
+}
+
 /** Returns the largest number of a player's active pins currently stacked on any single board square (0..4) */
 export function getMaxOwnStackOnTrack(
   boardType: BoardType,
@@ -341,11 +485,27 @@ export function computeTurnDiceCount(params: {
   boardType: BoardType;
   tokens: TokenState[];
   seatIndex: number;
-}): { count: number; stackBonusActive: boolean; maxStack: number; accelActive: boolean } {
+}): {
+  count: number;
+  stackBonusActive: boolean;
+  groupBonusActive: boolean;
+  aliveGroupSize: number;
+  maxStack: number;
+  accelActive: boolean;
+} {
   const base = Math.max(1, Math.min(4, Math.floor(params.baseDiceCount)));
   const accelActive =
     params.accelTurnThreshold > 0 && params.turnCount >= params.accelTurnThreshold && base < 4;
   let count = accelActive ? Math.min(4, base + 1) : base;
+
+  const aliveGroupSize = params.optionalRules.groupMoveMode
+    ? getMaxAliveGroupSize(params.boardType, params.tokens, params.seatIndex)
+    : 0;
+  const groupBonusActive = params.optionalRules.groupMoveMode && aliveGroupSize > count;
+  if (groupBonusActive) {
+    count = Math.min(4, aliveGroupSize);
+  }
+
   const maxStack = params.optionalRules.stackCountDice
     ? getMaxOwnStackOnTrack(params.boardType, params.tokens, params.seatIndex)
     : 0;
@@ -353,17 +513,21 @@ export function computeTurnDiceCount(params: {
   if (stackBonusActive) {
     count = Math.min(4, maxStack);
   }
-  return { count, stackBonusActive, maxStack, accelActive };
+
+  return { count, stackBonusActive, groupBonusActive, aliveGroupSize, maxStack, accelActive };
 }
 
 export function getLegalMoves(
   boardType: BoardType,
-  tokens: TokenState[],
+  rawTokens: TokenState[],
   seatIndex: number,
   diceValues: number[],
   rules: OptionalRules = DEFAULT_OPTIONAL_RULES
 ): MoveOption[] {
   const spec = BOARD_SPECS[boardType];
+  const tokens = rules.groupMoveMode
+    ? reconcileGroups(boardType, rawTokens, true)
+    : rawTokens;
   const myTokens = tokens.filter((t) => t.seatIndex === seatIndex);
   const nextGoalSlot = getNextGoalSlot(boardType, tokens, seatIndex);
   if (nextGoalSlot < spec.goalZoneMin) return [];
@@ -371,6 +535,7 @@ export function getLegalMoves(
   const totalSteps = diceValues.reduce((acc, v) => acc + v, 0);
   const canDeploy = diceValues.some((v) => v === 5 || v === 6);
   const moves: MoveOption[] = [];
+  const handledGroupIds = new Set<string>();
 
   for (const tok of myTokens) {
     if (tok.finished) continue;
@@ -385,7 +550,7 @@ export function getLegalMoves(
           );
           if (ownOnStart) continue;
         }
-        const captured = tokens
+        const directCaptured = tokens
           .filter(
             (other) =>
               other.seatIndex !== seatIndex &&
@@ -393,6 +558,7 @@ export function getLegalMoves(
               toGlobalTrackIndex(boardType, other.seatIndex, other.progress) === destGlobal
           )
           .map((o) => o.id);
+        const captured = expandCapturedGroupTokens(tokens, directCaptured, rules.groupMoveMode);
 
         moves.push({
           tokenId: tok.id,
@@ -407,6 +573,126 @@ export function getLegalMoves(
         });
       }
       continue;
+    }
+
+    // Group Move Mode: move the entire living group together as a conga-line train!
+    if (rules.groupMoveMode && tok.groupId) {
+      if (handledGroupIds.has(tok.groupId)) continue;
+      handledGroupIds.add(tok.groupId);
+
+      // Order group members front-to-back (highest progress first; tie-break lowest tokenIndex)
+      const members = myTokens
+        .filter((m) => !m.finished && m.groupId === tok.groupId)
+        .sort((a, b) => (b.progress !== a.progress ? b.progress - a.progress : a.tokenIndex - b.tokenIndex));
+
+      if (members.length >= 2) {
+        const lead = members[0];
+        const leadRawTarget = lead.progress + totalSteps;
+        const simTokens = tokens.map((t) => ({ ...t }));
+        const memberMoves: GroupMemberMove[] = [];
+        const allCaptured = new Set<string>();
+
+        for (let idx = 0; idx < members.length; idx++) {
+          const m = members[idx];
+          const desiredRaw = idx === 0 ? leadRawTarget : Math.max(m.progress, leadRawTarget - idx);
+
+          if (desiredRaw <= m.progress) {
+            memberMoves.push({
+              tokenId: m.id,
+              seatIndex,
+              tokenIndex: m.tokenIndex,
+              fromProgress: m.progress,
+              toProgress: m.progress,
+              pathProgresses: [],
+              isGoal: false,
+              capturedTokenIds: [],
+            });
+            continue;
+          }
+
+          const slot = getNextGoalSlot(boardType, simTokens, seatIndex);
+          const canEnterGoal = slot >= spec.goalZoneMin;
+          const isGoal =
+            canEnterGoal &&
+            (rules.instantGoalOnEntry ? desiredRaw >= spec.homeStretchFirst : desiredRaw >= slot);
+          let targetProgress = isGoal ? slot : desiredRaw;
+
+          // Prevent overlapping in the goal stretch when multiple followers approach together
+          if (!isGoal && targetProgress >= spec.homeStretchFirst) {
+            while (
+              targetProgress >= spec.homeStretchFirst &&
+              simTokens.some(
+                (other) =>
+                  other.seatIndex === seatIndex &&
+                  other.id !== m.id &&
+                  other.progress === targetProgress
+              )
+            ) {
+              targetProgress -= 1;
+            }
+            if (targetProgress <= m.progress) {
+              targetProgress = m.progress;
+            }
+          }
+
+          const pathProgresses: number[] = [];
+          for (let p = m.progress + 1; p <= targetProgress; p++) {
+            pathProgresses.push(p);
+          }
+
+          const destGlobal =
+            pathProgresses.length > 0 ? toGlobalTrackIndex(boardType, seatIndex, targetProgress) : null;
+          let memCaptured: string[] = [];
+          if (destGlobal !== null) {
+            const direct = tokens
+              .filter(
+                (other) =>
+                  other.seatIndex !== seatIndex &&
+                  !other.finished &&
+                  toGlobalTrackIndex(boardType, other.seatIndex, other.progress) === destGlobal
+              )
+              .map((o) => o.id);
+            memCaptured = expandCapturedGroupTokens(tokens, direct, true);
+            for (const cid of memCaptured) allCaptured.add(cid);
+          }
+
+          // Update simulated token state for subsequent followers' goal slots
+          const simSelf = simTokens.find((t) => t.id === m.id);
+          if (simSelf) {
+            simSelf.progress = targetProgress;
+            simSelf.finished = isGoal;
+          }
+
+          memberMoves.push({
+            tokenId: m.id,
+            seatIndex,
+            tokenIndex: m.tokenIndex,
+            fromProgress: m.progress,
+            toProgress: targetProgress,
+            pathProgresses,
+            isGoal,
+            capturedTokenIds: memCaptured,
+          });
+        }
+
+        const leadMove = memberMoves[0];
+        if (leadMove && leadMove.pathProgresses.length > 0) {
+          moves.push({
+            tokenId: lead.id,
+            seatIndex,
+            tokenIndex: lead.tokenIndex,
+            fromProgress: leadMove.fromProgress,
+            toProgress: leadMove.toProgress,
+            pathProgresses: leadMove.pathProgresses,
+            isDeploy: false,
+            isGoal: memberMoves.some((mm) => mm.isGoal),
+            capturedTokenIds: Array.from(allCaptured),
+            groupMemberMoves: memberMoves,
+            groupTokenIds: members.map((m) => m.id),
+          });
+        }
+        continue;
+      }
     }
 
     const rawTarget = tok.progress + totalSteps;
@@ -443,7 +729,7 @@ export function getLegalMoves(
 
     let captured: string[] = [];
     if (destGlobal !== null) {
-      captured = tokens
+      const direct = tokens
         .filter(
           (other) =>
             other.seatIndex !== seatIndex &&
@@ -451,6 +737,7 @@ export function getLegalMoves(
             toGlobalTrackIndex(boardType, other.seatIndex, other.progress) === destGlobal
         )
         .map((o) => o.id);
+      captured = expandCapturedGroupTokens(tokens, direct, rules.groupMoveMode);
     }
 
     moves.push({
@@ -501,8 +788,8 @@ export function chooseCpuMove(
     const curGlobal = toGlobalTrackIndex(boardType, m.seatIndex, m.fromProgress);
     const destGlobal = toGlobalTrackIndex(boardType, m.seatIndex, m.toProgress);
 
-    // When stackCountDice is enabled, reward stacking onto your own pin on a track square!
-    if (rules.stackCountDice && destGlobal !== null) {
+    // When stackCountDice or groupMoveMode is enabled, reward stacking onto your own pin to form/grow a group!
+    if ((rules.stackCountDice || rules.groupMoveMode) && destGlobal !== null && !m.groupMemberMoves) {
       const ownAtDest = tokens.filter(
         (t) =>
           t.seatIndex === m.seatIndex &&
@@ -511,8 +798,12 @@ export function chooseCpuMove(
           toGlobalTrackIndex(boardType, t.seatIndex, t.progress) === destGlobal
       ).length;
       if (ownAtDest > 0) {
-        score += 34 * ownAtDest;
+        score += (rules.groupMoveMode ? 48 : 34) * ownAtDest;
       }
+    }
+    // Reward advancing a living group toward goal!
+    if (m.groupMemberMoves && m.groupMemberMoves.length >= 2) {
+      score += 22 * m.groupMemberMoves.length;
     }
 
     for (const other of tokens) {

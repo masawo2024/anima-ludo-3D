@@ -650,71 +650,89 @@ def build_character(char_id, mats):
         parts += add_cute_eyes("chick", -0.335, 1.06, x_off=0.145, eye_r=0.056, dark_mat=dark, white_mat=white, cheek_mat=cheek, cheek_z_off=-0.075, cheek_x_off=0.23)
 
     elif char_id == "panda":
-        # Panda — Cute Bamboo Panda Ludo Pin
-        black = mats["panda_black"]
-        leaf_m = mats["leaf_green"]
-        parts += create_ludo_pin_base("panda", white, team, wood_base)
+        # Panda — Warm Minimalist Kawaii Picture-Book Panda (modeled closely after user's reference!)
+        ivory = mats["panda_ivory"]
+        brown = mats["panda_brown"]
+        eye_dark = mats["panda_eye_dark"]
+        peach_cheek = mats["panda_cheek"]
+        parts += create_ludo_pin_base("panda", ivory, team, wood_base)
 
-        # Black shoulder strap / band around pawn body
-        band = add_torus("panda_band", 0.225, 0.058, (0, 0, 0.60), scale=(1.0, 1.0, 1.25), mat=black)
+        # Warm olive-brown shoulder band around pawn body
+        band = add_torus("panda_band", 0.225, 0.058, (0, 0, 0.60), scale=(1.0, 1.0, 1.25), mat=brown)
         parts.append(band)
 
-        # Round white head
-        head = add_sphere("panda_head", 0.37, (0, 0, 1.04), scale=(1.08, 0.96, 0.94), mat=white)
+        # Smooth, wide, gentle chubby oval ivory head (clean illustration silhouette!)
+        head = add_sphere("panda_head", 0.375, (0, 0, 1.04), scale=(1.13, 0.96, 0.92), mat=ivory, segs=36, rings=24)
         parts.append(head)
 
-        # Round black ears
+        # Generous big round warm olive-brown ears perched high on both sides
         for sgn in (-1, 1):
-            ear = add_sphere(f"panda_ear_{sgn}", 0.125, (sgn * 0.27, 0.0, 1.32), scale=(1.0, 0.65, 1.0), mat=black)
+            ear = add_sphere(
+                f"panda_ear_{sgn}", 0.148,
+                (sgn * 0.285, 0.01, 1.325),
+                scale=(1.0, 0.60, 1.0),
+                mat=brown, segs=24, rings=16
+            )
             parts.append(ear)
 
-        # Super cute, warm baby-panda eye patches + big sparkling kawaii dark eyes (NO scary white sclera ring!)
-        patch_soft = mats["panda_patch"]
+        # Signature tilted oval eye patches + gentle dark vertical-oval eyes + soft circular peach cheeks!
         for side, sgn in (("L", -1), ("R", 1)):
-            # Soft gently drooping teardrop eye patch
+            # Tilted oval eye patch: top leans inward toward nose bridge, bottom leans outward toward cheek!
             patch = add_sphere(
-                f"panda_patch_{side}", 0.116,
-                (sgn * 0.152, -0.308, 1.042),
-                scale=(1.12, 0.38, 0.94),
-                rot=(math.radians(8), sgn * math.radians(-24), sgn * math.radians(22)),
-                mat=patch_soft, segs=24, rings=16
+                f"panda_patch_{side}", 0.114,
+                (sgn * 0.168, -0.312, 1.045),
+                scale=(0.82, 0.36, 1.16),
+                rot=(math.radians(6), -sgn * math.radians(32), sgn * math.radians(16)),
+                mat=brown, segs=26, rings=18
             )
-            # Big glossy round chibi eye nestled warmly inside the patch
+            # Calm, cozy vertical-oval dark eye nestled slightly inward inside the patch (no harsh white dots!)
             eye = add_sphere(
-                f"panda_eye_{side}", 0.056,
-                (sgn * 0.138, -0.344, 1.054),
-                scale=(0.98, 0.60, 1.08),
-                mat=dark, segs=22, rings=14
+                f"panda_eye_{side}", 0.053,
+                (sgn * 0.146, -0.344, 1.052),
+                scale=(0.66, 0.45, 1.12),
+                rot=(0, -sgn * math.radians(10), sgn * math.radians(14)),
+                mat=eye_dark, segs=22, rings=14
             )
-            # Large bright upper-left catchlight + cute tiny lower-right sparkle!
-            hi_big = add_sphere(
-                f"panda_eye_hi1_{side}", 0.023,
-                (sgn * 0.138 - 0.017, -0.376, 1.076),
-                scale=(1.0, 0.55, 1.0),
-                mat=white, segs=14, rings=10
-            )
-            hi_small = add_sphere(
-                f"panda_eye_hi2_{side}", 0.011,
-                (sgn * 0.138 + 0.015, -0.375, 1.036),
-                scale=(1.0, 0.55, 1.0),
-                mat=white, segs=10, rings=8
-            )
+            # Soft circular pastel-peach blush cheek right below the outer eye patch
             ch = add_sphere(
-                f"panda_cheek_{side}", 0.074,
-                (sgn * 0.248, -0.295, 0.952),
-                scale=(1.12, 0.44, 0.66),
-                rot=(0, 0, sgn * 0.35),
-                mat=cheek, segs=16, rings=10
+                f"panda_cheek_{side}", 0.072,
+                (sgn * 0.258, -0.286, 0.948),
+                scale=(1.02, 0.36, 0.92),
+                rot=(0, 0, sgn * math.radians(36)),
+                mat=peach_cheek, segs=18, rings=12
             )
-            parts += [patch, eye, hi_big, hi_small, ch]
+            parts += [patch, eye, ch]
 
-        # Cute plump muzzle & sweet tiny panda smile
+        # Cute rounded inverted-triangle nose + short vertical stem + crisp "ω" smile!
+        nose = add_sphere(
+            "panda_nose", 0.048,
+            (0, -0.364, 0.985),
+            scale=(1.26, 0.56, 0.80),
+            mat=brown, segs=20, rings=14
+        )
+        nose_stem = add_cylinder(
+            "panda_nose_stem", 0.014, 0.062,
+            (0, -0.364, 0.950),
+            scale=(1.0, 0.65, 1.0),
+            mat=brown, verts=14
+        )
+        parts += [nose, nose_stem]
+
+        # Crisp silky-smooth "ω" smile curve conforming neatly to the front ivory face
         for sgn in (-1, 1):
-            parts.append(add_sphere(f"panda_pad_{sgn}", 0.068, (sgn * 0.056, -0.342, 0.955), scale=(1.12, 0.62, 0.82), mat=white, segs=16, rings=10))
-        nose = add_sphere("panda_nose", 0.042, (0, -0.382, 0.992), scale=(1.22, 0.66, 0.80), mat=dark)
-        parts += add_cute_smile("panda", -0.365, 0.946, dark, width=0.088)
-        leaf = add_sphere("panda_leaf", 0.09, (0.06, -0.02, 1.39), scale=(1.4, 0.65, 0.28), rot=(0, math.radians(-20), math.radians(20)), mat=leaf_m)
-        parts += [nose, leaf]
+            for si in range(15):
+                u = si / 14.0
+                # Dip gently from center (0, 0.922) down to bottom of U (0.046, 0.908) then curl up to (0.092, 0.934)
+                mx = sgn * (u * 0.092)
+                mz = 0.922 - math.sin(u * math.pi) * 0.016 + (u * u) * 0.014
+                my = -0.364 + (mx * mx) * 1.15
+                bead = add_sphere(
+                    f"panda_mouth_{sgn}_{si}", 0.0155,
+                    (mx, my, mz),
+                    scale=(1.0, 0.58, 1.0),
+                    mat=brown, segs=12, rings=8
+                )
+                parts.append(bead)
 
     elif char_id == "sheep":
         # Moko — Fluffy Cloud-Wool Sheep Ludo Pin!
@@ -1456,6 +1474,10 @@ def main():
         "beak_orange": make_mat("BeakOrange", "#FF9430", roughness=0.32, coat=0.25),
         "panda_black": make_mat("PandaBlack", "#3A3331", roughness=0.42, coat=0.12),
         "panda_patch": make_mat("PandaPatch", "#4A423F", roughness=0.48, coat=0.08),
+        "panda_ivory": make_mat("PandaIvory", "#FFFDF2", roughness=0.42, coat=0.10),
+        "panda_brown": make_mat("PandaBrown", "#4E4A36", roughness=0.48, coat=0.06),
+        "panda_eye_dark": make_mat("PandaEyeDark", "#211E14", roughness=0.34, coat=0.16),
+        "panda_cheek": make_mat("PandaCheek", "#FFCBC4", roughness=0.52, coat=0.05),
         "sheep_wool": make_mat("SheepWool", "#FCF8F0", roughness=0.52, coat=0.06),
         "sheep_face": make_mat("SheepFace", "#F7DFC4", roughness=0.42, coat=0.12),
         "sheep_horn": make_mat("SheepHorn", "#E2C088", roughness=0.36, coat=0.20),
@@ -1476,6 +1498,39 @@ def main():
         "seal_spot": make_mat("SealSpot", "#4B515C", roughness=0.38, coat=0.14),
         "seal_scarf": make_mat("SealScarf", "#5EC2E6", roughness=0.34, coat=0.22),
     }
+
+    if os.environ.get("ONLY_PANDA") == "1":
+        obj = build_character("panda", mats)
+        export_glb(obj, os.path.join(MODELS_DIR, "panda.glb"))
+        print(f"Exported panda.glb ({len(obj.data.polygons)} polys)")
+        # Render fast close-up check of Panda!
+        scene = bpy.context.scene
+        scene.render.engine = "CYCLES"
+        scene.cycles.device = "CPU"
+        scene.cycles.samples = 20
+        scene.cycles.use_denoising = True
+        scene.render.resolution_x = 480
+        scene.render.resolution_y = 480
+        scene.render.filepath = os.path.join(BLENDER_DIR, "panda_preview.png")
+        world = bpy.data.worlds.new("PandaWorld")
+        scene.world = world
+        world.use_nodes = True
+        bg = next(n for n in world.node_tree.nodes if n.type == "BACKGROUND")
+        bg.inputs["Color"].default_value = hex_to_rgba("#F7EFE2")
+        bg.inputs["Strength"].default_value = 0.95
+        bpy.ops.object.light_add(type="AREA", location=(-2.0, -3.5, 3.5))
+        key = bpy.context.active_object
+        key.data.energy = 320
+        key.data.size = 3.0
+        key.rotation_euler = (math.radians(52), 0, math.radians(-28))
+        bpy.ops.object.camera_add(location=(0.0, -2.6, 1.15))
+        cam = bpy.context.active_object
+        cam.data.lens = 48
+        cam.rotation_euler = (Vector((0, 0, 0.95)) - cam.location).to_track_quat("-Z", "Y").to_euler()
+        scene.camera = cam
+        bpy.ops.render.render(write_still=True)
+        print("Rendered panda_preview.png")
+        return
 
     # Put updated Matarou, cute Panda & brand-new Gomatan right in the front row while exporting all 16 .glb files!
     char_ids = [

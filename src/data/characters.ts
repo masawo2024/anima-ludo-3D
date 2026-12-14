@@ -170,7 +170,7 @@ export const CHARACTERS: CharacterDef[] = [
     name: 'ぱんだ',
     species: 'パンダ',
     emoji: '🐼',
-    modelUrl: './models/panda.glb?v=2',
+    modelUrl: './models/panda.glb?v=3',
     accentHex: '#5A5350',
     softHex: '#EFECE9',
     lines: {

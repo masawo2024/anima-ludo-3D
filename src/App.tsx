@@ -40,6 +40,7 @@ import {
   getNextGoalSlot,
   isExtraRoll,
   promoteContiguousGoalTokens,
+  reconcileGroups,
 } from './game/ludoRules';
 import { DiceSwipeThrowInput, LudoScene3D } from './three/LudoScene3D';
 
@@ -667,69 +668,102 @@ export default function App() {
         sayLine(mover.seatIndex, moverChar.lines.deploy);
       }
 
-      // 1. Animate step-by-step hopping:
+      // 1. Animate step-by-step hopping (solo OR conga-line staggered Group Move!):
       //    - Steps onto & squishes any pin jumped over on intermediate cells!
       //    - Fires physical body-contact knockback on the final hop BEFORE the two pins ever overlap!
-      let knockbackPromise: Promise<void> | null = null;
-      await sc.animateTokenMove(
-        move.tokenId,
-        move.seatIndex,
-        move.tokenIndex,
-        move.pathProgresses,
-        move.isDeploy,
-        mult,
-        {
-          onLand: (stepIdx) => {
-            voiceEngine.playPinLand(stepIdx);
-          },
-          onHeadStomp: (stompedCharId) => {
-            voiceEngine.playHeadStomp(stompedCharId);
-          },
-          onCountCue: (stepIdx) => {
-            if (!move.isDeploy) {
-              const cnt = stepIdx + 1;
-              setStepCount(cnt);
-              voiceEngine.speakStepCount(mover.characterId, cnt, mult, 0.018);
-              if (!knockbackPromise) {
-                sayLine(mover.seatIndex, `${COUNT_WORDS[(cnt - 1) % COUNT_WORDS.length]}`);
-              }
-            }
-          },
-          onDieKick: () => {
-            voiceEngine.playDieKick();
-          },
-          onDieLift: (liftCharId, setDownDelay) => {
-            voiceEngine.playDieLift(liftCharId, setDownDelay);
-          },
-          onCaptureImpact: (impactDirX, impactDirZ) => {
-            if (move.capturedTokenIds.length === 0 || knockbackPromise) return;
-            voiceEngine.playKnockBounce();
-            voiceEngine.playVoice(mover.characterId, 'capture');
-            sayLine(mover.seatIndex, `💥 ${moverChar.lines.capture}`);
+      const isGroupMove = Boolean(move.groupMemberMoves && move.groupMemberMoves.length >= 2);
+      const knockbackPromises: Promise<void>[] = [];
+      const launchedCaptureIds = new Set<string>();
+      let captureVoiceFired = false;
 
-            const firstVictimTok = tokensRef.current.find((t) => t.id === move.capturedTokenIds[0]);
-            if (firstVictimTok) {
-              const victimPlayer = playersRef.current.find((p) => p.seatIndex === firstVictimTok.seatIndex);
-              if (victimPlayer) {
-                setTimeout(() => {
-                  if (sid === sessionIdRef.current) {
-                    // Play victim's surprised voice WITHOUT overwriting the active mover's speech bubble!
-                    voiceEngine.playVoice(victimPlayer.characterId, 'captured');
-                  }
-                }, Math.round(220 / mult));
-              }
-            }
+      const triggerCaptureKnockback = (impactDirX: number, impactDirZ: number, targetIds: string[]) => {
+        const freshTargets = targetIds.filter((id) => !launchedCaptureIds.has(id));
+        if (freshTargets.length === 0) return;
+        for (const id of freshTargets) launchedCaptureIds.add(id);
 
-            knockbackPromise = sc.animateKnockbackToHome(
-              move.capturedTokenIds,
-              mult,
-              () => voiceEngine.playHomeLand(),
-              { x: impactDirX, z: impactDirZ }
-            );
-          },
+        voiceEngine.playKnockBounce();
+        if (!captureVoiceFired) {
+          captureVoiceFired = true;
+          voiceEngine.playVoice(mover.characterId, 'capture');
+          sayLine(
+            mover.seatIndex,
+            freshTargets.length >= 2
+              ? `💥 グループぜんいん弾き飛ばしたっ！${moverChar.lines.capture}`
+              : `💥 ${moverChar.lines.capture}`
+          );
+
+          const firstVictimTok = tokensRef.current.find((t) => t.id === freshTargets[0]);
+          if (firstVictimTok) {
+            const victimPlayer = playersRef.current.find((p) => p.seatIndex === firstVictimTok.seatIndex);
+            if (victimPlayer) {
+              setTimeout(() => {
+                if (sid === sessionIdRef.current) {
+                  voiceEngine.playVoice(victimPlayer.characterId, 'captured');
+                }
+              }, Math.round(220 / mult));
+            }
+          }
+        }
+
+        knockbackPromises.push(
+          sc.animateKnockbackToHome(
+            freshTargets,
+            mult,
+            () => voiceEngine.playHomeLand(),
+            { x: impactDirX, z: impactDirZ }
+          )
+        );
+      };
+
+      const sharedMoveCallbacks = {
+        onLand: (stepIdx: number) => {
+          voiceEngine.playPinLand(stepIdx);
         },
-        move.capturedTokenIds
-      );
+        onHeadStomp: (stompedCharId: CharacterId) => {
+          voiceEngine.playHeadStomp(stompedCharId);
+        },
+        onCountCue: (stepIdx: number) => {
+          if (!move.isDeploy) {
+            const cnt = stepIdx + 1;
+            setStepCount(cnt);
+            voiceEngine.speakStepCount(mover.characterId, cnt, mult, 0.018);
+            if (!captureVoiceFired) {
+              sayLine(mover.seatIndex, `${COUNT_WORDS[(cnt - 1) % COUNT_WORDS.length]}`);
+            }
+          }
+        },
+        onDieKick: () => {
+          voiceEngine.playDieKick();
+        },
+        onDieLift: (liftCharId: CharacterId, setDownDelay: number) => {
+          voiceEngine.playDieLift(liftCharId, setDownDelay);
+        },
+      };
+
+      if (isGroupMove && move.groupMemberMoves) {
+        await sc.animateGroupMove(move.groupMemberMoves, mult, {
+          ...sharedMoveCallbacks,
+          onCaptureImpact: (impactDirX, impactDirZ, capturedIds) => {
+            triggerCaptureKnockback(impactDirX, impactDirZ, capturedIds);
+          },
+        });
+      } else {
+        await sc.animateTokenMove(
+          move.tokenId,
+          move.seatIndex,
+          move.tokenIndex,
+          move.pathProgresses,
+          move.isDeploy,
+          mult,
+          {
+            ...sharedMoveCallbacks,
+            onCaptureImpact: (impactDirX, impactDirZ) => {
+              triggerCaptureKnockback(impactDirX, impactDirZ, move.capturedTokenIds);
+            },
+          },
+          move.capturedTokenIds
+        );
+      }
       if (sid !== sessionIdRef.current) return;
 
       // Hold the final counted number briefly when no capture occurred (captures already hold during knockback flight!)
@@ -739,30 +773,56 @@ export default function App() {
       }
       setStepCount(null);
 
-      // 2. Apply state update (pack sequentially into last 4 goal slots; reset captured pins to -1)
+      // 2. Apply state update (handle both solo & group member moves; pack goal slots; reset captured pins to -1)
+      const memberMoveMap = new Map(
+        (move.groupMemberMoves ?? []).map((mm) => [mm.tokenId, mm])
+      );
       let nextTokens = tokensRef.current.map((t) => {
-        if (t.id === move.tokenId) {
-          return { ...t, progress: move.toProgress, finished: move.isGoal ? true : t.finished };
+        const gmm = memberMoveMap.get(t.id);
+        if (gmm) {
+          return {
+            ...t,
+            progress: gmm.toProgress,
+            finished: gmm.isGoal ? true : t.finished,
+            groupId: gmm.isGoal ? undefined : t.groupId,
+          };
+        }
+        if (!isGroupMove && t.id === move.tokenId) {
+          return {
+            ...t,
+            progress: move.toProgress,
+            finished: move.isGoal ? true : t.finished,
+            groupId: move.isGoal ? undefined : t.groupId,
+          };
         }
         if (move.capturedTokenIds.includes(t.id)) {
-          return { ...t, progress: -1, finished: false };
+          return { ...t, progress: -1, finished: false, groupId: undefined };
         }
         return t;
       });
       if (move.isGoal) {
         nextTokens = promoteContiguousGoalTokens(boardTypeRef.current, nextTokens, move.seatIndex).tokens;
       }
+      // Reconcile living groups (merges newly stacked pins, dissolves 1-pin remnants)
+      nextTokens = reconcileGroups(
+        boardTypeRef.current,
+        nextTokens,
+        optionalRulesRef.current.groupMoveMode
+      );
       setTokens(nextTokens);
       tokensRef.current = nextTokens;
 
-      // 3. Wait for the already-launched physical collision knockback flight to finish landing at home!
+      // 3. Wait for all launched physical collision knockback flights (plus any unlaunched fallback) to finish landing at home!
       if (move.capturedTokenIds.length > 0) {
-        if (!knockbackPromise) {
-          knockbackPromise = sc.animateKnockbackToHome(move.capturedTokenIds, mult, () => {
-            voiceEngine.playHomeLand();
-          });
+        const remainingCaps = move.capturedTokenIds.filter((id) => !launchedCaptureIds.has(id));
+        if (remainingCaps.length > 0) {
+          knockbackPromises.push(
+            sc.animateKnockbackToHome(remainingCaps, mult, () => {
+              voiceEngine.playHomeLand();
+            })
+          );
         }
-        await knockbackPromise;
+        await Promise.all(knockbackPromises);
         if (sid !== sessionIdRef.current) return;
       }
 
@@ -771,7 +831,13 @@ export default function App() {
       // 4. Goal celebration & finish check
       let updatedRankings = rankingsRef.current;
       if (move.isGoal) {
-        sc.celebrateGoal(move.seatIndex, move.toProgress);
+        if (isGroupMove && move.groupMemberMoves) {
+          for (const mm of move.groupMemberMoves) {
+            if (mm.isGoal) sc.celebrateGoal(move.seatIndex, mm.toProgress);
+          }
+        } else {
+          sc.celebrateGoal(move.seatIndex, move.toProgress);
+        }
         sayLine(mover.seatIndex, `👑 ${moverChar.lines.goal}`);
 
         const finishedCount = nextTokens.filter(
@@ -864,7 +930,9 @@ export default function App() {
       if (phaseRef.current !== 'choosing_move') return;
       const p = playersRef.current.find((pl) => pl.seatIndex === currentSeatRef.current);
       if (!p || p.type !== 'human') return;
-      const chosen = legalMovesRef.current.find((m) => m.tokenId === tokenId);
+      const chosen = legalMovesRef.current.find(
+        (m) => m.tokenId === tokenId || m.groupTokenIds?.includes(tokenId)
+      );
       if (chosen) {
         executeMove(chosen);
       }
@@ -993,7 +1061,7 @@ export default function App() {
     // CPU chooses smartly after a brief rhythmic beat
     if (p.type === 'cpu') {
       setLegalMoves(moves);
-      sc.setSelectableTokens(moves.map((m) => m.tokenId));
+      sc.setSelectableTokens(moves.flatMap((m) => m.groupTokenIds ?? [m.tokenId]));
       await sleep(Math.round(300 / mult));
       if (sid !== sessionIdRef.current) return;
       const cpuChoice = chooseCpuMove(
@@ -1015,10 +1083,10 @@ export default function App() {
       return;
     }
 
-    // Let human choose which glowing 3D pin to move!
+    // Let human choose which glowing 3D pin (or group!) to move!
     setLegalMoves(moves);
     setPhase('choosing_move');
-    sc.setSelectableTokens(moves.map((m) => m.tokenId));
+    sc.setSelectableTokens(moves.flatMap((m) => m.groupTokenIds ?? [m.tokenId]));
     sayLine(seat, '✨ 光るピンをタッチ！');
   }, [advanceTurn, executeMove, sayLine, screen]);
 
@@ -1196,8 +1264,13 @@ export default function App() {
       resumeSeat = nextValid ? nextValid.seatIndex : activePlayers[0].seatIndex;
     }
 
-    setTokens(reconciled);
-    tokensRef.current = reconciled;
+    const finalReconciled = reconcileGroups(
+      boardTypeRef.current,
+      reconciled,
+      optionalRulesRef.current.groupMoveMode
+    );
+    setTokens(finalReconciled);
+    tokensRef.current = finalReconciled;
     setRankings(filteredRankings);
     rankingsRef.current = filteredRankings;
     setCurrentSeat(resumeSeat);
@@ -1218,7 +1291,7 @@ export default function App() {
       accelTurnThreshold: accelThresholdRef.current,
       optionalRules: optionalRulesRef.current,
       boardType: boardTypeRef.current,
-      tokens: reconciled,
+      tokens: finalReconciled,
       seatIndex: resumeSeat,
     }).count;
     const resumeP = players.find((p) => p.seatIndex === resumeSeat);
@@ -1232,7 +1305,7 @@ export default function App() {
     sceneRef.current?.setCameraTilt(cameraTiltDeg, followPlayerView && resumeP ? resumeP.facingDeg : 0);
     sceneRef.current?.setLobbyMode(false);
     sceneRef.current?.setDiceCount(resumeDice, false);
-    sceneRef.current?.syncTokens(players, reconciled);
+    sceneRef.current?.syncTokens(players, finalReconciled);
     sceneRef.current?.setActiveSeatHighlight(resumeSeat);
     sceneRef.current?.setSelectableTokens([]);
   };
@@ -1832,6 +1905,7 @@ export default function App() {
                       ...prev,
                       noStackOwnPins: !prev.noStackOwnPins,
                       stackCountDice: !prev.noStackOwnPins ? false : prev.stackCountDice,
+                      groupMoveMode: !prev.noStackOwnPins ? false : prev.groupMoveMode,
                     }))
                   }
                   className={`pill-btn ${optionalRules.noStackOwnPins ? 'active' : ''}`}
@@ -1866,6 +1940,20 @@ export default function App() {
                   title="同じマスに重なっている自分のピンの数（最大4個）だけダイスを同時に振れます"
                 >
                   🎲 1マスのピン数だけダイス同時振り: {optionalRules.stackCountDice ? 'ON' : 'OFF'}
+                </button>
+                <button
+                  onClick={() =>
+                    setOptionalRules((prev) => ({
+                      ...prev,
+                      groupMoveMode: !prev.groupMoveMode,
+                      noStackOwnPins: !prev.groupMoveMode ? false : prev.noStackOwnPins,
+                    }))
+                  }
+                  className={`pill-btn ${optionalRules.groupMoveMode ? 'active' : ''}`}
+                  style={{ padding: '4px 10px', borderRadius: 9, fontSize: 11, fontWeight: 800 }}
+                  title="同じマスの複数ピンが先頭に続いて一列移動！グループのコマ数分ダイス同時振り＆敵に当たると全員待機へ！"
+                >
+                  🚃 グループ移動モード: {optionalRules.groupMoveMode ? 'ON' : 'OFF'}
                 </button>
               </div>
             </div>
@@ -2781,7 +2869,21 @@ export default function App() {
                       >
                         P{currentSeat + 1}・{isHumanTurn ? '人間' : 'CPU'}
                       </span>
-                      {turnDiceInfo.stackBonusActive && (
+                      {optionalRules.groupMoveMode && turnDiceInfo.aliveGroupSize >= 2 ? (
+                        <span
+                          style={{
+                            fontSize: 10,
+                            fontWeight: 900,
+                            padding: '2px 6px',
+                            borderRadius: 999,
+                            background: '#D3F9D8',
+                            color: '#1B6B2E',
+                            whiteSpace: 'nowrap',
+                          }}
+                        >
+                          🚃 {turnDiceInfo.aliveGroupSize}人グループ! 🎲×{turnDiceInfo.count}
+                        </span>
+                      ) : turnDiceInfo.stackBonusActive ? (
                         <span
                           style={{
                             fontSize: 10,
@@ -2795,7 +2897,7 @@ export default function App() {
                         >
                           🎲×{turnDiceInfo.count} 重なり!
                         </span>
-                      )}
+                      ) : null}
                       {sixStreak > 0 && (
                         <span
                           style={{

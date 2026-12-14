@@ -3,6 +3,7 @@ import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { CHARACTERS, CharacterId } from '../data/characters';
 import {
   BoardType,
+  GroupMemberMove,
   PlayerConfig,
   SeatOrientation,
   TokenState,
@@ -200,6 +201,7 @@ export class LudoScene3D {
   private boardType: BoardType = 'octagon';
   private boardGroup: THREE.Group | null = null;
   private seatHighlightMesh: THREE.Mesh | null = null;
+  private groupLinksGroup = new THREE.Group();
 
   // Pre-cached shared geometries/materials so burst effects cause 0ms GC/shader stutter
   private softShadowMat: THREE.MeshBasicMaterial;
@@ -356,6 +358,7 @@ export class LudoScene3D {
 
     this.setupLights();
     this.buildTabletop();
+    this.scene.add(this.groupLinksGroup);
 
     // Inviting warm pulsing ring shown under the waiting die when it's a human player's turn to swipe-roll
     this.dieReadyRingMesh = new THREE.Mesh(
@@ -1414,6 +1417,9 @@ export class LudoScene3D {
       });
     }
 
+    // Render glowing team-colored group rings & train connectors for alive groups in Group Move Mode!
+    this.rebuildGroupLinks(tokens);
+
     // Safety check: if clustering/repositioning pins caused a stationary die to touch a pin, lift it cleanly out!
     if (!instant) {
       const reserved: { x: number; z: number; minDist: number }[] = [];
@@ -1430,6 +1436,85 @@ export class LudoScene3D {
             die.position.x = clearSpot.x;
             die.position.z = clearSpot.z;
           }
+        }
+      }
+    }
+  }
+
+  /** Rebuild glowing visual group-link rings & dotted train connectors for living groups */
+  private rebuildGroupLinks(tokens: TokenState[]) {
+    while (this.groupLinksGroup.children.length > 0) {
+      const child = this.groupLinksGroup.children[0] as THREE.Mesh;
+      this.groupLinksGroup.remove(child);
+      child.geometry?.dispose?.();
+      if (Array.isArray(child.material)) {
+        child.material.forEach((m) => m.dispose());
+      } else {
+        (child.material as THREE.Material | undefined)?.dispose?.();
+      }
+    }
+
+    const byGroup = new Map<string, TokenState[]>();
+    for (const tok of tokens) {
+      if (tok.finished || tok.progress < 0 || !tok.groupId) continue;
+      const arr = byGroup.get(tok.groupId) ?? [];
+      arr.push(tok);
+      byGroup.set(tok.groupId, arr);
+    }
+
+    const spec = getBoardSpec(this.boardType);
+    const linkY = BOARD_TOP_Y + 0.036;
+
+    for (const members of byGroup.values()) {
+      if (members.length < 2) continue;
+      members.sort((a, b) => (b.progress !== a.progress ? b.progress - a.progress : a.tokenIndex - b.tokenIndex));
+      const seatHex = spec.teamColors[members[0].seatIndex]?.hex ?? '#F59E0B';
+
+      const ringGeo = new THREE.RingGeometry(0.41, 0.50, 24);
+      const ringMat = new THREE.MeshBasicMaterial({
+        color: seatHex,
+        side: THREE.DoubleSide,
+        transparent: true,
+        opacity: 0.72,
+        depthWrite: false,
+      });
+
+      const positions: THREE.Vector3[] = [];
+      for (const m of members) {
+        const tv = this.tokenVisuals.get(m.id);
+        if (!tv) continue;
+        positions.push(tv.basePos.clone());
+        const rMesh = new THREE.Mesh(ringGeo.clone(), ringMat.clone());
+        rMesh.rotation.x = -Math.PI / 2;
+        rMesh.position.set(tv.basePos.x, linkY, tv.basePos.z);
+        this.groupLinksGroup.add(rMesh);
+      }
+      ringGeo.dispose();
+      ringMat.dispose();
+
+      // Draw glowing cute stepping beads connecting consecutive group members across cells!
+      for (let i = 0; i < positions.length - 1; i++) {
+        const a = positions[i];
+        const b = positions[i + 1];
+        const dist = Math.hypot(b.x - a.x, b.z - a.z);
+        if (dist < 0.35) continue;
+        const beadCount = Math.max(3, Math.min(7, Math.round(dist * 3.4)));
+        for (let bi = 1; bi < beadCount; bi++) {
+          const f = bi / beadCount;
+          const bx = THREE.MathUtils.lerp(a.x, b.x, f);
+          const bz = THREE.MathUtils.lerp(a.z, b.z, f);
+          const dotGeo = new THREE.CircleGeometry(0.11, 14);
+          const dotMat = new THREE.MeshBasicMaterial({
+            color: seatHex,
+            side: THREE.DoubleSide,
+            transparent: true,
+            opacity: 0.78,
+            depthWrite: false,
+          });
+          const dot = new THREE.Mesh(dotGeo, dotMat);
+          dot.rotation.x = -Math.PI / 2;
+          dot.position.set(bx, linkY + 0.005, bz);
+          this.groupLinksGroup.add(dot);
         }
       }
     }
@@ -2799,7 +2884,8 @@ export class LudoScene3D {
       onHeadStomp?: (charId: CharacterId) => void;
       onCaptureImpact?: (impactDirX: number, impactDirZ: number) => void;
     },
-    captureTargetIds: string[] = []
+    captureTargetIds: string[] = [],
+    ignoreStompTokenIds: string[] = []
   ): Promise<void> {
     const tv = this.tokenVisuals.get(tokenId);
     if (!tv || pathProgresses.length === 0) return;
@@ -2807,6 +2893,7 @@ export class LudoScene3D {
     tv.ringMesh.visible = false;
 
     const captureSet = new Set(captureTargetIds);
+    const ignoreStompSet = new Set(ignoreStompTokenIds);
 
     // Precompute world waypoints AND detect intermediate occupied cells for cute head-stomp leaps!
     const waypoints: THREE.Vector3[] = [tv.root.position.clone()];
@@ -2820,7 +2907,14 @@ export class LudoScene3D {
       const occupying: TokenVisual[] = [];
       if (isIntermediate) {
         for (const other of this.tokenVisuals.values()) {
-          if (other.tokenId === tokenId || other.isAnimating || captureSet.has(other.tokenId)) continue;
+          if (
+            other.tokenId === tokenId ||
+            other.isAnimating ||
+            captureSet.has(other.tokenId) ||
+            ignoreStompSet.has(other.tokenId)
+          ) {
+            continue;
+          }
           if (Math.hypot(other.basePos.x - nx, other.basePos.z - nz) < 0.62) {
             occupying.push(other);
           }
@@ -3007,6 +3101,69 @@ export class LudoScene3D {
     });
 
     tv.isAnimating = false;
+  }
+
+  /**
+   * Conga-line staggered parade animation for Group Move Mode!
+   * Lead pin hops forward with step counts while followers trail right behind one beat apart.
+   */
+  public async animateGroupMove(
+    memberMoves: GroupMemberMove[],
+    speedMult: number,
+    callbacks: {
+      onCountCue?: (stepIdx: number) => void;
+      onLand?: (stepIdx: number) => void;
+      onDieKick?: () => void;
+      onDieLift?: (charId: CharacterId, setDownDelay: number) => void;
+      onHeadStomp?: (charId: CharacterId) => void;
+      onCaptureImpact?: (impactDirX: number, impactDirZ: number, capturedIds: string[]) => void;
+    }
+  ): Promise<void> {
+    const moving = memberMoves.filter((m) => m.pathProgresses.length > 0);
+    if (moving.length === 0) return;
+
+    this.groupLinksGroup.visible = false;
+    const allGroupIds = memberMoves.map((m) => m.tokenId);
+    const spd = Math.max(0.85, Math.min(1.6, speedMult));
+    const staggerMs = Math.round(165 / spd);
+
+    const jobs = moving.map((mm, idx) => {
+      const delayMs = idx * staggerMs;
+      return new Promise<void>((resolve) => {
+        const start = () => {
+          this.animateTokenMove(
+            mm.tokenId,
+            mm.seatIndex,
+            mm.tokenIndex,
+            mm.pathProgresses,
+            false,
+            speedMult,
+            {
+              onCountCue: idx === 0 ? callbacks.onCountCue : undefined,
+              onLand: (sIdx) => callbacks.onLand?.(sIdx),
+              onDieKick: callbacks.onDieKick,
+              onDieLift: callbacks.onDieLift,
+              onHeadStomp: callbacks.onHeadStomp,
+              onCaptureImpact: (dx, dz) => {
+                if (mm.capturedTokenIds.length > 0) {
+                  callbacks.onCaptureImpact?.(dx, dz, mm.capturedTokenIds);
+                }
+              },
+            },
+            mm.capturedTokenIds,
+            allGroupIds
+          ).then(resolve);
+        };
+        if (delayMs === 0) {
+          start();
+        } else {
+          setTimeout(start, delayMs);
+        }
+      });
+    });
+
+    await Promise.all(jobs);
+    this.groupLinksGroup.visible = true;
   }
 
   /**
