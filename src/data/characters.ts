@@ -14,7 +14,7 @@ export type CharacterId =
   | 'squid'
   | 'calico'
   | 'chihuahua'
-  | 'crab';
+  | 'seal';
 
 export type VoiceScene = 'roll' | 'deploy' | 'extra' | 'capture' | 'captured' | 'goal';
 
@@ -48,7 +48,7 @@ export const TEAM_COLORS: TeamColorDef[] = [
 export const CHARACTERS: CharacterDef[] = [
   {
     id: 'dog',
-    name: 'ぽち',
+    name: 'しばくん',
     species: 'しば犬',
     emoji: '🐶',
     modelUrl: './models/dog.glb',
@@ -68,7 +68,7 @@ export const CHARACTERS: CharacterDef[] = [
     name: 'またろう',
     species: 'スコティッシュフォールド',
     emoji: '🐱',
-    modelUrl: './models/cat.glb?v=3',
+    modelUrl: './models/cat.glb?v=4',
     accentHex: '#5A5C60',
     softHex: '#F3F4F6',
     lines: {
@@ -133,7 +133,7 @@ export const CHARACTERS: CharacterDef[] = [
   },
   {
     id: 'bear',
-    name: 'くまお',
+    name: 'くまぁー',
     species: 'くま',
     emoji: '🐻',
     modelUrl: './models/bear.glb',
@@ -170,7 +170,7 @@ export const CHARACTERS: CharacterDef[] = [
     name: 'ぱんだ',
     species: 'パンダ',
     emoji: '🐼',
-    modelUrl: './models/panda.glb',
+    modelUrl: './models/panda.glb?v=2',
     accentHex: '#5A5350',
     softHex: '#EFECE9',
     lines: {
@@ -184,7 +184,7 @@ export const CHARACTERS: CharacterDef[] = [
   },
   {
     id: 'sheep',
-    name: 'もこ',
+    name: 'メエテル',
     species: 'ひつじ',
     emoji: '🐑',
     modelUrl: './models/sheep.glb',
@@ -252,7 +252,7 @@ export const CHARACTERS: CharacterDef[] = [
   },
   {
     id: 'squid',
-    name: 'いかまる',
+    name: 'げそさん',
     species: 'いか',
     emoji: '🦑',
     modelUrl: './models/squid.glb',
@@ -302,20 +302,20 @@ export const CHARACTERS: CharacterDef[] = [
     },
   },
   {
-    id: 'crab',
-    name: 'かにた',
-    species: 'かに',
-    emoji: '🦀',
-    modelUrl: './models/crab.glb',
-    accentHex: '#E85342',
-    softHex: '#FFEBE8',
+    id: 'seal',
+    name: 'ごまたん',
+    species: 'ごまあざらし',
+    emoji: '🦭',
+    modelUrl: './models/seal.glb',
+    accentHex: '#5A8CA8',
+    softHex: '#EAF5FA',
     lines: {
-      roll: 'ちょきっ！ころがすカニ〜♪',
-      deploy: 'ちょきちょきっ！でばんカニ！',
-      extra: 'わっしょい！６だ！もういっかいカニ♪',
-      capture: 'ぱちんっ！はさみうちカニ〜！',
-      captured: 'あわわ…よこあるきで帰るカニ',
-      goal: 'ばんざーい！ごーるだカニ〜！！',
+      roll: 'きゅ〜っ♪ ころころ〜！',
+      deploy: 'ぷかぷかっ♪ ごまたんしゅつげき！',
+      extra: 'きゅきゅっ！６だ！もういっかい♪',
+      capture: 'ぽふっ！おじゃましますきゅ〜♪',
+      captured: 'きゅぅぅ…海にもどされちゃったぁ',
+      goal: 'わぁい♪ ごまたんごーるだきゅ〜！！',
     },
   },
 ];

@@ -143,7 +143,7 @@ const COUNT_WORDS = [
 
 const DEFAULT_PLAYERS: PlayerConfig[] = [
   { seatIndex: 0, type: 'human', characterId: 'cat', name: 'またろう', facingDeg: 0 },
-  { seatIndex: 1, type: 'cpu', characterId: 'dog', name: 'ぽち', facingDeg: 0 },
+  { seatIndex: 1, type: 'cpu', characterId: 'dog', name: 'しばくん', facingDeg: 0 },
   { seatIndex: 2, type: 'cpu', characterId: 'frog', name: 'けろ', facingDeg: 0 },
   { seatIndex: 3, type: 'cpu', characterId: 'ghost', name: 'ふわり', facingDeg: 0 },
 ];
@@ -165,6 +165,8 @@ export default function App() {
   const [boardType, setBoardType] = useState<BoardType>('octagon');
   const [activeGameBoardType, setActiveGameBoardType] = useState<BoardType | null>(null);
   const [hasActiveGame, setHasActiveGame] = useState(false);
+  const [pausedFromFinished, setPausedFromFinished] = useState(false);
+  const [charPreview, setCharPreview] = useState<{ seatIndex: number; charId: CharacterId } | null>(null);
   const [players, setPlayers] = useState<PlayerConfig[]>(DEFAULT_PLAYERS);
   const [tokens, setTokens] = useState<TokenState[]>(() => createInitialTokens(DEFAULT_PLAYERS));
 
@@ -217,6 +219,7 @@ export default function App() {
   const [followPlayerView, setFollowPlayerView] = useState(true);
   const [boardRotationDeg, setBoardRotationDeg] = useState(0);
   const [showExitConfirm, setShowExitConfirm] = useState(false);
+  const [exitFallbackHint, setExitFallbackHint] = useState(false);
   const [installPromptEvent, setInstallPromptEvent] = useState<{
     prompt: () => Promise<void>;
     userChoice: Promise<{ outcome: 'accepted' | 'dismissed' }>;
@@ -362,10 +365,17 @@ export default function App() {
       }
     };
 
-    const onPopState = () => {
+    const onPopState = (e: PopStateEvent) => {
       if (allowRealExitRef.current) return;
+      const st = e.state as Record<string, unknown> | null;
+      if (st?.animaludoExitGuard) {
+        // Still on an older stacked guard entry -> keep stepping back cleanly
+        window.history.back();
+        return;
+      }
       if (exitGuardPushedRef.current) {
         exitGuardPushedRef.current = false;
+        setExitFallbackHint(false);
         setShowExitConfirm(true);
         voiceEngine.playStepHop(2);
       }
@@ -391,9 +401,11 @@ export default function App() {
   }, []);
 
   const handleCancelExit = () => {
+    allowRealExitRef.current = false;
+    setExitFallbackHint(false);
     setShowExitConfirm(false);
     // Re-arm inside this click gesture so the next back press is caught again!
-    if (!exitGuardPushedRef.current && !allowRealExitRef.current) {
+    if (!exitGuardPushedRef.current) {
       try {
         window.history.pushState({ animaludoExitGuard: true }, '', window.location.href);
         exitGuardPushedRef.current = true;
@@ -404,16 +416,38 @@ export default function App() {
   };
 
   const handleConfirmExit = () => {
+    // Disarm all guards BEFORE navigating so beforeunload / popstate never intercept exit
     allowRealExitRef.current = true;
+    exitGuardPushedRef.current = false;
     setShowExitConfirm(false);
-    window.history.back();
+
+    // 1. Try synchronous window.close() INSIDE the user click gesture (works immediately on standalone PWAs!)
+    try {
+      window.close();
+    } catch {
+      // Ignore if browser disallows window.close()
+    }
+
+    // 2. Navigate back immediately past any remaining guard entry so previous page opens in 1 tap!
+    const st = window.history.state as Record<string, unknown> | null;
+    if (st?.animaludoExitGuard) {
+      window.history.go(-2);
+    } else {
+      window.history.back();
+    }
+
+    // 3. If browser refused both (only happens when opened in a brand-new tab with no prior history):
+    //    try about:blank or show a brief hint while keeping the back guard completely disarmed!
     setTimeout(() => {
-      try {
-        window.close();
-      } catch {
-        // Ignore if browser disallows window.close()
+      if (document.visibilityState === 'visible') {
+        try {
+          window.close();
+        } catch {
+          // ignore
+        }
+        setExitFallbackHint(true);
       }
-    }, 180);
+    }, 280);
   };
 
   // Initialize Three.js 3D scene and load Blender GLB models
@@ -1070,6 +1104,8 @@ export default function App() {
     setLegalMoves([]);
     setPhase('waiting_roll');
     setHasActiveGame(true);
+    setPausedFromFinished(false);
+    setCharPreview(null);
     setActiveGameBoardType(boardType);
     setKusudamaEvent(null);
     setShowAnglePopover(false);
@@ -1164,6 +1200,8 @@ export default function App() {
     setLegalMoves([]);
     setStepCount(null);
     setPhase('waiting_roll');
+    setPausedFromFinished(false);
+    setCharPreview(null);
     setShowAnglePopover(false);
     setShowHudMenu(window.innerWidth > 1020);
     setScreen('playing');
@@ -1193,9 +1231,23 @@ export default function App() {
     sceneRef.current?.setSelectableTokens([]);
   };
 
-  /** Pause current game and open settings overlay without discarding board progress! */
+  /** Return directly to the finished round/series standings screen after tweaking settings! */
+  const resumeToFinished = () => {
+    if (!pausedFromFinished) return;
+    setPausedFromFinished(false);
+    setCharPreview(null);
+    setShowAnglePopover(false);
+    setScreen('finished');
+    sceneRef.current?.setBoardType(boardType);
+    sceneRef.current?.setLobbyMode(false);
+    sceneRef.current?.syncTokens(players, tokensRef.current);
+  };
+
+  /** Pause current game (or standings screen) and open settings overlay without discarding progress! */
   const openSettings = () => {
     sessionIdRef.current += 1;
+    setPausedFromFinished(screen === 'finished');
+    setCharPreview(null);
     setShowAnglePopover(false);
     setPhase('waiting_roll');
     setLegalMoves([]);
@@ -1204,6 +1256,25 @@ export default function App() {
     sceneRef.current?.setSelectableTokens([]);
     sceneRef.current?.setActiveSeatHighlight(null);
     sceneRef.current?.setLobbyMode(true);
+  };
+
+  /** 2-tap character selection: 1st tap enlarges the 3D character + plays voice; 2nd tap confirms selection! */
+  const handleCharacterTap = (seatIndex: number, charId: CharacterId) => {
+    if (charPreview && charPreview.seatIndex === seatIndex && charPreview.charId === charId) {
+      updatePlayer(seatIndex, { characterId: charId });
+      setCharPreview(null);
+      return;
+    }
+    setCharPreview({ seatIndex, charId });
+    const ch = getCharacter(charId);
+    voiceEngine.playVoice(charId, 'roll');
+    setSpeech({
+      charId: ch.id,
+      emoji: ch.emoji,
+      name: ch.name,
+      text: `${ch.lines.roll}（${ch.species}）`,
+      accent: getBoardTeamColors(boardTypeRef.current)[seatIndex].hex,
+    });
   };
 
   const updatePlayer = (seatIndex: number, patch: Partial<PlayerConfig>) => {
@@ -1392,7 +1463,7 @@ export default function App() {
                       </text>
                     </svg>
                   </h1>
-                  {hasActiveGame && (
+                  {(hasActiveGame || pausedFromFinished) && (
                     <span
                       style={{
                         fontSize: 11,
@@ -1403,13 +1474,17 @@ export default function App() {
                         color: '#FFF8EC',
                       }}
                     >
-                      一時停止中 (第{currentRound}/{totalRounds}回戦・T{turnCount})
+                      {pausedFromFinished
+                        ? `第${currentRound}/${totalRounds}回戦 しゅうりょう（設定変更中）`
+                        : `一時停止中 (第${currentRound}/${totalRounds}回戦・T${turnCount})`}
                     </span>
                   )}
                 </div>
-                {hasActiveGame && (
+                {(hasActiveGame || pausedFromFinished) && (
                   <p style={{ margin: '4px 0 0', fontSize: 12, color: '#735840' }}>
-                    キャラやルールを変更して、そのまま「つづきから再開」できます！
+                    {pausedFromFinished
+                      ? 'キャラやルールを変更して、このまま次の回戦や順位画面へ戻れます！'
+                      : 'キャラやルールを変更して、そのまま「つづきから再開」できます！'}
                   </p>
                 )}
               </div>
@@ -1875,14 +1950,130 @@ export default function App() {
 
                     {!disabled && (
                       <>
+                        {/* 1st-Tap Enlarged 3D Character Preview Card (2nd tap confirms selection!) */}
+                        {charPreview && charPreview.seatIndex === p.seatIndex && (() => {
+                          const prevCh = getCharacter(charPreview.charId);
+                          const prevImg = portraits.right[charPreview.charId];
+                          const isAlreadyCurrent = p.characterId === charPreview.charId;
+                          return (
+                            <div
+                              onClick={() => handleCharacterTap(p.seatIndex, charPreview.charId)}
+                              className="animate-pop-in"
+                              style={{
+                                display: 'flex',
+                                alignItems: 'center',
+                                gap: 12,
+                                padding: '10px 12px',
+                                marginBottom: 8,
+                                borderRadius: 16,
+                                background: `linear-gradient(135deg, #FFFDF8 0%, ${tc.softHex} 100%)`,
+                                border: `2.5px solid ${tc.hex}`,
+                                boxShadow: '0 6px 16px rgba(90, 55, 20, 0.14)',
+                                cursor: 'pointer',
+                                position: 'relative',
+                              }}
+                              title="もう1回タップしてこのキャラに決定！"
+                            >
+                              <div
+                                style={{
+                                  width: 112,
+                                  height: 112,
+                                  borderRadius: 18,
+                                  background: 'radial-gradient(circle at 50% 42%, #FFFFFF 0%, rgba(255, 248, 232, 0.72) 100%)',
+                                  border: `2px solid ${tc.hex}88`,
+                                  display: 'flex',
+                                  alignItems: 'center',
+                                  justifyContent: 'center',
+                                  flexShrink: 0,
+                                  overflow: 'hidden',
+                                }}
+                              >
+                                {prevImg ? (
+                                  <img
+                                    src={prevImg}
+                                    alt={prevCh.name}
+                                    style={{
+                                      width: '108%',
+                                      height: '108%',
+                                      objectFit: 'contain',
+                                      filter: 'drop-shadow(0 5px 8px rgba(60, 35, 10, 0.22))',
+                                    }}
+                                  />
+                                ) : (
+                                  <span style={{ fontSize: 54 }}>{prevCh.emoji}</span>
+                                )}
+                              </div>
+                              <div style={{ flex: 1, minWidth: 0, textAlign: 'left' }}>
+                                <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                                  <span style={{ fontSize: 17, fontWeight: 900, color: '#3E2A1B' }}>
+                                    {prevCh.name}
+                                  </span>
+                                  <span
+                                    style={{
+                                      fontSize: 10.5,
+                                      fontWeight: 800,
+                                      padding: '2px 7px',
+                                      borderRadius: 999,
+                                      background: '#FFFDF8',
+                                      border: '1px solid #E2CCA8',
+                                      color: '#7A5634',
+                                    }}
+                                  >
+                                    {prevCh.species}
+                                  </span>
+                                </div>
+                                <div
+                                  style={{
+                                    fontSize: 11.5,
+                                    fontWeight: 700,
+                                    color: '#63462C',
+                                    marginTop: 4,
+                                    lineHeight: 1.35,
+                                  }}
+                                >
+                                  「{prevCh.lines.roll}」
+                                </div>
+                                <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginTop: 8 }}>
+                                  <span
+                                    className="wood-btn"
+                                    style={{
+                                      display: 'inline-flex',
+                                      alignItems: 'center',
+                                      padding: '5px 11px',
+                                      borderRadius: 10,
+                                      fontSize: 11.5,
+                                      fontWeight: 900,
+                                    }}
+                                  >
+                                    {isAlreadyCurrent ? '✨ もう1回タップで決定！' : '👆 もう1回タップで選択！'}
+                                  </span>
+                                  <button
+                                    type="button"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      setCharPreview(null);
+                                    }}
+                                    className="pill-btn"
+                                    style={{ padding: '4px 8px', borderRadius: 8, fontSize: 10.5, fontWeight: 800 }}
+                                  >
+                                    とじる
+                                  </button>
+                                </div>
+                              </div>
+                            </div>
+                          );
+                        })()}
+
                         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, minmax(0, 1fr))', gap: 5 }}>
                           {CHARACTERS.map((cand) => {
                             const selected = p.characterId === cand.id;
+                            const isPreviewing =
+                              charPreview?.seatIndex === p.seatIndex && charPreview?.charId === cand.id;
                             const thumb = portraits.right[cand.id];
                             return (
                               <button
                                 key={cand.id}
-                                onClick={() => updatePlayer(p.seatIndex, { characterId: cand.id as CharacterId })}
+                                onClick={() => handleCharacterTap(p.seatIndex, cand.id as CharacterId)}
                                 style={{
                                   display: 'flex',
                                   alignItems: 'center',
@@ -1890,14 +2081,24 @@ export default function App() {
                                   gap: 4,
                                   padding: '4px 5px',
                                   borderRadius: 10,
-                                  border: selected ? `2px solid ${tc.hex}` : '1.5px solid #E7D9C4',
-                                  background: selected ? tc.softHex : '#FFF',
+                                  border: isPreviewing
+                                    ? '2.5px solid #DF7E22'
+                                    : selected
+                                    ? `2px solid ${tc.hex}`
+                                    : '1.5px solid #E7D9C4',
+                                  background: isPreviewing
+                                    ? '#FFF3D1'
+                                    : selected
+                                    ? tc.softHex
+                                    : '#FFF',
+                                  boxShadow: isPreviewing ? '0 0 0 2px rgba(223, 126, 34, 0.28)' : 'none',
                                   fontSize: 10.5,
-                                  fontWeight: selected ? 800 : 600,
+                                  fontWeight: selected || isPreviewing ? 800 : 600,
                                   color: '#3E2A1B',
                                   cursor: 'pointer',
                                   minWidth: 0,
                                 }}
+                                title={isPreviewing ? 'もう1回タップで決定！' : '1タップで拡大・2タップ目で選択'}
                               >
                                 {thumb ? (
                                   <img
@@ -1977,7 +2178,62 @@ export default function App() {
               </div>
 
               <div className="lobby-actions">
-                {canResume ? (
+                {pausedFromFinished ? (
+                  <>
+                    {currentRound < totalRounds && (
+                      <button
+                        onClick={startNextRound}
+                        disabled={activePlayers.length < 2}
+                        className="wood-btn"
+                        style={{
+                          display: 'flex',
+                          alignItems: 'center',
+                          gap: 7,
+                          padding: '12px 20px',
+                          borderRadius: 16,
+                          fontSize: 14.5,
+                          fontWeight: 900,
+                        }}
+                      >
+                        <Play size={17} />
+                        第{currentRound + 1}回戦へすすむ
+                      </button>
+                    )}
+                    <button
+                      onClick={resumeToFinished}
+                      className={currentRound >= totalRounds ? 'wood-btn' : 'pill-btn'}
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: 6,
+                        padding: '12px 16px',
+                        borderRadius: 16,
+                        fontSize: 13.5,
+                        fontWeight: 900,
+                      }}
+                    >
+                      <Crown size={15} />
+                      順位画面へもどる
+                    </button>
+                    <button
+                      onClick={startNewGame}
+                      disabled={activePlayers.length < 2}
+                      className="pill-btn"
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: 6,
+                        padding: '12px 14px',
+                        borderRadius: 16,
+                        fontSize: 12.5,
+                        fontWeight: 800,
+                      }}
+                    >
+                      <RotateCcw size={14} />
+                      はじめから
+                    </button>
+                  </>
+                ) : canResume ? (
                   <>
                     <button
                       onClick={resumeGame}
@@ -2732,19 +2988,34 @@ export default function App() {
                         border: `2px solid ${i === 0 ? '#E6AE2E' : '#E5D6BE'}`,
                       }}
                     >
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 9 }}>
                         <span style={{ fontSize: 20 }}>{medal}</span>
-                        {portraits.right[p.characterId] ? (
-                          <img
-                            src={portraits.right[p.characterId]}
-                            alt={p.name}
-                            style={{ width: 28, height: 28, objectFit: 'contain' }}
-                          />
-                        ) : (
-                          <span style={{ fontSize: 18 }}>{ch.emoji}</span>
-                        )}
+                        <div
+                          style={{
+                            width: 40,
+                            height: 40,
+                            borderRadius: 999,
+                            background: tc.softHex,
+                            border: `2px solid ${tc.hex}`,
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                            overflow: 'hidden',
+                            flexShrink: 0,
+                          }}
+                        >
+                          {portraits.right[p.characterId] ? (
+                            <img
+                              src={portraits.right[p.characterId]}
+                              alt={p.name}
+                              style={{ width: '112%', height: '112%', objectFit: 'contain' }}
+                            />
+                          ) : (
+                            <span style={{ fontSize: 18 }}>{ch.emoji}</span>
+                          )}
+                        </div>
                         <div style={{ textAlign: 'left' }}>
-                          <div style={{ fontWeight: 900, fontSize: 13.5 }}>{p.name}</div>
+                          <div style={{ fontWeight: 900, fontSize: 14 }}>{p.name}</div>
                           <div style={{ fontSize: 10.5, color: '#7A5F47' }}>
                             合計 ★{totalS}
                           </div>
@@ -2796,6 +3067,8 @@ export default function App() {
                       const bigS = Math.floor(s / 5);
                       const smallS = s % 5;
                       const isChamp = isSeriesOver && s === topSeriesStars && s > 0;
+                      const stc = teamColors[p.seatIndex];
+                      const sch = getCharacter(p.characterId);
                       return (
                         <div
                           key={p.seatIndex}
@@ -2809,10 +3082,34 @@ export default function App() {
                             border: `1.5px solid ${isChamp ? '#E6A817' : '#E3D2B8'}`,
                           }}
                         >
-                          <div style={{ display: 'flex', alignItems: 'center', gap: 7, fontSize: 13, fontWeight: 900 }}>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13, fontWeight: 900 }}>
                             <span style={{ minWidth: 20, textAlign: 'center' }}>
                               {isChamp ? '👑' : `${idx + 1}.`}
                             </span>
+                            <div
+                              style={{
+                                width: 32,
+                                height: 32,
+                                borderRadius: 999,
+                                background: stc.softHex,
+                                border: `1.5px solid ${stc.hex}`,
+                                display: 'flex',
+                                alignItems: 'center',
+                                justifyContent: 'center',
+                                overflow: 'hidden',
+                                flexShrink: 0,
+                              }}
+                            >
+                              {portraits.right[p.characterId] ? (
+                                <img
+                                  src={portraits.right[p.characterId]}
+                                  alt={p.name}
+                                  style={{ width: '112%', height: '112%', objectFit: 'contain' }}
+                                />
+                              ) : (
+                                <span style={{ fontSize: 15 }}>{sch.emoji}</span>
+                              )}
+                            </div>
                             <span>{p.name}</span>
                           </div>
                           <div style={{ display: 'flex', alignItems: 'center', gap: 2 }}>
@@ -3015,6 +3312,43 @@ export default function App() {
           </div>
         );
       })()}
+      {/* Fallback Toast if Browser Security Model Disallows Script Tab-Close on Fresh Tab */}
+      {exitFallbackHint && (
+        <div
+          style={{
+            position: 'absolute',
+            bottom: 24,
+            left: '50%',
+            transform: 'translateX(-50%)',
+            zIndex: 65,
+            pointerEvents: 'auto',
+          }}
+        >
+          <div
+            className="wood-panel animate-pop-in"
+            style={{
+              padding: '10px 16px',
+              borderRadius: 16,
+              fontSize: 12,
+              fontWeight: 800,
+              color: '#4E3420',
+              display: 'flex',
+              alignItems: 'center',
+              gap: 10,
+              whiteSpace: 'nowrap',
+            }}
+          >
+            <span>もう一度「戻る」またはタブを閉じて終了してね</span>
+            <button
+              onClick={handleCancelExit}
+              className="pill-btn"
+              style={{ padding: '4px 9px', borderRadius: 8, fontSize: 11, fontWeight: 800 }}
+            >
+              つづける
+            </button>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

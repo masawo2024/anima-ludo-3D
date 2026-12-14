@@ -1,22 +1,22 @@
 // あにまるどう(Animaludo) — Offline-Ready Service Worker
-const CACHE_NAME = 'animaludo-cache-v18';
+const CACHE_NAME = 'animaludo-cache-v19';
 
 const PRECACHE_URLS = [
   './',
   './index.html',
   './manifest.webmanifest',
-  './icons/icon-192.png?v=2',
-  './icons/icon-512.png?v=2',
-  './icons/icon-maskable-512.png?v=2',
-  './icons/apple-touch-icon.png?v=2',
-  './models/cat.glb?v=3',
+  './icons/icon-192.png?v=3',
+  './icons/icon-512.png?v=3',
+  './icons/icon-maskable-512.png?v=3',
+  './icons/apple-touch-icon.png?v=3',
+  './models/cat.glb?v=4',
   './models/dog.glb',
   './models/rabbit.glb',
   './models/frog.glb',
   './models/ghost.glb',
   './models/bear.glb',
   './models/chick.glb',
-  './models/panda.glb',
+  './models/panda.glb?v=2',
   './models/sheep.glb',
   './models/monkey.glb',
   './models/mouse.glb',
@@ -24,7 +24,7 @@ const PRECACHE_URLS = [
   './models/squid.glb',
   './models/calico.glb',
   './models/chihuahua.glb',
-  './models/crab.glb',
+  './models/seal.glb',
   './models/die.glb',
 ];
 

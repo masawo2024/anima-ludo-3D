@@ -407,23 +407,39 @@ def build_character(char_id, mats):
             cheek_fluff = add_sphere(f"cat_cheek_fluff_{sgn}", 0.165, (sgn * 0.24, -0.175, 0.945), scale=(1.08, 0.80, 0.76), mat=fur_white)
             parts += [pad, cheek_fluff]
 
-        # Signature TINY Scottish Fold folded ears tucked softly into the round head!
+        # Signature HALF-FOLDED Scottish Fold ears (半折れ耳: clearly visible upright base + forward-drooping folded upper half!)
         for sgn in (-1, 1):
-            ear_base = add_sphere(
-                f"cat_ear_base_{sgn}", 0.108,
-                (sgn * 0.265, 0.01, 1.295),
-                scale=(1.10, 0.86, 0.58),
-                rot=(math.radians(18), sgn * math.radians(28), sgn * math.radians(-14)),
-                mat=fur_dark
+            # Lower upright triangular base rising cleanly above the round skull
+            ear_base = add_cone(
+                f"cat_ear_base_{sgn}", 0.132, 0.086, 0.175,
+                (sgn * 0.255, -0.005, 1.385),
+                scale=(1.02, 0.68, 1.0),
+                rot=(math.radians(6), sgn * math.radians(24), sgn * math.radians(-10)),
+                mat=fur_dark, verts=22
             )
-            ear_flap = add_sphere(
-                f"cat_ear_flap_{sgn}", 0.094,
-                (sgn * 0.325, -0.078, 1.245),
-                scale=(0.82, 0.46, 0.96),
-                rot=(math.radians(46), sgn * math.radians(-38), sgn * math.radians(16)),
-                mat=fur_warm
+            # Cute soft baby-pink inner ear glimpse tucked right beneath the forward fold!
+            ear_in = add_sphere(
+                f"cat_ear_in_{sgn}", 0.062,
+                (sgn * 0.268, -0.056, 1.385),
+                scale=(0.86, 0.38, 0.72),
+                rot=(math.radians(16), sgn * math.radians(20), 0),
+                mat=pink, segs=16, rings=10
             )
-            parts += [ear_base, ear_flap]
+            # Upper half bends & folds cleanly forward-downward halfway up (classic 半折れ silhouette!)
+            ear_fold = add_cone(
+                f"cat_ear_fold_{sgn}", 0.102, 0.028, 0.165,
+                (sgn * 0.305, -0.082, 1.438),
+                scale=(1.04, 0.56, 1.0),
+                rot=(math.radians(78), sgn * math.radians(28), sgn * math.radians(-20)),
+                mat=fur_dark, verts=20
+            )
+            ear_tip = add_sphere(
+                f"cat_ear_tip_{sgn}", 0.044,
+                (sgn * 0.332, -0.145, 1.402),
+                scale=(0.95, 0.65, 0.78),
+                mat=fur_warm, segs=14, rings=10
+            )
+            parts += [ear_base, ear_in, ear_fold, ear_tip]
 
         # Tiny baby-pink nose
         nose = add_sphere("cat_nose", 0.038, (0, -0.408, 0.995), scale=(1.22, 0.68, 0.82), mat=pink)
@@ -652,16 +668,51 @@ def build_character(char_id, mats):
             ear = add_sphere(f"panda_ear_{sgn}", 0.125, (sgn * 0.27, 0.0, 1.32), scale=(1.0, 0.65, 1.0), mat=black)
             parts.append(ear)
 
-        # Cute tilted black eye patches + bright eyes
-        for sgn in (-1, 1):
-            patch = add_sphere(f"panda_patch_{sgn}", 0.108, (sgn * 0.145, -0.315, 1.05), scale=(1.12, 0.42, 0.92), rot=(0, sgn * math.radians(-20), sgn * math.radians(18)), mat=black)
-            parts.append(patch)
-            eye = add_sphere(f"panda_eye_{sgn}", 0.044, (sgn * 0.145, -0.352, 1.06), scale=(1, 0.6, 1), mat=white)
-            pupil = add_sphere(f"panda_pupil_{sgn}", 0.025, (sgn * 0.145, -0.372, 1.06), scale=(1, 0.6, 1), mat=dark)
-            ch = add_sphere(f"panda_cheek_{sgn}", 0.068, (sgn * 0.25, -0.29, 0.96), scale=(1.1, 0.45, 0.65), rot=(0, 0, sgn * 0.35), mat=cheek)
-            parts += [eye, pupil, ch]
+        # Super cute, warm baby-panda eye patches + big sparkling kawaii dark eyes (NO scary white sclera ring!)
+        patch_soft = mats["panda_patch"]
+        for side, sgn in (("L", -1), ("R", 1)):
+            # Soft gently drooping teardrop eye patch
+            patch = add_sphere(
+                f"panda_patch_{side}", 0.116,
+                (sgn * 0.152, -0.308, 1.042),
+                scale=(1.12, 0.38, 0.94),
+                rot=(math.radians(8), sgn * math.radians(-24), sgn * math.radians(22)),
+                mat=patch_soft, segs=24, rings=16
+            )
+            # Big glossy round chibi eye nestled warmly inside the patch
+            eye = add_sphere(
+                f"panda_eye_{side}", 0.056,
+                (sgn * 0.138, -0.344, 1.054),
+                scale=(0.98, 0.60, 1.08),
+                mat=dark, segs=22, rings=14
+            )
+            # Large bright upper-left catchlight + cute tiny lower-right sparkle!
+            hi_big = add_sphere(
+                f"panda_eye_hi1_{side}", 0.023,
+                (sgn * 0.138 - 0.017, -0.376, 1.076),
+                scale=(1.0, 0.55, 1.0),
+                mat=white, segs=14, rings=10
+            )
+            hi_small = add_sphere(
+                f"panda_eye_hi2_{side}", 0.011,
+                (sgn * 0.138 + 0.015, -0.375, 1.036),
+                scale=(1.0, 0.55, 1.0),
+                mat=white, segs=10, rings=8
+            )
+            ch = add_sphere(
+                f"panda_cheek_{side}", 0.074,
+                (sgn * 0.248, -0.295, 0.952),
+                scale=(1.12, 0.44, 0.66),
+                rot=(0, 0, sgn * 0.35),
+                mat=cheek, segs=16, rings=10
+            )
+            parts += [patch, eye, hi_big, hi_small, ch]
 
-        nose = add_sphere("panda_nose", 0.044, (0, -0.365, 0.99), scale=(1.2, 0.7, 0.82), mat=dark)
+        # Cute plump muzzle & sweet tiny panda smile
+        for sgn in (-1, 1):
+            parts.append(add_sphere(f"panda_pad_{sgn}", 0.068, (sgn * 0.056, -0.342, 0.955), scale=(1.12, 0.62, 0.82), mat=white, segs=16, rings=10))
+        nose = add_sphere("panda_nose", 0.042, (0, -0.382, 0.992), scale=(1.22, 0.66, 0.80), mat=dark)
+        parts += add_cute_smile("panda", -0.365, 0.946, dark, width=0.088)
         leaf = add_sphere("panda_leaf", 0.09, (0.06, -0.02, 1.39), scale=(1.4, 0.65, 0.28), rot=(0, math.radians(-20), math.radians(20)), mat=leaf_m)
         parts += [nose, leaf]
 
@@ -1099,51 +1150,91 @@ def build_character(char_id, mats):
         tail = add_torus("chi_tail", 0.10, 0.048, (0, 0.27, 0.43), scale=(0.82, 1.0, 1.05), rot=(0, math.radians(90), 0), mat=fur_w)
         parts.append(tail)
 
-    elif char_id == "crab":
-        # Kanita — Cheerful Coral-Red Crab (Kani) Ludo Pin!
-        shell_m = mats["crab_red"]
-        belly_m = mats["crab_belly"]
-        parts += create_ludo_pin_base("crab", shell_m, team, wood_base)
+    elif char_id == "seal":
+        # Gomatan — Adorable Spotted Seal (Goma-Azarashi) Ludo Pin!
+        body_m = mats["seal_body"]
+        back_m = mats["seal_back"]
+        spot_m = mats["seal_spot"]
+        scarf_m = mats["seal_scarf"]
+        parts += create_ludo_pin_base("seal", body_m, team, wood_base)
 
-        # Warm cream-peach crab belly patch
-        belly = add_sphere("crab_belly", 0.20, (0, -0.155, 0.45), scale=(0.94, 0.56, 1.12), mat=belly_m)
-        parts.append(belly)
+        # Soft silver-grey dorsal coat along the seal's chubby back
+        back_coat = add_sphere("seal_back_coat", 0.235, (0, 0.085, 0.45), scale=(0.98, 0.86, 1.18), mat=back_m, segs=24, rings=16)
+        parts.append(back_coat)
 
-        # Cute tiny crab side legs tucked along the lower body above the pedestal
+        # Cute pastel aqua ocean neckerchief around neck!
+        collar = add_torus("seal_collar", 0.205, 0.036, (0, 0, 0.73), scale=(1.0, 1.04, 0.88), mat=scarf_m)
+        scarf_knot = add_sphere("seal_scarf_knot", 0.064, (0, -0.228, 0.695), scale=(1.18, 0.62, 0.88), mat=scarf_m, segs=16, rings=10)
+        parts += [collar, scarf_knot]
+
+        # Cute rounded seal side flippers tucked happily against flanks!
         for sgn in (-1, 1):
-            for li, (lz, ly, yaw) in enumerate(((0.34, 0.04, 18), (0.44, 0.08, 32))):
-                leg = add_cylinder(f"crab_leg_{sgn}_{li}", 0.034, 0.22, (sgn * 0.30, ly, lz), rot=(0, math.radians(90) + sgn * math.radians(18), sgn * math.radians(yaw)), mat=shell_m, verts=12)
-                parts.append(leg)
-
-        # Plump wide oval red crab carapace/head!
-        head = add_sphere("crab_head", 0.365, (0, 0, 1.02), scale=(1.18, 0.92, 0.88), mat=shell_m, segs=32, rings=20)
-        parts.append(head)
-
-        # Signature cute CRAB EYESTALKS rising happily from the top of the shell with glossy eyes!
-        for side, sgn in (("L", -1), ("R", 1)):
-            stalk = add_cylinder(
-                f"crab_stalk_{side}", 0.042, 0.22,
-                (sgn * 0.165, -0.08, 1.35),
-                rot=(math.radians(10), sgn * math.radians(-14), 0),
-                mat=shell_m, verts=16
+            flipper = add_sphere(
+                f"seal_flipper_{sgn}", 0.125,
+                (sgn * 0.29, -0.04, 0.50),
+                scale=(0.56, 1.12, 1.32),
+                rot=(math.radians(-18), sgn * math.radians(-26), sgn * math.radians(14)),
+                mat=back_m, segs=18, rings=12
             )
-            eyeball = add_sphere(f"crab_eyeball_{side}", 0.082, (sgn * 0.19, -0.10, 1.47), mat=white, segs=20, rings=14)
-            pupil = add_sphere(f"crab_pupil_{side}", 0.050, (sgn * 0.19, -0.165, 1.47), scale=(0.95, 0.65, 1.0), mat=dark, segs=16, rings=12)
-            hi = add_sphere(f"crab_hi_{side}", 0.020, (sgn * 0.19 - 0.015, -0.196, 1.49), mat=white, segs=10, rings=8)
-            ch = add_sphere(f"crab_cheek_{side}", 0.072, (sgn * 0.25, -0.29, 0.99), scale=(1.1, 0.45, 0.68), rot=(0, 0, sgn * 0.35), mat=cheek, segs=16, rings=10)
-            parts += [stalk, eyeball, pupil, hi, ch]
+            parts.append(flipper)
 
-        # Cheerful crab smile right on the front carapace!
-        parts += add_cute_smile("crab", -0.335, 0.975, dark, width=0.115)
-
-        # Two iconic plump raised CRAB PINCERS / CLAWS waving happily on both sides!
+        # Cute twin tail flukes peeking out behind the lower base!
         for sgn in (-1, 1):
-            arm = add_cylinder(f"crab_arm_{sgn}", 0.048, 0.24, (sgn * 0.34, -0.05, 0.78), rot=(0, sgn * math.radians(-48), 0), mat=shell_m, verts=14)
-            claw_main = add_sphere(f"crab_claw_main_{sgn}", 0.142, (sgn * 0.47, -0.09, 0.96), scale=(0.95, 0.72, 1.18), rot=(0, sgn * math.radians(-18), 0), mat=shell_m, segs=20, rings=14)
-            # Cute inner thumb pincer creating an unmistakable V-claw silhouette!
-            claw_thumb = add_cone(f"crab_claw_thumb_{sgn}", 0.068, 0.018, 0.17, (sgn * 0.38, -0.11, 1.07), rot=(0, sgn * math.radians(32), 0), mat=shell_m, verts=14)
-            claw_top = add_cone(f"crab_claw_top_{sgn}", 0.075, 0.020, 0.19, (sgn * 0.50, -0.09, 1.11), rot=(0, sgn * math.radians(-18), 0), mat=shell_m, verts=14)
-            parts += [arm, claw_main, claw_thumb, claw_top]
+            fluke = add_sphere(
+                f"seal_tail_{sgn}", 0.092,
+                (sgn * 0.075, 0.34, 0.29),
+                scale=(0.92, 1.35, 0.44),
+                rot=(math.radians(-20), 0, sgn * math.radians(-24)),
+                mat=back_m, segs=16, rings=10
+            )
+            parts.append(fluke)
+
+        # Ultra-round, smooth earless baby spotted-seal head!
+        head = add_sphere("seal_head", 0.378, (0, 0, 1.04), scale=(1.10, 0.99, 0.91), mat=body_m, segs=36, rings=24)
+        crown_shade = add_sphere("seal_crown_shade", 0.355, (0, 0.055, 1.095), scale=(1.06, 0.94, 0.86), mat=back_m, segs=28, rings=18)
+        parts += [head, crown_shade]
+
+        # Signature Goma (sesame) charcoal spots scattered naturally across forehead, temples & back!
+        goma_spots = [
+            # Forehead & crown sesame dots (clearly visible from front & top!)
+            (0.00, -0.215, 1.295, 0.036),
+            (-0.125, -0.175, 1.285, 0.032),
+            (0.135, -0.170, 1.280, 0.030),
+            (-0.235, -0.075, 1.235, 0.034),
+            (0.240, -0.065, 1.230, 0.033),
+            (-0.065, -0.045, 1.370, 0.038),
+            (0.085, 0.035, 1.365, 0.035),
+            (-0.185, 0.105, 1.295, 0.036),
+            (0.180, 0.115, 1.290, 0.034),
+            (0.01, 0.245, 1.245, 0.040),
+            (-0.295, 0.065, 1.120, 0.032),
+            (0.295, 0.070, 1.115, 0.032),
+            # Cheek-edge & body flank sesame dots
+            (-0.165, 0.215, 0.56, 0.034),
+            (0.165, 0.210, 0.54, 0.034),
+            (0.00, 0.255, 0.44, 0.038),
+            (-0.215, 0.130, 0.39, 0.030),
+            (0.215, 0.135, 0.40, 0.030),
+        ]
+        for gi, (gx, gy, gz, gr) in enumerate(goma_spots):
+            parts.append(add_sphere(f"seal_spot_{gi}", gr, (gx, gy, gz), scale=(1.08, 0.92, 0.85), mat=spot_m, segs=12, rings=8))
+
+        # Plump adorable "ω" seal whisker pads, glossy little dark button nose, sweet smile & cute whiskers!
+        for sgn in (-1, 1):
+            parts.append(add_sphere(f"seal_pad_{sgn}", 0.098, (sgn * 0.078, -0.352, 0.955), scale=(1.18, 0.78, 0.86), mat=body_m, segs=20, rings=14))
+            # Tiny cute whisker dots & whiskers
+            for wi, (dz, ang) in enumerate(((0.016, 0.10), (-0.028, -0.10))):
+                parts.append(add_cylinder(f"seal_wh_{sgn}_{wi}", 0.008, 0.135, (sgn * 0.335, -0.275, 0.955 + dz), rot=(0, math.radians(90) + sgn * ang, sgn * math.radians(18)), mat=spot_m, verts=10))
+        parts.append(add_sphere("seal_nose", 0.044, (0, -0.415, 1.002), scale=(1.26, 0.70, 0.82), mat=dark, segs=18, rings=12))
+        parts += add_cute_smile("seal", -0.388, 0.935, dark, width=0.092)
+
+        # Big glossy soulful dark seal eyes with twin white sparkles + soft rosy cheeks!
+        for side, sgn in (("L", -1), ("R", 1)):
+            eye = add_sphere(f"seal_eye_{side}", 0.064, (sgn * 0.155, -0.345, 1.062), scale=(0.98, 0.62, 1.06), mat=dark, segs=22, rings=14)
+            hi1 = add_sphere(f"seal_eye_hi1_{side}", 0.024, (sgn * 0.155 - 0.018, -0.382, 1.084), scale=(1.0, 0.55, 1.0), mat=white, segs=12, rings=10)
+            hi2 = add_sphere(f"seal_eye_hi2_{side}", 0.011, (sgn * 0.155 + 0.016, -0.380, 1.044), scale=(1.0, 0.55, 1.0), mat=white, segs=10, rings=8)
+            ch = add_sphere(f"seal_cheek_{side}", 0.072, (sgn * 0.258, -0.305, 0.968), scale=(1.12, 0.44, 0.66), rot=(0, 0, sgn * 0.36), mat=cheek, segs=16, rings=10)
+            parts += [eye, hi1, hi2, ch]
 
     # Join all parts into a single clean mesh per character for super-fast WebGL rendering!
     bpy.ops.object.select_all(action="DESELECT")
@@ -1364,6 +1455,7 @@ def main():
         "chick_yellow": make_mat("ChickYellow", "#FFE060", roughness=0.38, coat=0.18),
         "beak_orange": make_mat("BeakOrange", "#FF9430", roughness=0.32, coat=0.25),
         "panda_black": make_mat("PandaBlack", "#3A3331", roughness=0.42, coat=0.12),
+        "panda_patch": make_mat("PandaPatch", "#4A423F", roughness=0.48, coat=0.08),
         "sheep_wool": make_mat("SheepWool", "#FCF8F0", roughness=0.52, coat=0.06),
         "sheep_face": make_mat("SheepFace", "#F7DFC4", roughness=0.42, coat=0.12),
         "sheep_horn": make_mat("SheepHorn", "#E2C088", roughness=0.36, coat=0.20),
@@ -1379,16 +1471,18 @@ def main():
         "calico_orange": make_mat("CalicoOrange", "#E8883B", roughness=0.44, coat=0.10),
         "calico_black": make_mat("CalicoBlack", "#3E3A39", roughness=0.44, coat=0.10),
         "chihuahua_white": make_mat("ChihuahuaWhite", "#FFFDFB", roughness=0.38, coat=0.14),
-        "crab_red": make_mat("CrabRed", "#EE5844", roughness=0.32, coat=0.26),
-        "crab_belly": make_mat("CrabBelly", "#FFE5C8", roughness=0.42, coat=0.12),
+        "seal_body": make_mat("SealBody", "#F7F6F1", roughness=0.36, coat=0.22),
+        "seal_back": make_mat("SealBack", "#C8CED6", roughness=0.40, coat=0.16),
+        "seal_spot": make_mat("SealSpot", "#4B515C", roughness=0.38, coat=0.14),
+        "seal_scarf": make_mat("SealScarf", "#5EC2E6", roughness=0.34, coat=0.22),
     }
 
-    # Put Matarou + 4 newest animals (squid, calico, chihuahua, crab) in the front row while exporting all 16 .glb files!
+    # Put updated Matarou, cute Panda & brand-new Gomatan right in the front row while exporting all 16 .glb files!
     char_ids = [
-        "cat", "squid", "calico", "chihuahua",
-        "crab", "sheep", "monkey", "mouse",
-        "eel", "dog", "rabbit", "frog",
-        "ghost", "bear", "chick", "panda",
+        "cat", "panda", "seal", "squid",
+        "calico", "chihuahua", "sheep", "monkey",
+        "mouse", "eel", "dog", "rabbit",
+        "frog", "ghost", "bear", "chick",
     ]
     created = []
     for cid in char_ids:

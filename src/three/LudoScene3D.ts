@@ -1178,8 +1178,7 @@ export class LudoScene3D {
         ch.id === 'rabbit' ||
         ch.id === 'mouse' ||
         ch.id === 'squid' ||
-        ch.id === 'chihuahua' ||
-        ch.id === 'crab';
+        ch.id === 'chihuahua';
       const isEel = ch.id === 'eel';
       const camY = isEel ? 1.42 : isTall ? 1.32 : 1.20;
       const camZ = isEel ? 2.18 : isTall ? 2.52 : 2.12;
