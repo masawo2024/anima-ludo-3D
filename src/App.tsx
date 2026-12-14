@@ -728,8 +728,8 @@ export default function App() {
           sayLine(
             mover.seatIndex,
             freshTargets.length >= 2
-              ? `💥 グループぜんいん弾き飛ばしたっ！${moverChar.lines.capture}`
-              : `💥 ${moverChar.lines.capture}`
+              ? `💥 ヒャッハー！！ グループぜんいん弾き飛ばしたっ！`
+              : `💥 ヒャッハー！！`
           );
 
           const firstVictimTok = tokensRef.current.find((t) => t.id === freshTargets[0]);
@@ -740,7 +740,7 @@ export default function App() {
                 if (sid === sessionIdRef.current) {
                   voiceEngine.playVoice(victimPlayer.characterId, 'captured');
                 }
-              }, Math.round(220 / mult));
+              }, Math.round(460 / mult));
             }
           }
         }
@@ -894,6 +894,17 @@ export default function App() {
       if (move.capturedTokenIds.length > 0) {
         const remainingCaps = move.capturedTokenIds.filter((id) => !launchedCaptureIds.has(id));
         if (remainingCaps.length > 0) {
+          if (!captureVoiceFired) {
+            captureVoiceFired = true;
+            voiceEngine.playKnockBounce();
+            voiceEngine.playVoice(mover.characterId, 'capture');
+            sayLine(
+              mover.seatIndex,
+              remainingCaps.length >= 2
+                ? `💥 ヒャッハー！！ グループぜんいん弾き飛ばしたっ！`
+                : `💥 ヒャッハー！！`
+            );
+          }
           knockbackPromises.push(
             sc.animateKnockbackToHome(remainingCaps, mult, () => {
               voiceEngine.playHomeLand();

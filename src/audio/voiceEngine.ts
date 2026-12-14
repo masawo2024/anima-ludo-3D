@@ -337,9 +337,53 @@ class CuteVoiceEngine {
       this.playFormant({ ...common, delay: 0.02, fStart: b * 1.05, fEnd: b * 1.35, dur: 0.11, vStart: 'i', vEnd: 'a' });
       this.playFormant({ ...common, delay: 0.15, fStart: b * 1.2, fMid: b * 1.58, fEnd: b * 1.42, dur: 0.24, vStart: 'a', vEnd: 'e' });
     } else if (scene === 'capture') {
-      this.playTone(320, 0.0, 0.18, 'sine', 0.18, 860);
-      this.playFormant({ ...common, delay: 0.04, fStart: b * 1.2, fEnd: b * 1.5, dur: 0.14, vStart: 'e', vEnd: 'i' });
-      this.playFormant({ ...common, delay: 0.18, fStart: b * 1.35, fEnd: b * 1.05, dur: 0.14, vStart: 'a', vEnd: 'o' });
+      // Energetic wild "ヒャッハー！" ("hya - [staccato ッ] - HAAA!!") shout in each character's own voice!
+      this.playTone(300, 0.0, 0.14, 'sine', 0.14, 780);
+      // 1. "ヒャ" (hy-a): bright palatal fricative breath + snappy 'i' -> 'a' upward flick
+      this.playConsonantPuff(0.014, 3600, 0.036, 0.28);
+      this.playConsonantPuff(0.020, 2300, 0.030, 0.18);
+      this.playFormant({
+        ...common,
+        delay: 0.026,
+        dur: 0.095,
+        fStart: b * 1.12,
+        fMid: b * 1.34,
+        fEnd: b * 1.24,
+        vStart: 'i',
+        vEnd: 'a',
+        vol: 0.82,
+      });
+      // 2. "ッ" (~70ms punchy staccato glottal stop!) -> "ハー！" (HAAA!!): strong aspirated h- + soaring wild vibrato 'a'
+      this.playConsonantPuff(0.185, 1850, 0.048, 0.34);
+      this.playConsonantPuff(0.192, 3100, 0.034, 0.20);
+      this.playFormant({
+        ...common,
+        delay: 0.205,
+        dur: 0.36,
+        fStart: b * 1.26,
+        fMid: b * 1.72,
+        fEnd: b * 1.48,
+        vStart: 'a',
+        vEnd: 'a',
+        vibRate: Math.max(P.vibRate ?? 0, 12.5),
+        vibDepth: Math.max(P.vibDepth ?? 0, b * 0.038),
+        vol: 0.92,
+      });
+      // Bright ecstatic upper-formant shout layer for extra punch!
+      this.playFormant({
+        ...common,
+        delay: 0.22,
+        dur: 0.26,
+        fStart: b * 1.42,
+        fMid: b * 1.78,
+        fEnd: b * 1.54,
+        vStart: 'a',
+        vEnd: 'a',
+        formantShift: P.shift * 1.14,
+        vibRate: Math.max(P.vibRate ?? 0, 12.5),
+        vibDepth: Math.max(P.vibDepth ?? 0, b * 0.032),
+        vol: 0.34,
+      });
     } else if (scene === 'captured') {
       this.playFormant({ ...common, fStart: b * 1.12, fMid: b * 0.92, fEnd: b * 0.62, dur: 0.34, vStart: 'i', vEnd: 'u' });
       this.playTone(540, 0.02, 0.36, 'sine', 0.12, 180);

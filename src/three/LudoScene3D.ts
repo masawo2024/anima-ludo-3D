@@ -291,7 +291,8 @@ export class LudoScene3D {
   private dieHoldPrevTargetZ = 0;
   private dieMagnetNeedsSpark: boolean[] = Array.from({ length: MAX_DICE }, () => false);
   private dieDragSamples: { x: number; y: number; wx: number; wz: number; t: number }[] = [];
-  private dieReadyRingMesh: THREE.Mesh;
+  private dieReadyRingMeshes: THREE.Mesh[] = [];
+  private dieReadyRingMat: THREE.MeshBasicMaterial;
   private dieSwipeGuideGroup: THREE.Group;
   private dieSwipeArrowShaft: THREE.Mesh;
   private dieSwipeArrowHead: THREE.Mesh;
@@ -368,21 +369,23 @@ export class LudoScene3D {
     this.buildTabletop();
     this.scene.add(this.groupLinksGroup);
 
-    // Inviting warm pulsing ring shown under the waiting die when it's a human player's turn to swipe-roll
-    this.dieReadyRingMesh = new THREE.Mesh(
-      new THREE.RingGeometry(0.76, 1.08, 36),
-      new THREE.MeshBasicMaterial({
-        color: '#FFB703',
-        transparent: true,
-        opacity: 0.72,
-        side: THREE.DoubleSide,
-        depthWrite: false,
-      })
-    );
-    this.dieReadyRingMesh.rotation.x = -Math.PI / 2;
-    this.dieReadyRingMesh.position.set(0, BOARD_TOP_Y + 0.04, 0);
-    this.dieReadyRingMesh.visible = false;
-    this.scene.add(this.dieReadyRingMesh);
+    // Inviting warm pulsing ring shown directly under EACH visible waiting die when it's a human player's turn to swipe-roll
+    const dieReadyRingGeo = new THREE.RingGeometry(0.74, 1.04, 36);
+    this.dieReadyRingMat = new THREE.MeshBasicMaterial({
+      color: '#FFB703',
+      transparent: true,
+      opacity: 0.72,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+    for (let i = 0; i < MAX_DICE; i++) {
+      const ring = new THREE.Mesh(dieReadyRingGeo, this.dieReadyRingMat);
+      ring.rotation.x = -Math.PI / 2;
+      ring.position.set(0, BOARD_TOP_Y + 0.045, 0);
+      ring.visible = false;
+      this.scene.add(ring);
+      this.dieReadyRingMeshes.push(ring);
+    }
 
     // Live 3D swipe-direction & speed indicator shown while the player holds & drags the die
     this.dieSwipeGuideGroup = new THREE.Group();
@@ -467,13 +470,19 @@ export class LudoScene3D {
     this.onBoardRotateChange = cb;
   }
 
+  private hideAllDieReadyRings() {
+    for (const ring of this.dieReadyRingMeshes) {
+      ring.visible = false;
+    }
+  }
+
   public setDiceClickable(clickable: boolean) {
     this.diceClickable = clickable;
     if (!clickable) {
       this.isHoldingDie = false;
       this.dieDragPointerId = null;
       this.dieDragSamples = [];
-      this.dieReadyRingMesh.visible = false;
+      this.hideAllDieReadyRings();
       this.dieSwipeGuideGroup.visible = false;
     }
   }
@@ -2023,7 +2032,7 @@ export class LudoScene3D {
     if (this.dieObjs.length === 0 || values.length === 0) return Promise.resolve();
 
     this.isDiceAnimating = true;
-    this.dieReadyRingMesh.visible = false;
+    this.hideAllDieReadyRings();
     this.dieSwipeGuideGroup.visible = false;
     for (const h of this.dieRimHops) h.active = false;
 
@@ -3916,7 +3925,7 @@ export class LudoScene3D {
         return Math.hypot(tx - die.position.x, tz - die.position.z) > 0.85;
       });
 
-      this.dieReadyRingMesh.visible = false;
+      this.hideAllDieReadyRings();
       for (const h of this.dieRimHops) h.active = false;
       this.dieSwipeGuideGroup.visible = true;
       this.dieSwipeGuideGroup.position.set(wx, BOARD_TOP_Y + 0.06, wz);
@@ -4522,31 +4531,23 @@ export class LudoScene3D {
       });
     }
 
-    // Inviting warm pulsing halo under the waiting die(s) when a human player can grab & swipe to roll
+    // Inviting warm pulsing halo directly under EACH visible waiting die (never averaged in empty space between separated dice!)
     if (!this.lobbyOrbit && this.diceClickable && !this.isHoldingDie && !this.isDiceAnimating) {
-      const visibleDice = this.dieObjs.filter((d) => d.visible);
-      if (visibleDice.length > 0) {
-        let cx = 0;
-        let cz = 0;
-        for (const d of visibleDice) {
-          cx += d.position.x;
-          cz += d.position.z;
+      const pulse = 1 + Math.sin(this.elapsed * 5.2) * 0.12;
+      this.dieReadyRingMat.opacity = 0.45 + Math.sin(this.elapsed * 5.2) * 0.25;
+      for (let i = 0; i < this.dieReadyRingMeshes.length; i++) {
+        const ring = this.dieReadyRingMeshes[i];
+        const die = this.dieObjs[i];
+        if (die && die.visible) {
+          ring.visible = true;
+          ring.position.set(die.position.x, BOARD_TOP_Y + 0.045, die.position.z);
+          ring.scale.setScalar(1.04 * pulse);
+        } else {
+          ring.visible = false;
         }
-        cx /= visibleDice.length;
-        cz /= visibleDice.length;
-        this.dieReadyRingMesh.visible = true;
-        this.dieReadyRingMesh.position.set(cx, BOARD_TOP_Y + 0.045, cz);
-        const pulse = 1 + Math.sin(this.elapsed * 5.2) * 0.14;
-        const baseRingScale =
-          visibleDice.length >= 4 ? 1.82 : visibleDice.length === 3 ? 1.68 : visibleDice.length === 2 ? 1.48 : 1.05;
-        this.dieReadyRingMesh.scale.setScalar(baseRingScale * pulse);
-        (this.dieReadyRingMesh.material as THREE.MeshBasicMaterial).opacity =
-          0.45 + Math.sin(this.elapsed * 5.2) * 0.25;
-      } else {
-        this.dieReadyRingMesh.visible = false;
       }
     } else {
-      this.dieReadyRingMesh.visible = false;
+      this.hideAllDieReadyRings();
     }
 
     // Update burst particles (shared geo/mat -> never dispose per-particle!)
