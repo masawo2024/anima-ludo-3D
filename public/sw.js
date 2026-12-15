@@ -1,5 +1,5 @@
 // あにまるどう(Animaludo) — Offline-Ready Service Worker
-const CACHE_NAME = 'animaludo-cache-v29';
+const CACHE_NAME = 'animaludo-cache-v30';
 
 const PRECACHE_URLS = [
   './',
@@ -17,7 +17,7 @@ const PRECACHE_URLS = [
   './models/bear.glb',
   './models/shimaenaga.glb',
   './models/panda.glb?v=4',
-  './models/sheep.glb?v=2',
+  './models/sheep.glb?v=3',
   './models/monkey.glb',
   './models/mouse.glb',
   './models/eel.glb',

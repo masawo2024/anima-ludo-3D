@@ -871,31 +871,31 @@ def build_character(char_id, mats):
         for ci, (cx, cy, cz, cr) in enumerate(wool_hood_pts):
             parts.append(add_sphere(f"sheep_hood_{ci}", cr, (cx, cy, cz), mat=wool, segs=18, rings=12))
 
-        # Iconic GOLDEN-BUTTERSCOTCH CURLED SPIRAL RAM HORNS (sculpted multi-segment tapered spiral curl!)
+        # Iconic GOLDEN-BUTTERSCOTCH CURLED SPIRAL RAM HORNS sitting right above the ears (well below the top wool crown!)
         for sgn in (-1, 1):
             n_seg = 18
             for hi in range(n_seg):
                 u = hi / (n_seg - 1)
                 ang = math.radians(118 - u * 330)
-                rad_sp = 0.150 * (1.0 - 0.58 * u)
-                hx = sgn * (0.325 + math.cos(ang) * rad_sp)
-                hz = 1.265 + math.sin(ang) * rad_sp
-                hy = -0.115 - u * 0.095
-                tube_r = 0.074 * (1.0 - 0.60 * u)
+                rad_sp = 0.136 * (1.0 - 0.56 * u)
+                hx = sgn * (0.352 + math.cos(ang) * rad_sp)
+                hz = 1.180 + math.sin(ang) * rad_sp
+                hy = -0.108 - u * 0.090
+                tube_r = 0.068 * (1.0 - 0.58 * u)
                 seg = add_sphere(f"sheep_horn_{sgn}_{hi}", tube_r, (hx, hy, hz), scale=(1.0, 0.84, 1.0), mat=horn_m, segs=14, rings=10)
                 parts.append(seg)
 
             # Cute horizontal white sheep ears with soft pastel-pink inner ear tucked RIGHT UNDER the spiral horns!
             ear = add_sphere(
-                f"sheep_ear_{sgn}", 0.135,
-                (sgn * 0.435, -0.055, 1.075),
+                f"sheep_ear_{sgn}", 0.132,
+                (sgn * 0.438, -0.055, 1.022),
                 scale=(1.22, 0.48, 0.54),
                 rot=(0, sgn * math.radians(-10), sgn * math.radians(-10)),
                 mat=wool, segs=18, rings=12
             )
             ear_in = add_sphere(
-                f"sheep_ear_in_{sgn}", 0.092,
-                (sgn * 0.435, -0.095, 1.072),
+                f"sheep_ear_in_{sgn}", 0.090,
+                (sgn * 0.438, -0.095, 1.019),
                 scale=(1.12, 0.34, 0.42),
                 rot=(0, sgn * math.radians(-10), sgn * math.radians(-10)),
                 mat=ear_pink, segs=16, rings=10
