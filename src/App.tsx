@@ -242,6 +242,8 @@ export default function App() {
   const [showExitConfirm, setShowExitConfirm] = useState(false);
   const [exitFallbackHint, setExitFallbackHint] = useState(false);
   const [starterPicker, setStarterPicker] = useState<{
+    roundNum: number;
+    resetSeriesStars: boolean;
     mode: 'choose' | 'spinning' | 'decided';
     wheelDeg: number;
     pointerIdx: number;
@@ -1413,18 +1415,25 @@ export default function App() {
     sayLine(firstSeat, `${getCharacter(starter.characterId).lines.deploy}`);
   };
 
-  /** Open first-player selection modal (direct pick or "おまかせ" roulette) when starting a new game */
-  const startNewGame = () => {
+  /** Open first-player selection modal (direct pick or "おまかせ" roulette) for any round */
+  const openStarterPicker = (roundNum: number, resetSeriesStars: boolean) => {
     if (activePlayers.length < 2) return;
     clearStarterRouletteTimers();
     setCharPreview(null);
     setStarterPicker({
+      roundNum,
+      resetSeriesStars,
       mode: 'choose',
       wheelDeg: 0,
       pointerIdx: 0,
       winnerSeat: null,
       tickSeq: 0,
     });
+  };
+
+  /** Start a brand new multi-round series from Round 1 (opens first-player picker / roulette) */
+  const startNewGame = () => {
+    openStarterPicker(1, true);
   };
 
   /** Cancel first-player selection modal (only allowed before roulette starts spinning) */
@@ -1434,15 +1443,19 @@ export default function App() {
     setStarterPicker(null);
   };
 
-  /** Immediately begin Round 1 with the specifically chosen player going first */
+  /** Immediately begin the target round with the specifically chosen player going first */
   const handleChooseStarterSeat = (seatIndex: number) => {
+    const roundNum = starterPicker?.roundNum ?? 1;
+    const resetSeriesStars = starterPicker?.resetSeriesStars ?? true;
     clearStarterRouletteTimers();
-    launchRound(1, true, seatIndex);
+    launchRound(roundNum, resetSeriesStars, seatIndex);
   };
 
   /** Spin the wooden roulette wheel to fairly auto-pick the starting player ("おまかせ") */
   const handleStartRoulette = () => {
     if (!starterPicker || starterPicker.mode !== 'choose' || activePlayers.length < 2) return;
+    const targetRoundNum = starterPicker.roundNum;
+    const targetResetStars = starterPicker.resetSeriesStars;
     voiceEngine.unlock();
     clearStarterRouletteTimers();
 
@@ -1464,6 +1477,8 @@ export default function App() {
     let tickSeq = 0;
 
     setStarterPicker({
+      roundNum: targetRoundNum,
+      resetSeriesStars: targetResetStars,
       mode: 'spinning',
       wheelDeg: 0,
       pointerIdx: 0,
@@ -1489,6 +1504,8 @@ export default function App() {
 
       if (t < 1) {
         setStarterPicker({
+          roundNum: targetRoundNum,
+          resetSeriesStars: targetResetStars,
           mode: 'spinning',
           wheelDeg: currDeg,
           pointerIdx: currIdx,
@@ -1501,6 +1518,8 @@ export default function App() {
         voiceEngine.playRouletteWin();
         voiceEngine.playVoice(winner.characterId, 'deploy');
         setStarterPicker({
+          roundNum: targetRoundNum,
+          resetSeriesStars: targetResetStars,
           mode: 'decided',
           wheelDeg: targetDeg,
           pointerIdx: winIdx,
@@ -1509,7 +1528,7 @@ export default function App() {
         });
         starterTimeoutRef.current = setTimeout(() => {
           starterTimeoutRef.current = null;
-          launchRound(1, true, winner.seatIndex);
+          launchRound(targetRoundNum, targetResetStars, winner.seatIndex);
         }, 1250);
       }
     };
@@ -1517,9 +1536,9 @@ export default function App() {
     starterRafRef.current = requestAnimationFrame(step);
   };
 
-  /** Advance to the next round in the active multi-round series */
+  /** Advance to the next round in the active multi-round series (opens first-player picker / roulette) */
   const startNextRound = () => {
-    launchRound(currentRoundRef.current + 1, false);
+    openStarterPicker(currentRoundRef.current + 1, false);
   };
 
   /** Resume an interrupted game from settings, smoothly applying any edited player/character/type settings! */
@@ -3970,7 +3989,9 @@ export default function App() {
                       marginBottom: 4,
                     }}
                   >
-                    🎯 いちばんに はじめる プレイヤー
+                    {totalRounds > 1
+                      ? `🎯 第${starterPicker.roundNum}回戦 いちばんに はじめる プレイヤー`
+                      : '🎯 いちばんに はじめる プレイヤー'}
                   </div>
                   <div
                     style={{
