@@ -2580,7 +2580,7 @@ export default function App() {
                     '🔥 6でおかわり（複数時は全部同じ数字）',
                     optionalRules.instantGoalOnEntry
                       ? '⚡ ゴールゾーン進入で即ゴール'
-                      : '👑 ゴール最後4マスに奥から詰め',
+                      : '👑 ゴール奥から詰め（未ゴール追越不可）',
                   ].map((tag) => (
                     <span
                       key={tag}

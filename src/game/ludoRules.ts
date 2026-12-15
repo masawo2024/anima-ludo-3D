@@ -340,6 +340,37 @@ export function promoteContiguousGoalTokens(
   return { tokens: updated, promotedCount };
 }
 
+/**
+ * Find the nearest unfinished teammate pin strictly ahead of `fromProgress` inside the colored goal zone.
+ * Trailing pins cannot overtake an unfinished pin inside the goal zone and are blocked at `blocker - 1`
+ * (a strategic penalty for leaving an unfinished pin sitting in the goal zone).
+ */
+export function getGoalZoneBlockerProgress(
+  boardType: BoardType,
+  tokens: TokenState[],
+  seatIndex: number,
+  movingTokenId: string,
+  fromProgress: number
+): number | null {
+  const spec = BOARD_SPECS[boardType];
+  let nearest: number | null = null;
+  for (const other of tokens) {
+    if (
+      other.seatIndex !== seatIndex ||
+      other.id === movingTokenId ||
+      other.finished ||
+      other.progress < spec.homeStretchFirst ||
+      other.progress <= fromProgress
+    ) {
+      continue;
+    }
+    if (nearest === null || other.progress < nearest) {
+      nearest = other.progress;
+    }
+  }
+  return nearest;
+}
+
 export function isExtraRoll(diceValues: number[]): boolean {
   if (diceValues.length === 0) return false;
   if (diceValues.length === 1) return diceValues[0] === 6;
@@ -622,9 +653,20 @@ export function getLegalMoves(
             });
             continue;
           }
-          const desiredRaw = idx === 0 ? leadRawTarget : Math.max(m.progress, leadRawTarget - idx);
+          const desiredRaw =
+            idx === 0
+              ? leadRawTarget
+              : Math.min(m.progress + totalSteps, Math.max(m.progress, leadRawTarget - idx));
+          const blocker = getGoalZoneBlockerProgress(
+            boardType,
+            simTokens,
+            seatIndex,
+            m.id,
+            m.progress
+          );
+          const cappedDesiredRaw = blocker !== null ? Math.min(desiredRaw, blocker - 1) : desiredRaw;
 
-          if (desiredRaw <= m.progress) {
+          if (cappedDesiredRaw <= m.progress) {
             memberMoves.push({
               tokenId: m.id,
               seatIndex,
@@ -641,9 +683,12 @@ export function getLegalMoves(
           const slot = getNextGoalSlot(boardType, simTokens, seatIndex);
           const canEnterGoal = slot >= spec.goalZoneMin;
           const isGoal =
+            blocker === null &&
             canEnterGoal &&
-            (rules.instantGoalOnEntry ? desiredRaw >= spec.homeStretchFirst : desiredRaw >= slot);
-          let targetProgress = isGoal ? slot : desiredRaw;
+            (rules.instantGoalOnEntry
+              ? cappedDesiredRaw >= spec.homeStretchFirst
+              : cappedDesiredRaw >= slot);
+          let targetProgress = isGoal ? slot : cappedDesiredRaw;
 
           // Prevent overlapping in the goal stretch when multiple followers approach together
           if (!isGoal && targetProgress >= spec.homeStretchFirst) {
@@ -708,15 +753,15 @@ export function getLegalMoves(
           });
         }
 
-        const leadMove = memberMoves[0];
-        if (leadMove && leadMove.pathProgresses.length > 0) {
+        const firstMovingMember = memberMoves.find((mm) => mm.pathProgresses.length > 0);
+        if (firstMovingMember) {
           moves.push({
-            tokenId: lead.id,
+            tokenId: firstMovingMember.tokenId,
             seatIndex,
-            tokenIndex: lead.tokenIndex,
-            fromProgress: leadMove.fromProgress,
-            toProgress: leadMove.toProgress,
-            pathProgresses: leadMove.pathProgresses,
+            tokenIndex: firstMovingMember.tokenIndex,
+            fromProgress: firstMovingMember.fromProgress,
+            toProgress: firstMovingMember.toProgress,
+            pathProgresses: firstMovingMember.pathProgresses,
             isDeploy: false,
             isGoal: memberMoves.some((mm) => mm.isGoal),
             capturedTokenIds: Array.from(allCaptured),
@@ -728,11 +773,25 @@ export function getLegalMoves(
       }
     }
 
-    const rawTarget = tok.progress + totalSteps;
+    const blocker = getGoalZoneBlockerProgress(
+      boardType,
+      tokens,
+      seatIndex,
+      tok.id,
+      tok.progress
+    );
+    const rawTargetUnblocked = tok.progress + totalSteps;
+    const rawTarget =
+      blocker !== null ? Math.min(rawTargetUnblocked, blocker - 1) : rawTargetUnblocked;
+    if (rawTarget <= tok.progress) continue;
+
     // Optional rule: entering the colored goal zone immediately finishes the pin in the deepest open goal slot!
-    const isGoal = rules.instantGoalOnEntry
-      ? rawTarget >= spec.homeStretchFirst
-      : rawTarget >= nextGoalSlot;
+    // If an unfinished teammate pin sits ahead inside the goal zone, it blocks overtaking so this pin cannot goal!
+    const isGoal =
+      blocker === null &&
+      (rules.instantGoalOnEntry
+        ? rawTarget >= spec.homeStretchFirst
+        : rawTarget >= nextGoalSlot);
     const targetProgress = isGoal ? nextGoalSlot : rawTarget;
 
     if (targetProgress >= spec.homeStretchFirst && !isGoal) {
@@ -1046,9 +1105,18 @@ export function chooseSmartCpuMove(
       }
 
       if (t.progress > spec.lastTrackProgress) {
-        // Already inside the safe colored goal zone (immune to capture!)
-        const remGoal = Math.max(0, spec.goalZoneMin - t.progress);
-        expectedTurns += remGoal / avgRoll;
+        // Already inside the safe colored goal zone (immune to capture!),
+        // BUT leaving an unfinished pin here blocks trailing pins from overtaking it into Goal!
+        const remGoal = Math.max(1, getNextGoalSlot(boardType, simTokens, mySeat) - t.progress);
+        const blockedTrailingCount = myTokens.filter(
+          (other) =>
+            !other.finished &&
+            other.id !== t.id &&
+            other.progress >= 0 &&
+            other.progress < t.progress &&
+            t.progress - other.progress <= 10
+        ).length;
+        expectedTurns += remGoal / avgRoll + 0.55 + blockedTrailingCount * 0.85;
         continue;
       }
 
