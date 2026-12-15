@@ -148,9 +148,9 @@ const COUNT_WORDS = [
 
 const DEFAULT_PLAYERS: PlayerConfig[] = [
   { seatIndex: 0, type: 'human', characterId: 'cat', name: 'またろう', facingDeg: 0 },
-  { seatIndex: 1, type: 'cpu', characterId: 'dog', name: 'しばくん', facingDeg: 0 },
-  { seatIndex: 2, type: 'cpu', characterId: 'frog', name: 'ケロりん', facingDeg: 0 },
-  { seatIndex: 3, type: 'cpu', characterId: 'ghost', name: 'ゆうくん', facingDeg: 0 },
+  { seatIndex: 1, type: 'cpu', characterId: 'frog', name: 'ケロりん', facingDeg: 0 },
+  { seatIndex: 2, type: 'cpu', characterId: 'chihuahua', name: 'ハッピー', facingDeg: 0 },
+  { seatIndex: 3, type: 'cpu', characterId: 'rabbit', name: 'うさみ', facingDeg: 0 },
 ];
 
 const sleep = (ms: number) => new Promise((res) => setTimeout(res, ms));
@@ -2340,7 +2340,7 @@ export default function App() {
                     </button>
                   ))}
                   <span style={{ fontSize: 10.5, color: '#7D6046', marginLeft: 4 }}>
-                    ※プレイ中は盤面の縁・外側タップでメニュー表示切替
+                    ※プレイ中は盤面の外側タップでメニュー表示切替
                   </span>
                 </div>
               </div>

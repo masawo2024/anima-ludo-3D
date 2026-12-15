@@ -46,23 +46,7 @@ export const TEAM_COLORS: TeamColorDef[] = [
 ];
 
 export const CHARACTERS: CharacterDef[] = [
-  {
-    id: 'chihuahua',
-    name: 'ハッピー',
-    species: 'ちわわ',
-    emoji: '🐶',
-    modelUrl: './models/chihuahua.glb',
-    accentHex: '#E86A82',
-    softHex: '#FFF0F3',
-    lines: {
-      roll: 'きゃんっ♪ ハッピーいくよ〜！',
-      deploy: 'わくわくっ！ハッピーしゅつげき♪',
-      extra: 'きゃんきゃんっ！もういっかい！',
-      capture: 'えいっ♪ ハッピーのおとおりだわん！',
-      captured: 'くぅーん…ハッピーもどっちゃったぁ',
-      goal: 'やったー♪ ハッピーごーるだわん！！',
-    },
-  },
+  // Row 1 (0..3): 左上端=またろう, 右上端=ケロりん
   {
     id: 'cat',
     name: 'またろう',
@@ -78,40 +62,6 @@ export const CHARACTERS: CharacterDef[] = [
       capture: 'ていっ！どいてほしいにゃん♪',
       captured: 'みゃぁ〜…はじかれちゃったにゃぁ',
       goal: 'やったにゃ〜ん！ゴールだにゃ♪',
-    },
-  },
-  {
-    id: 'rabbit',
-    name: 'うさみ',
-    species: 'うさぎ',
-    emoji: '🐰',
-    modelUrl: './models/rabbit.glb',
-    accentHex: '#FF99B8',
-    softHex: '#FFEBF2',
-    lines: {
-      roll: 'ぴょんっ！でるかな〜？',
-      deploy: 'きゅぴっ♪ とびだすよ〜！',
-      extra: 'ぴょんぴょん！６だ、もういっかい！',
-      capture: 'ぽよんっ！ばいばーい♪',
-      captured: 'きゅぅ…とばされちゃったぁ',
-      goal: 'ぴょーい！ごーるしたよ〜♪',
-    },
-  },
-  {
-    id: 'frog',
-    name: 'ケロりん',
-    species: 'カエル',
-    emoji: '🐸',
-    modelUrl: './models/frog.glb',
-    accentHex: '#64C98B',
-    softHex: '#E2F7EA',
-    lines: {
-      roll: 'けろっ、ふるけろ〜♪',
-      deploy: 'けろけろっ！とびだすけろ！',
-      extra: 'げこっ！６だ！おかわりけろ〜♪',
-      capture: 'ぽちゃんっ！おさきにけろ♪',
-      captured: 'げろろ〜…おうちにかえるけろ',
-      goal: 'けろーり！あがりだっけろ〜！！',
     },
   },
   {
@@ -148,6 +98,24 @@ export const CHARACTERS: CharacterDef[] = [
       goal: 'やったくまー！ゴールだくま！',
     },
   },
+  {
+    id: 'frog',
+    name: 'ケロりん',
+    species: 'カエル',
+    emoji: '🐸',
+    modelUrl: './models/frog.glb',
+    accentHex: '#64C98B',
+    softHex: '#E2F7EA',
+    lines: {
+      roll: 'けろっ、ふるけろ〜♪',
+      deploy: 'けろけろっ！とびだすけろ！',
+      extra: 'げこっ！６だ！おかわりけろ〜♪',
+      capture: 'ぽちゃんっ！おさきにけろ♪',
+      captured: 'げろろ〜…おうちにかえるけろ',
+      goal: 'けろーり！あがりだっけろ〜！！',
+    },
+  },
+  // Row 2 (4..7)
   {
     id: 'shimaenaga',
     name: 'しまえ',
@@ -216,6 +184,7 @@ export const CHARACTERS: CharacterDef[] = [
       goal: 'やったっきー！ゴールだうきっ！！',
     },
   },
+  // Row 3 (8..11)
   {
     id: 'mouse',
     name: 'ちゅうた',
@@ -284,6 +253,24 @@ export const CHARACTERS: CharacterDef[] = [
       goal: 'みゃおーい！ごーるしたにゃん♪',
     },
   },
+  // Row 4 (12..15): 左下端=ハッピー, 右下端=うさみ
+  {
+    id: 'chihuahua',
+    name: 'ハッピー',
+    species: 'ちわわ',
+    emoji: '🐶',
+    modelUrl: './models/chihuahua.glb',
+    accentHex: '#E86A82',
+    softHex: '#FFF0F3',
+    lines: {
+      roll: 'きゃんっ♪ ハッピーいくよ〜！',
+      deploy: 'わくわくっ！ハッピーしゅつげき♪',
+      extra: 'きゃんきゃんっ！もういっかい！',
+      capture: 'えいっ♪ ハッピーのおとおりだわん！',
+      captured: 'くぅーん…ハッピーもどっちゃったぁ',
+      goal: 'やったー♪ ハッピーごーるだわん！！',
+    },
+  },
   {
     id: 'dog',
     name: 'しばくん',
@@ -316,6 +303,23 @@ export const CHARACTERS: CharacterDef[] = [
       capture: 'ぽふっ！おじゃましますきゅ〜♪',
       captured: 'きゅぅぅ…海にもどされちゃったぁ',
       goal: 'わぁい♪ ごまたんごーるだきゅ〜！！',
+    },
+  },
+  {
+    id: 'rabbit',
+    name: 'うさみ',
+    species: 'うさぎ',
+    emoji: '🐰',
+    modelUrl: './models/rabbit.glb',
+    accentHex: '#FF99B8',
+    softHex: '#FFEBF2',
+    lines: {
+      roll: 'ぴょんっ！でるかな〜？',
+      deploy: 'きゅぴっ♪ とびだすよ〜！',
+      extra: 'ぴょんぴょん！６だ、もういっかい！',
+      capture: 'ぽよんっ！ばいばーい♪',
+      captured: 'きゅぅ…とばされちゃったぁ',
+      goal: 'ぴょーい！ごーるしたよ〜♪',
     },
   },
 ];

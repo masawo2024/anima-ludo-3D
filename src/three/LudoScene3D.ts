@@ -209,6 +209,18 @@ export class LudoScene3D {
   private boardGroup: THREE.Group | null = null;
   private seatHighlightMesh: THREE.Mesh | null = null;
   private groupLinksGroup = new THREE.Group();
+  private liveGroupVisuals: {
+    tokenIds: string[];
+    memberRings: { tokenId: string; halo: THREE.Mesh; torus: THREE.Mesh }[];
+    links: {
+      fromId: string;
+      toId: string;
+      backRibbon: THREE.Mesh;
+      rod: THREE.Mesh;
+      beads: THREE.Mesh[];
+    }[];
+  }[] = [];
+  private knockedBackTokenIds = new Set<string>();
 
   // Pre-cached shared geometries/materials so burst effects cause 0ms GC/shader stutter
   private softShadowMat: THREE.MeshBasicMaterial;
@@ -1597,7 +1609,7 @@ export class LudoScene3D {
     }
   }
 
-  /** Rebuild bold 3D group-link rings & continuous connectors that stay crisp even on small zoomed-out phone screens */
+  /** Rebuild bold 3D group-link rings & live-tracking connectors that follow pins smoothly during moves! */
   private rebuildGroupLinks(tokens: TokenState[]) {
     while (this.groupLinksGroup.children.length > 0) {
       const child = this.groupLinksGroup.children[0] as THREE.Mesh;
@@ -1609,6 +1621,7 @@ export class LudoScene3D {
         (child.material as THREE.Material | undefined)?.dispose?.();
       }
     }
+    this.liveGroupVisuals = [];
 
     const byGroup = new Map<string, TokenState[]>();
     for (const tok of tokens) {
@@ -1618,7 +1631,6 @@ export class LudoScene3D {
       byGroup.set(tok.groupId, arr);
     }
 
-    const spec = getBoardSpec(this.boardType);
     const haloY = BOARD_TOP_Y + 0.058;
     const tubeY = BOARD_TOP_Y + 0.095;
 
@@ -1627,7 +1639,6 @@ export class LudoScene3D {
       members.sort((a, b) => (b.progress !== a.progress ? b.progress - a.progress : a.tokenIndex - b.tokenIndex));
       const seatHex = this.getTeamColors()[members[0].seatIndex]?.hex ?? '#F59E0B';
 
-      // White contrast backing halo + bold raised 3D torus ring (never vanishes into sub-pixel or depth z-fighting on phones!)
       const haloGeo = new THREE.RingGeometry(0.36, 0.60, 28);
       const haloMat = new THREE.MeshBasicMaterial({
         color: '#FFFDF5',
@@ -1647,44 +1658,44 @@ export class LudoScene3D {
         polygonOffsetUnits: -5,
       });
 
-      const positions: THREE.Vector3[] = [];
+      const tokenIds: string[] = [];
+      const memberRings: { tokenId: string; halo: THREE.Mesh; torus: THREE.Mesh }[] = [];
+
       for (const m of members) {
         const tv = this.tokenVisuals.get(m.id);
         if (!tv) continue;
-        positions.push(tv.basePos.clone());
+        tokenIds.push(m.id);
 
         const hMesh = new THREE.Mesh(haloGeo.clone(), haloMat.clone());
         hMesh.rotation.x = -Math.PI / 2;
-        hMesh.position.set(tv.basePos.x, haloY, tv.basePos.z);
+        hMesh.position.set(tv.root.position.x, haloY, tv.root.position.z);
         hMesh.renderOrder = 4;
         this.groupLinksGroup.add(hMesh);
 
         const tMesh = new THREE.Mesh(torusGeo.clone(), torusMat.clone());
         tMesh.rotation.x = Math.PI / 2;
-        tMesh.position.set(tv.basePos.x, tubeY, tv.basePos.z);
+        tMesh.position.set(tv.root.position.x, tubeY, tv.root.position.z);
         tMesh.renderOrder = 5;
         this.groupLinksGroup.add(tMesh);
+
+        memberRings.push({ tokenId: m.id, halo: hMesh, torus: tMesh });
       }
       haloGeo.dispose();
       haloMat.dispose();
       torusGeo.dispose();
       torusMat.dispose();
 
-      // Bold continuous white-backed 3D connector bar + crisp link beads connecting consecutive group members!
-      for (let i = 0; i < positions.length - 1; i++) {
-        const a = positions[i];
-        const b = positions[i + 1];
-        const dx = b.x - a.x;
-        const dz = b.z - a.z;
-        const dist = Math.hypot(dx, dz);
-        if (dist < 0.25) continue;
+      // Unit-length dynamic connectors between consecutive group members (updated every frame from live pin positions!)
+      const links: {
+        fromId: string;
+        toId: string;
+        backRibbon: THREE.Mesh;
+        rod: THREE.Mesh;
+        beads: THREE.Mesh[];
+      }[] = [];
 
-        const mx = (a.x + b.x) * 0.5;
-        const mz = (a.z + b.z) * 0.5;
-        const yaw = Math.atan2(dx, dz);
-
-        // White contrast ribbon underneath
-        const backGeo = new THREE.PlaneGeometry(0.26, dist);
+      for (let i = 0; i < tokenIds.length - 1; i++) {
+        const backGeo = new THREE.PlaneGeometry(0.26, 1.0);
         const backMat = new THREE.MeshBasicMaterial({
           color: '#FFFDF5',
           side: THREE.DoubleSide,
@@ -1697,14 +1708,12 @@ export class LudoScene3D {
         });
         const backRibbon = new THREE.Mesh(backGeo, backMat);
         backRibbon.rotation.order = 'YXZ';
-        backRibbon.rotation.y = yaw;
         backRibbon.rotation.x = -Math.PI / 2;
-        backRibbon.position.set(mx, haloY + 0.004, mz);
         backRibbon.renderOrder = 4;
+        backRibbon.visible = false;
         this.groupLinksGroup.add(backRibbon);
 
-        // Raised 3D team-colored connector rod (always clearly visible even when zoomed way out!)
-        const rodGeo = new THREE.CylinderGeometry(0.068, 0.068, dist, 10);
+        const rodGeo = new THREE.CylinderGeometry(0.068, 0.068, 1.0, 10);
         const rodMat = new THREE.MeshBasicMaterial({
           color: seatHex,
           polygonOffset: true,
@@ -1713,28 +1722,109 @@ export class LudoScene3D {
         });
         const rod = new THREE.Mesh(rodGeo, rodMat);
         rod.rotation.order = 'YXZ';
-        rod.rotation.y = yaw;
         rod.rotation.x = Math.PI / 2;
-        rod.position.set(mx, tubeY, mz);
         rod.renderOrder = 5;
+        rod.visible = false;
         this.groupLinksGroup.add(rod);
 
-        // Cute white highlight beads along the tether
-        const beadCount = Math.max(2, Math.min(6, Math.round(dist * 2.4)));
-        for (let bi = 1; bi < beadCount; bi++) {
-          const f = bi / beadCount;
-          const bx = THREE.MathUtils.lerp(a.x, b.x, f);
-          const bz = THREE.MathUtils.lerp(a.z, b.z, f);
+        const beads: THREE.Mesh[] = [];
+        for (let bi = 0; bi < 3; bi++) {
           const beadGeo = new THREE.SphereGeometry(0.088, 10, 8);
           const beadMat = new THREE.MeshBasicMaterial({ color: '#FFFDF5' });
           const bead = new THREE.Mesh(beadGeo, beadMat);
-          bead.position.set(bx, tubeY + 0.02, bz);
           bead.renderOrder = 6;
+          bead.visible = false;
           this.groupLinksGroup.add(bead);
+          beads.push(bead);
         }
+
+        links.push({ fromId: tokenIds[i], toId: tokenIds[i + 1], backRibbon, rod, beads });
+      }
+
+      if (memberRings.length >= 2) {
+        this.liveGroupVisuals.push({ tokenIds, memberRings, links });
       }
     }
     this.groupLinksGroup.visible = true;
+    this.updateLiveGroupLinks();
+  }
+
+  /** Keep every living group's rings & connectors locked to each pin's live 3D position (even mid-hop!) */
+  private updateLiveGroupLinks() {
+    if (this.liveGroupVisuals.length === 0) return;
+    const haloY = BOARD_TOP_Y + 0.058;
+    const tubeY = BOARD_TOP_Y + 0.095;
+
+    for (const grp of this.liveGroupVisuals) {
+      // If any member of this specific group is being blasted back to home, detach ONLY this group's links
+      const isGroupWiped = grp.tokenIds.some((id) => this.knockedBackTokenIds.has(id));
+
+      for (const mr of grp.memberRings) {
+        const tv = this.tokenVisuals.get(mr.tokenId);
+        if (!tv || isGroupWiped) {
+          mr.halo.visible = false;
+          mr.torus.visible = false;
+          continue;
+        }
+        const px = tv.root.position.x;
+        const pz = tv.root.position.z;
+        mr.halo.position.set(px, haloY, pz);
+        mr.torus.position.set(px, tubeY, pz);
+        mr.halo.visible = true;
+        mr.torus.visible = true;
+      }
+
+      for (const lk of grp.links) {
+        const tvA = this.tokenVisuals.get(lk.fromId);
+        const tvB = this.tokenVisuals.get(lk.toId);
+        if (!tvA || !tvB || isGroupWiped) {
+          lk.backRibbon.visible = false;
+          lk.rod.visible = false;
+          for (const b of lk.beads) b.visible = false;
+          continue;
+        }
+        const ax = tvA.root.position.x;
+        const az = tvA.root.position.z;
+        const bx = tvB.root.position.x;
+        const bz = tvB.root.position.z;
+        const dx = bx - ax;
+        const dz = bz - az;
+        const dist = Math.hypot(dx, dz);
+
+        if (dist < 0.24) {
+          lk.backRibbon.visible = false;
+          lk.rod.visible = false;
+          for (const b of lk.beads) b.visible = false;
+          continue;
+        }
+
+        const mx = (ax + bx) * 0.5;
+        const mz = (az + bz) * 0.5;
+        const yaw = Math.atan2(dx, dz);
+
+        lk.backRibbon.position.set(mx, haloY + 0.004, mz);
+        lk.backRibbon.rotation.y = yaw;
+        lk.backRibbon.scale.set(1, dist, 1);
+        lk.backRibbon.visible = true;
+
+        lk.rod.position.set(mx, tubeY, mz);
+        lk.rod.rotation.y = yaw;
+        lk.rod.scale.set(1, dist, 1);
+        lk.rod.visible = true;
+
+        const activeBeads = dist >= 1.55 ? 3 : dist >= 0.85 ? 2 : 1;
+        for (let bi = 0; bi < lk.beads.length; bi++) {
+          const bead = lk.beads[bi];
+          if (bi < activeBeads) {
+            const f = (bi + 1) / (activeBeads + 1);
+            bead.position.set(THREE.MathUtils.lerp(ax, bx, f), tubeY + 0.02, THREE.MathUtils.lerp(az, bz, f));
+            bead.visible = true;
+          } else {
+            bead.visible = false;
+          }
+        }
+      }
+    }
   }
 
   /**
@@ -3633,7 +3723,7 @@ export class LudoScene3D {
     const moving = memberMoves.filter((m) => m.pathProgresses.length > 0);
     if (moving.length === 0) return;
 
-    this.groupLinksGroup.visible = false;
+    // Group rings & connectors stay live and track every pin smoothly throughout the conga-line move!
     const allGroupIds = memberMoves.map((m) => m.tokenId);
     const spd = Math.max(0.85, Math.min(1.6, speedMult));
     const staggerMs = Math.round(165 / spd);
@@ -3674,7 +3764,6 @@ export class LudoScene3D {
     });
 
     await Promise.all(jobs);
-    // Keep groupLinksGroup hidden until layoutTokens(nextTokens) rebuilds the markers at the NEW squares!
   }
 
   /**
@@ -3698,6 +3787,7 @@ export class LudoScene3D {
         const tv = this.tokenVisuals.get(tid);
         if (!tv) return Promise.resolve();
         tv.isAnimating = true;
+        this.knockedBackTokenIds.add(tid);
 
         const spec = getBoardSpec(this.boardType);
         const startPos = tv.root.position.clone();
@@ -3753,6 +3843,7 @@ export class LudoScene3D {
                 tv.model.rotation.set(0, tv.facingYaw, 0);
                 tv.model.scale.setScalar(PIN_SCALE);
                 tv.isAnimating = false;
+                this.knockedBackTokenIds.delete(tid);
                 resolve();
                 return true;
               }
@@ -4276,9 +4367,10 @@ export class LudoScene3D {
       const onRim = pt ? this.isPointOnBoardRim(pt.x, pt.z) : false;
       const outside = !pt || this.isPointOutsideBoard(pt.x, pt.z);
       if (onRim && pt) {
+        // Board rim tap ONLY vibrates the board/pins/dice (never toggles the HUD menu!)
         this.triggerRimTapVibration(pt.x, pt.z);
-      }
-      if ((onRim && !this.isDiceAnimating) || outside) {
+      } else if (outside) {
+        // Tapping outside the board toggles the HUD menu cleanly!
         this.onBoardEdgeOrOutsideTap?.();
       }
     }
@@ -4784,6 +4876,9 @@ export class LudoScene3D {
         this.particles.splice(i, 1);
       }
     }
+
+    // Keep every living group's rings & train connectors smoothly tracking live pin positions!
+    this.updateLiveGroupLinks();
 
     if (this.shadowDirty) {
       this.renderer.shadowMap.needsUpdate = true;

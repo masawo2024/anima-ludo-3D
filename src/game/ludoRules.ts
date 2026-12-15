@@ -987,58 +987,37 @@ export function chooseSmartCpuMove(
       return m;
     }
 
-    let score = 0;
+    // 2. Unified "Expected Turns to Finish ALL 4 Pins" evaluation!
+    //    Key insight for Group Move Mode & multi-dice:
+    //    A safe living group of size G multiplies your dice count (avg roll = 3.5 * d).
+    //    Prematurely putting a SAFE 3-pin group into Goal while a straggler pin is far behind
+    //    destroys the 3-dice engine (10.5 steps/turn -> 3.5 steps/turn), tripling remaining turns!
+    //    Conversely, if the group IS under enemy capture threat, expected wipe setback turns
+    //    outweigh the dice loss so Smart CPU immediately evacuates the group into Goal!
+    const myNextDice = estimateSeatDice(simTokens, mySeat);
+    const avgRoll = 3.5 * myNextDice;
+    const pDeployPerTurn = 1 - Math.pow(4 / 6, myNextDice);
+    const expectedDeployWait = 1 / Math.max(0.25, pDeployPerTurn); // ~3.0 turns @ 1 die, ~1.8 @ 2 dice, ~1.4 @ 3 dice
 
-    // 2. Core race objective: minimize total remaining pips to get ALL 4 pins into Goal!
-    let totalRemainingDist = 0;
-    let activeOnBoard = 0;
+    let expectedTurns = 0;
     let waitingCount = 0;
+    const myHandledGroups = new Set<string>();
+    const riskScale = hasExtraRoll ? 0.68 : 1.0;
+
     for (const t of myTokens) {
       if (t.finished) continue;
+
       if (t.progress === -1) {
         waitingCount += 1;
-        // Waiting pins must first roll 5/6 to enter, then traverse the full track
-        totalRemainingDist += spec.goalZoneMin + 8.5;
-      } else {
-        activeOnBoard += 1;
-        totalRemainingDist += Math.max(0, spec.goalZoneMin - t.progress);
+        // Must wait for 5/6 to deploy, then traverse the full board at our current dice velocity
+        expectedTurns += expectedDeployWait + spec.goalZoneMin / avgRoll;
+        continue;
       }
-    }
-    score -= totalRemainingDist * 5.4;
-    score += finishedCount * 310;
 
-    // Entering the completely safe goal zone / scoring a goal locks in irreversible race progress!
-    if (m.isGoal) score += 165;
-    if (m.fromProgress <= spec.lastTrackProgress && m.toProgress > spec.lastTrackProgress) {
-      score += 130;
-    }
-
-    // 3. Deployment tempo: keep pins flowing onto the board so we never stall with pins stranded in base
-    if (m.isDeploy) {
-      const prevActive = tokens.filter((t) => t.seatIndex === mySeat && !t.finished && t.progress >= 0).length;
-      score += prevActive === 0 ? 155 : prevActive === 1 ? 115 : prevActive === 2 ? 82 : 58;
-    }
-    // Slight bonus for clearing our own Start square when we still have pins waiting to deploy
-    if (m.fromProgress === 0 && !m.isDeploy && waitingCount > 0) {
-      score += rules.noStackOwnPins ? 46 : 22;
-    }
-
-    // 4. Exact Risk & Group Velocity Evaluation across ALL of our pins on the post-move board!
-    const myNextDice = estimateSeatDice(simTokens, mySeat);
-    // Multi-dice velocity multiplier is HUGE when we still have lots of track left to cover!
-    const paceFactor = Math.min(1.6, totalRemainingDist / (spec.mainTrackLen * 1.4));
-    if (myNextDice > baseDiceCount) {
-      score += (myNextDice - baseDiceCount) * (92 * paceFactor + 36);
-    }
-
-    const riskScale = hasExtraRoll ? 0.72 : 1.0;
-    const myHandledGroups = new Set<string>();
-
-    for (const t of myTokens) {
-      if (t.finished || t.progress < 0) continue;
       if (t.progress > spec.lastTrackProgress) {
-        // Safe inside goal zone — immune to capture!
-        score += 32;
+        // Already inside the safe colored goal zone (immune to capture!)
+        const remGoal = Math.max(0, spec.goalZoneMin - t.progress);
+        expectedTurns += remGoal / avgRoll;
         continue;
       }
 
@@ -1047,51 +1026,90 @@ export function chooseSmartCpuMove(
         myHandledGroups.add(t.groupId);
 
         const members = myTokens.filter((gm) => gm.groupId === t.groupId && !gm.finished);
-        // If ANY member of a group is captured, the ENTIRE group is wiped back to base!
+        // All members of a living group advance together in ONE turn-stream!
+        const maxRem = Math.max(...members.map((gm) => Math.max(0, spec.goalZoneMin - gm.progress)));
+        const groupBaseTurns = maxRem / avgRoll + (members.length - 1) * 0.22;
+        expectedTurns += groupBaseTurns;
+
+        // Exact probability that ANY member of this group gets hit next turn (wiping the ENTIRE group!)
         let groupSurvive = 1.0;
-        let combinedLostValue = 0;
+        let sumLostProgress = 0;
         for (const gm of members) {
           const gIdx = toGlobalTrackIndex(boardType, mySeat, gm.progress);
           if (gIdx !== null) {
             const pHit = computeSquareThreat(simTokens, gIdx);
             groupSurvive *= 1 - pHit;
           }
-          combinedLostValue += gm.progress + 9;
+          sumLostProgress += gm.progress + 6;
         }
         const groupHitProb = 1 - groupSurvive;
-        // Heavy risk weighting for exposed groups so Smart CPU actively protects & evacuates threatened trains!
-        const extraDiceLoss = (members.length - 1) * 16;
-        score -= groupHitProb * (combinedLostValue + extraDiceLoss) * 5.2 * riskScale;
-
-        // Bonus for keeping a safe living group alive on early/mid track
-        if (groupHitProb < 0.22) {
-          score += members.length * 24;
-        }
+        // If wiped, all G pins go back to base AND dice drop back to baseDiceCount!
+        const fallbackAvg = 3.5 * Math.max(1, baseDiceCount);
+        const wipeSetbackTurns =
+          sumLostProgress / fallbackAvg + members.length * 1.9 + (members.length - 1) * 1.6;
+        expectedTurns += groupHitProb * wipeSetbackTurns * riskScale;
       } else {
+        // Solo unfinished pin on the main track
+        const rem = Math.max(0, spec.goalZoneMin - t.progress);
+        expectedTurns += rem / avgRoll;
+
         const gIdx = toGlobalTrackIndex(boardType, mySeat, t.progress);
         if (gIdx !== null) {
           const pHit = computeSquareThreat(simTokens, gIdx);
-          const lostValue = t.progress + 8.5;
-          score -= pHit * lostValue * 4.5 * riskScale;
+          const setbackTurns = (t.progress + 6) / avgRoll + expectedDeployWait * 0.85;
+          expectedTurns += pHit * setbackTurns * riskScale;
         }
       }
     }
 
-    // 5. Offensive Capture Value (especially hunting high-progress enemies & wiping enemy groups!)
-    if (m.capturedTokenIds.length > 0) {
-      let victimProgressSum = 0;
-      for (const cid of m.capturedTokenIds) {
-        const vt = tokens.find((t) => t.id === cid);
-        if (vt) victimProgressSum += Math.max(2, vt.progress + 10);
-      }
-      score += victimProgressSum * 3.8 + m.capturedTokenIds.length * 65;
-      if (m.capturedTokenIds.length >= 2) {
-        // Huge bonus for wiping an entire enemy group and stripping their multi-dice power!
-        score += 150 * (m.capturedTokenIds.length - 1);
-      }
+    // Extra nuance: when we have a SAFE multi-pin group AND still have distant stragglers/waiting pins,
+    // verify whether this move prematurely shrinks our living group!
+    // (Already captured naturally by `avgRoll` dropping in `expectedTurns`, plus small stability bonus for keeping
+    // an active safe multi-dice engine until all stragglers are within easy 1-die striking distance.)
+    const prevDice = estimateSeatDice(tokens, mySeat);
+    const farStragglers = myTokens.filter(
+      (t) => !t.finished && (!t.groupId || myTokens.filter((m) => m.groupId === t.groupId && !m.finished).length < 2) &&
+        (t.progress === -1 || spec.goalZoneMin - t.progress > 10)
+    ).length;
+
+    // Convert expected turns directly into primary score (1 turn saved = +100 points!)
+    let score = -expectedTurns * 100;
+
+    // Modest permanent-progress tie-breaker for finishing pins (NEVER big enough to override throwing away
+    // a safe 3-dice engine that saves 4..8 turns for a far straggler!)
+    score += finishedCount * 38;
+    if (m.isGoal && farStragglers === 0) {
+      // Once no far straggler needs the group's dice engine anymore, eagerly lock in goals!
+      score += 55;
     }
 
-    // 6. Hunter Positioning: stalking high-progress enemies from behind (1..6 or next-dice range)
+    // Clearing our own Start square when we still have waiting pins in base avoids bottlenecks
+    if (m.fromProgress === 0 && !m.isDeploy && waitingCount > 0) {
+      score += rules.noStackOwnPins ? 42 : 16;
+    }
+
+    // Small extra tempo bonus for deploying a pin when we have 0 active pins or when using multi-dice
+    if (m.isDeploy && prevDice >= 2) {
+      score += 24;
+    }
+
+    // 3. Offensive Disruption Value (delaying opponents' expected turns & wiping enemy multi-dice groups!)
+    if (m.capturedTokenIds.length > 0) {
+      let enemySetbackTurns = 0;
+      for (const cid of m.capturedTokenIds) {
+        const vt = tokens.find((t) => t.id === cid);
+        if (vt) {
+          enemySetbackTurns += (Math.max(0, vt.progress) + 8) / 3.5 + 1.4;
+        }
+      }
+      if (m.capturedTokenIds.length >= 2) {
+        // Wiping an enemy group strips their multi-dice engine too -> huge race swing!
+        enemySetbackTurns += (m.capturedTokenIds.length - 1) * 3.2;
+      }
+      score += enemySetbackTurns * 42;
+    }
+
+    // 4. Hunter Positioning: stalking high-progress enemies (or enemy groups!) from behind
     const movedGlobal = toGlobalTrackIndex(boardType, mySeat, m.toProgress);
     if (movedGlobal !== null && m.toProgress <= spec.lastTrackProgress) {
       for (const et of simTokens) {
@@ -1103,14 +1121,14 @@ export function chooseSmartCpuMove(
         const huntDist = (eg - movedGlobal + spec.mainTrackLen) % spec.mainTrackLen;
         if (huntDist >= 1 && huntDist <= myNextDice * 6 && m.toProgress + huntDist <= spec.lastTrackProgress) {
           const pCatch = getDiceRangeHitProb(myNextDice, huntDist, 1);
-          const targetVal = et.progress + (et.groupId ? 18 : 6);
-          score += pCatch * targetVal * 1.15;
+          const targetVal = (et.progress + (et.groupId ? 22 : 6)) / 3.5;
+          score += pCatch * targetVal * 14;
         }
       }
     }
 
-    // Tiny tie-breaker jitter so identical moves feel organic
-    score += Math.random() * 0.4;
+    // Tiny tie-breaker jitter so strictly identical moves feel natural
+    score += Math.random() * 0.25;
 
     if (score > bestScore) {
       bestScore = score;
