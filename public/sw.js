@@ -1,15 +1,15 @@
 // あにまるどう(Animaludo) — Offline-Ready Service Worker
-const CACHE_NAME = 'animaludo-cache-v27';
+const CACHE_NAME = 'animaludo-cache-v28';
 
 const PRECACHE_URLS = [
   './',
   './index.html',
   './manifest.webmanifest',
-  './icons/icon-192.png?v=4',
-  './icons/icon-512.png?v=4',
-  './icons/icon-maskable-512.png?v=4',
-  './icons/apple-touch-icon.png?v=4',
-  './models/cat.glb?v=5',
+  './icons/icon-192.png?v=5',
+  './icons/icon-512.png?v=5',
+  './icons/icon-maskable-512.png?v=5',
+  './icons/apple-touch-icon.png?v=5',
+  './models/cat.glb?v=6',
   './models/dog.glb',
   './models/rabbit.glb',
   './models/frog.glb',

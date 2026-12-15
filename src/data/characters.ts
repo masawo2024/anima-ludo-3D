@@ -68,9 +68,9 @@ export const CHARACTERS: CharacterDef[] = [
     name: 'またろう',
     species: 'スコティッシュフォールド',
     emoji: '🐱',
-    modelUrl: './models/cat.glb?v=5',
-    accentHex: '#5A5C60',
-    softHex: '#F3F4F6',
+    modelUrl: './models/cat.glb?v=6',
+    accentHex: '#7A6A58',
+    softHex: '#F5EFE6',
     lines: {
       roll: 'にゃんっ、ころころ〜♪',
       deploy: 'にゃ〜ん♪ またろうしゅつげきにゃ！',
@@ -82,7 +82,7 @@ export const CHARACTERS: CharacterDef[] = [
   },
   {
     id: 'rabbit',
-    name: 'もち',
+    name: 'うさみ',
     species: 'うさぎ',
     emoji: '🐰',
     modelUrl: './models/rabbit.glb',
@@ -99,7 +99,7 @@ export const CHARACTERS: CharacterDef[] = [
   },
   {
     id: 'frog',
-    name: 'けろ',
+    name: 'ケロりん',
     species: 'カエル',
     emoji: '🐸',
     modelUrl: './models/frog.glb',
@@ -116,7 +116,7 @@ export const CHARACTERS: CharacterDef[] = [
   },
   {
     id: 'ghost',
-    name: 'ふわり',
+    name: 'ゆうくん',
     species: 'ユーレイ',
     emoji: '👻',
     modelUrl: './models/ghost.glb',
@@ -167,7 +167,7 @@ export const CHARACTERS: CharacterDef[] = [
   },
   {
     id: 'panda',
-    name: 'ぱんだ',
+    name: 'ぱんにゃ',
     species: 'パンダ',
     emoji: '🐼',
     modelUrl: './models/panda.glb?v=4',
@@ -184,7 +184,7 @@ export const CHARACTERS: CharacterDef[] = [
   },
   {
     id: 'sheep',
-    name: 'メエテル',
+    name: 'メエてる',
     species: 'ひつじ',
     emoji: '🐑',
     modelUrl: './models/sheep.glb',

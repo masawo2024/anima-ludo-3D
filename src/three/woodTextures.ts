@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { TeamColorDef } from '../data/characters';
 import { BOARD_SPECS } from '../game/ludoRules';
 
 export const OCTAGON_BOARD_SIZE = 12.90;
@@ -107,9 +108,10 @@ function traceRoundedPoly(ctx: CanvasRenderingContext2D, pts: [number, number][]
  * - 16 vivid solid colored goal circles (Red left, Yellow top, Green right, Light-Blue bottom)
  * - 4 recessed rounded-triangular corner storage pockets painted in team colors
  */
-export function createOctagonLudoBoardTexture(): THREE.CanvasTexture {
+export function createOctagonLudoBoardTexture(teamColors?: TeamColorDef[]): THREE.CanvasTexture {
   const S = 2048;
   const spec = BOARD_SPECS.octagon;
+  const colors = teamColors ?? spec.teamColors;
   const canvas = document.createElement('canvas');
   canvas.width = S;
   canvas.height = S;
@@ -174,7 +176,7 @@ export function createOctagonLudoBoardTexture(): THREE.CanvasTexture {
 
   pocketPolysRC.forEach((polyRC, seat) => {
     const pts = polyRC.map(([r, c]) => rcToPx(r, c));
-    const tc = spec.teamColors[seat];
+    const tc = colors[seat];
     ctx.save();
     traceRoundedPoly(ctx, pts, unitToPx(0.45));
     // Recessed pocket fill with rich depth gradient
@@ -254,7 +256,7 @@ export function createOctagonLudoBoardTexture(): THREE.CanvasTexture {
 
   // 4. 16 Vivid Solid Colored Goal Circles (4 per seat, shifted ~0.5 cells toward center!)
   for (let seat = 0; seat < 4; seat++) {
-    const tc = spec.teamColors[seat];
+    const tc = colors[seat];
     spec.homeStretchRC[seat].forEach(([r, c], idx) => {
       const [px, py] = rcToPx(r, c);
       ctx.save();
@@ -280,9 +282,10 @@ export function createOctagonLudoBoardTexture(): THREE.CanvasTexture {
 /**
  * 2. CLASSIC BOX BOARD: 11x11 Teak Wood Box Ludo Texture (2048x2048)
  */
-export function createClassicLudoBoardTexture(): THREE.CanvasTexture {
+export function createClassicLudoBoardTexture(teamColors?: TeamColorDef[]): THREE.CanvasTexture {
   const S = 2048;
   const spec = BOARD_SPECS.classic_box;
+  const colors = teamColors ?? spec.teamColors;
   const canvas = document.createElement('canvas');
   canvas.width = S;
   canvas.height = S;
@@ -347,7 +350,7 @@ export function createClassicLudoBoardTexture(): THREE.CanvasTexture {
     const [cx, cy] = rcToPx(hr, hc);
     ctx.save();
     ctx.globalAlpha = 0.92;
-    ctx.fillStyle = spec.teamColors[seat].hex;
+    ctx.fillStyle = colors[seat].hex;
     ctx.beginPath();
     ctx.arc(cx, cy, homeRadiusPx, 0, Math.PI * 2);
     ctx.fill();
@@ -361,7 +364,7 @@ export function createClassicLudoBoardTexture(): THREE.CanvasTexture {
   const bandWidthPx = unitToPx(1.06);
   const startRingR = unitToPx(0.53);
   for (let seat = 0; seat < 4; seat++) {
-    const col = spec.teamColors[seat].hex;
+    const col = colors[seat].hex;
     const entryGlobalIdx = (spec.seatStartOffset[seat] + 39) % 40;
     const [er, ec] = spec.outerTrackRC[entryGlobalIdx];
     const [dr, dc] = spec.homeStretchRC[seat][3];
@@ -431,10 +434,10 @@ export function createClassicLudoBoardTexture(): THREE.CanvasTexture {
     ctx.restore();
   };
 
-  drawStartLabel(3.05, 0.95, spec.teamColors[0].hex, 0, [0, -0.82], Math.PI / 2);
-  drawStartLabel(0.95, 6.95, spec.teamColors[1].hex, Math.PI / 2, [-0.80, 0], Math.PI);
-  drawStartLabel(6.95, 9.05, spec.teamColors[2].hex, Math.PI, [0, 0.85], -Math.PI / 2);
-  drawStartLabel(9.05, 3.05, spec.teamColors[3].hex, -Math.PI / 2, [0.80, 0], 0);
+  drawStartLabel(3.05, 0.95, colors[0].hex, 0, [0, -0.82], Math.PI / 2);
+  drawStartLabel(0.95, 6.95, colors[1].hex, Math.PI / 2, [-0.80, 0], Math.PI);
+  drawStartLabel(6.95, 9.05, colors[2].hex, Math.PI, [0, 0.85], -Math.PI / 2);
+  drawStartLabel(9.05, 3.05, colors[3].hex, -Math.PI / 2, [0.80, 0], 0);
 
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;

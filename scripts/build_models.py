@@ -335,20 +335,25 @@ def build_character(char_id, mats):
         parts.append(tail)
 
     elif char_id == "cat":
-        # Matarou — Fluffy Hachiware (White x Dark Charcoal-Brown) Scottish Fold Kitten Ludo Pin!
-        # Modeled faithfully after the user's adorable photo: inverted-V white blaze, dark charcoal-brown cap & saddle,
-        # tiny folded ears, soulful blue-grey kitten eyes, tiny pink nose, and fluffy white chest!
+        # Matarou — Fluffy Brown-Grey Tabby & White Hachiware Half-Folded Scottish Fold
+        # Modeled closely after user's photo: warm brown-grey tabby hood & stripes, tall snow-white inverted-V blaze,
+        # fluffy half-folded ears with dark tips & creamy ear tufts, luminous olive-hazel eyes with dark eyeliner,
+        # coral-pink kitten nose, signature caramel-tan beauty spot beside the nose, and delicate whiskers!
         fur_white = mats["white"]
         fur_dark = mats["matarou_dark"]
         fur_warm = mats["matarou_warm"]
-        eye_blue = mats["kitten_eye_blue"]
+        fur_stripe = mats["matarou_stripe"]
+        ear_tuft_mat = mats["matarou_ear_tuft"]
+        eye_hazel = mats["matarou_eye_hazel"]
+        nose_pink = mats["matarou_nose"]
+        spot_tan = mats["matarou_spot"]
+        whisker_mat = mats["matarou_whisker"]
         parts += create_ludo_pin_base("cat", fur_white, team, wood_base)
 
-        # Dark charcoal-brown saddle patch wrapping across the back & flanks of the fluffy white pin body
+        # Warm brown-grey tabby saddle patch wrapping across the back & flanks of the fluffy white pin body
         saddle_back = add_sphere("cat_saddle_back", 0.245, (0, 0.085, 0.43), scale=(1.02, 0.88, 1.18), mat=fur_dark, segs=26, rings=18)
         saddle_l = add_sphere("cat_saddle_L", 0.175, (-0.13, 0.01, 0.39), scale=(0.82, 0.92, 1.15), mat=fur_dark, segs=20, rings=14)
         saddle_r = add_sphere("cat_saddle_R", 0.175, (0.13, 0.01, 0.39), scale=(0.82, 0.92, 1.15), mat=fur_dark, segs=20, rings=14)
-        # Fluffy snow-white chest ruff in front
         chest_fluff = add_sphere("cat_chest_fluff", 0.195, (0, -0.155, 0.49), scale=(0.95, 0.62, 1.05), mat=fur_white, segs=24, rings=16)
         parts += [saddle_back, saddle_l, saddle_r, chest_fluff]
 
@@ -357,135 +362,153 @@ def build_character(char_id, mats):
         bell = add_sphere("cat_bell", 0.066, (0, -0.245, 0.68), mat=gold)
         parts += [collar, bell]
 
-        # Extra-ROUND fluffy kitten head (snow-white base for cheeks, muzzle, and center blaze!)
-        head = add_sphere("cat_head", 0.388, (0, 0, 1.045), scale=(1.12, 0.98, 0.93), mat=fur_white, segs=36, rings=24)
+        # Wide, soft, fluffy round kitten head (snow-white base for muzzle, chin, lower cheeks & center blaze!)
+        head = add_sphere("cat_head", 0.392, (0, 0, 1.045), scale=(1.14, 0.98, 0.91), mat=fur_white, segs=36, rings=24)
         parts.append(head)
 
-        # Signature Hachiware (inverted-V white blaze!) dark charcoal-brown cap & side temple markings:
-        # Back-top cap covering crown & occiput
-        cap_back = add_sphere("cat_cap_back", 0.382, (0, 0.045, 1.085), scale=(1.10, 0.96, 0.91), mat=fur_dark, segs=32, rings=20)
+        # Brown-grey tabby cap & side temple fur framing a smooth snow-white inverted-V Hachiware blaze!
+        cap_back = add_sphere("cat_cap_back", 0.386, (0, 0.045, 1.085), scale=(1.12, 0.96, 0.90), mat=fur_dark, segs=32, rings=20)
         parts.append(cap_back)
-        # Left & Right angled Hachiware lobes parting cleanly in an inverted-V down between the eyes!
         for sgn in (-1, 1):
             lobe_top = add_sphere(
-                f"cat_hachi_top_{sgn}", 0.255,
-                (sgn * 0.185, -0.075, 1.195),
-                scale=(1.02, 1.12, 0.80),
-                rot=(math.radians(18), sgn * math.radians(26), sgn * math.radians(-22)),
+                f"cat_hachi_top_{sgn}", 0.262,
+                (sgn * 0.205, -0.072, 1.195),
+                scale=(1.04, 1.08, 0.80),
+                rot=(math.radians(16), sgn * math.radians(24), sgn * math.radians(-26)),
                 mat=fur_dark, segs=26, rings=18
             )
             lobe_eye = add_sphere(
-                f"cat_hachi_eye_{sgn}", 0.215,
-                (sgn * 0.225, -0.145, 1.095),
-                scale=(0.88, 0.98, 0.76),
-                rot=(math.radians(10), sgn * math.radians(18), sgn * math.radians(-28)),
+                f"cat_hachi_eye_{sgn}", 0.220,
+                (sgn * 0.250, -0.128, 1.082),
+                scale=(0.88, 0.96, 0.76),
+                rot=(math.radians(10), sgn * math.radians(16), sgn * math.radians(-28)),
                 mat=fur_dark, segs=24, rings=16
             )
-            # Soft warm grey-brown tabby highlight near the temple/ear edge just like the kitten photo!
-            warm_tuft = add_sphere(
-                f"cat_warm_tuft_{sgn}", 0.115,
-                (sgn * 0.31, -0.09, 1.18),
-                scale=(0.85, 0.75, 0.65),
-                rot=(math.radians(14), sgn * math.radians(20), 0),
+            # Soft warm sandy-taupe tabby highlights along temples & cheeks (smoothly blended into the brown-grey coat!)
+            warm_brow = add_sphere(
+                f"cat_warm_brow_{sgn}", 0.145,
+                (sgn * 0.235, -0.185, 1.185),
+                scale=(0.95, 0.60, 0.62),
+                rot=(math.radians(18), sgn * math.radians(22), sgn * math.radians(-22)),
                 mat=fur_warm, segs=18, rings=12
             )
-            parts += [lobe_top, lobe_eye, warm_tuft]
+            warm_cheek_fluff = add_sphere(
+                f"cat_warm_cheek_{sgn}", 0.140,
+                (sgn * 0.352, -0.068, 1.015),
+                scale=(0.80, 0.84, 0.76),
+                rot=(0, sgn * math.radians(14), 0),
+                mat=fur_warm, segs=18, rings=12
+            )
+            # Smooth flush dark tabby temple stripes nestled cleanly on the brow curve!
+            stripe1 = add_sphere(
+                f"cat_tabby_s1_{sgn}", 0.068,
+                (sgn * 0.210, -0.212, 1.242),
+                scale=(0.38, 0.42, 1.22),
+                rot=(math.radians(34), sgn * math.radians(-24), sgn * math.radians(-22)),
+                mat=fur_stripe, segs=16, rings=10
+            )
+            stripe2 = add_sphere(
+                f"cat_tabby_s2_{sgn}", 0.064,
+                (sgn * 0.285, -0.175, 1.205),
+                scale=(0.36, 0.42, 1.18),
+                rot=(math.radians(26), sgn * math.radians(-36), sgn * math.radians(-26)),
+                mat=fur_stripe, segs=16, rings=10
+            )
+            parts += [lobe_top, lobe_eye, warm_brow, warm_cheek_fluff, stripe1, stripe2]
 
-        # Crisp snow-white inverted-V forehead blaze rising cleanly between the eyes!
-        blaze = add_cone(
-            "cat_white_blaze", 0.125, 0.015, 0.27,
-            (0, -0.325, 1.155),
-            scale=(0.95, 0.42, 1.0),
-            rot=(math.radians(24), 0, 0),
-            mat=fur_white, verts=22
-        )
-        parts.append(blaze)
-
-        # Plump snow-white chubby kitten cheeks & muzzle pads!
+        # Plump snow-white kitten muzzle pads & fluffy chin/cheeks
         for sgn in (-1, 1):
-            pad = add_sphere(f"cat_pad_{sgn}", 0.094, (sgn * 0.075, -0.345, 0.955), scale=(1.16, 0.76, 0.86), mat=fur_white)
-            cheek_fluff = add_sphere(f"cat_cheek_fluff_{sgn}", 0.165, (sgn * 0.24, -0.175, 0.945), scale=(1.08, 0.80, 0.76), mat=fur_white)
+            pad = add_sphere(f"cat_pad_{sgn}", 0.098, (sgn * 0.076, -0.348, 0.952), scale=(1.18, 0.76, 0.84), mat=fur_white)
+            cheek_fluff = add_sphere(f"cat_cheek_fluff_{sgn}", 0.172, (sgn * 0.235, -0.178, 0.942), scale=(1.10, 0.80, 0.74), mat=fur_white)
             parts += [pad, cheek_fluff]
+        chin = add_sphere("cat_chin", 0.088, (0, -0.335, 0.895), scale=(1.35, 0.75, 0.72), mat=fur_white, segs=18, rings=12)
+        parts.append(chin)
 
-        # Signature HALF-FOLDED Scottish Fold ears (半折れ耳: clearly visible upright base + forward-drooping folded upper half!)
+        # Photo-faithful wide, soft, fluffy HALF-FOLDED Scottish Fold ears (smooth curved fold + creamy ear tufts!)
         for sgn in (-1, 1):
-            # Lower upright triangular base rising cleanly above the round skull
-            ear_base = add_cone(
-                f"cat_ear_base_{sgn}", 0.132, 0.086, 0.175,
-                (sgn * 0.255, -0.005, 1.385),
-                scale=(1.02, 0.68, 1.0),
-                rot=(math.radians(6), sgn * math.radians(24), sgn * math.radians(-10)),
-                mat=fur_dark, verts=22
+            ear_base = add_sphere(
+                f"cat_ear_base_{sgn}", 0.128,
+                (sgn * 0.285, -0.015, 1.325),
+                scale=(1.12, 0.74, 0.88),
+                rot=(math.radians(10), sgn * math.radians(26), sgn * math.radians(-12)),
+                mat=fur_dark, segs=22, rings=14
             )
-            # Cute soft baby-pink inner ear glimpse tucked right beneath the forward fold!
-            ear_in = add_sphere(
-                f"cat_ear_in_{sgn}", 0.062,
-                (sgn * 0.268, -0.056, 1.385),
-                scale=(0.86, 0.38, 0.72),
-                rot=(math.radians(16), sgn * math.radians(20), 0),
-                mat=pink, segs=16, rings=10
+            # Soft warm-cream fluffy ear tuft peeking from beneath the forward fold (just like the photo!)
+            ear_tuft = add_sphere(
+                f"cat_ear_tuft_{sgn}", 0.078,
+                (sgn * 0.305, -0.076, 1.322),
+                scale=(1.04, 0.50, 0.76),
+                rot=(math.radians(14), sgn * math.radians(26), 0),
+                mat=ear_tuft_mat, segs=16, rings=10
             )
-            # Upper half bends & folds cleanly forward-downward halfway up (classic 半折れ silhouette!)
-            ear_fold = add_cone(
-                f"cat_ear_fold_{sgn}", 0.102, 0.028, 0.165,
-                (sgn * 0.305, -0.082, 1.438),
-                scale=(1.04, 0.56, 1.0),
-                rot=(math.radians(78), sgn * math.radians(28), sgn * math.radians(-20)),
-                mat=fur_dark, verts=20
+            # Upper half folds softly forward-outward with dark charcoal-brown tip rim!
+            ear_fold = add_sphere(
+                f"cat_ear_fold_{sgn}", 0.105,
+                (sgn * 0.332, -0.075, 1.368),
+                scale=(1.18, 0.68, 0.52),
+                rot=(math.radians(32), sgn * math.radians(28), sgn * math.radians(-18)),
+                mat=fur_stripe, segs=20, rings=12
             )
             ear_tip = add_sphere(
-                f"cat_ear_tip_{sgn}", 0.044,
-                (sgn * 0.332, -0.145, 1.402),
-                scale=(0.95, 0.65, 0.78),
+                f"cat_ear_tip_{sgn}", 0.052,
+                (sgn * 0.372, -0.118, 1.342),
+                scale=(1.02, 0.65, 0.70),
                 mat=fur_warm, segs=14, rings=10
             )
-            parts += [ear_base, ear_in, ear_fold, ear_tip]
+            parts += [ear_base, ear_tuft, ear_fold, ear_tip]
 
-        # Tiny baby-pink nose
-        nose = add_sphere("cat_nose", 0.038, (0, -0.408, 0.995), scale=(1.22, 0.68, 0.82), mat=pink)
-        parts.append(nose)
+        # Cute coral-pink triangular kitten nose + signature caramel-tan beauty spot flush beside the nose!
+        nose = add_sphere("cat_nose", 0.042, (0, -0.415, 0.992), scale=(1.24, 0.64, 0.84), mat=nose_pink, segs=18, rings=12)
+        beauty_spot = add_sphere("cat_beauty_spot", 0.032, (0.048, -0.416, 0.966), scale=(1.18, 0.30, 0.76), mat=spot_tan, segs=16, rings=10)
+        mouth = add_sphere("cat_mouth", 0.022, (0, -0.405, 0.950), scale=(1.45, 0.45, 0.48), mat=nose_pink, segs=14, rings=10)
+        parts += [nose, beauty_spot, mouth]
 
-        # Big soulful blue-grey Scottish Fold kitten eyes with glossy dark pupil + white catchlight!
+        # Big soulful luminous OLIVE-HAZEL Scottish Fold kitten eyes with dark eyeliner rim + glossy pupils + flush catchlights!
         for side, sgn in (("L", -1), ("R", 1)):
+            eyeliner = add_sphere(
+                f"cat_eyeliner_{side}", 0.078,
+                (sgn * 0.152, -0.342, 1.052),
+                scale=(1.02, 0.56, 1.06),
+                mat=fur_stripe, segs=22, rings=14
+            )
             iris = add_sphere(
-                f"cat_iris_{side}", 0.068,
-                (sgn * 0.148, -0.352, 1.055),
-                scale=(0.98, 0.58, 1.04),
-                mat=eye_blue, segs=22, rings=14
+                f"cat_iris_{side}", 0.070,
+                (sgn * 0.152, -0.354, 1.052),
+                scale=(0.98, 0.56, 1.03),
+                mat=eye_hazel, segs=22, rings=14
             )
             pupil = add_sphere(
-                f"cat_pupil_{side}", 0.048,
-                (sgn * 0.148, -0.376, 1.055),
-                scale=(0.95, 0.55, 1.02),
+                f"cat_pupil_{side}", 0.045,
+                (sgn * 0.152, -0.376, 1.052),
+                scale=(0.92, 0.50, 1.04),
                 mat=dark, segs=18, rings=12
             )
-            hi = add_sphere(
-                f"cat_eye_hi_{side}", 0.022,
-                (sgn * 0.148 - 0.018, -0.402, 1.078),
-                scale=(1, 0.55, 1),
+            hi1 = add_sphere(
+                f"cat_eye_hi1_{side}", 0.019,
+                (sgn * 0.152 - 0.017, -0.394, 1.074),
+                scale=(0.95, 0.42, 0.95),
                 mat=white, segs=12, rings=10
             )
-            ch = add_sphere(
-                f"cat_cheek_{side}", 0.062,
-                (sgn * 0.245, -0.315, 0.965),
-                scale=(1.08, 0.42, 0.64),
-                rot=(0, 0, sgn * 0.35),
-                mat=cheek, segs=16, rings=10
+            hi2 = add_sphere(
+                f"cat_eye_hi2_{side}", 0.010,
+                (sgn * 0.152 + 0.016, -0.393, 1.034),
+                scale=(0.95, 0.42, 0.95),
+                mat=white, segs=10, rings=8
             )
-            parts += [iris, pupil, hi, ch]
+            parts += [eyeliner, iris, pupil, hi1, hi2]
 
-        # Crisp, clearly visible cute dark kitten whiskers (3 per cheek)!
+        # Delicate sleek kitten whiskers (3 per cheek, sweeping cleanly out past the fluffy cheeks!)
         for sgn in (-1, 1):
-            for wi, (dz, ang) in enumerate(((0.026, 0.16), (-0.006, 0.01), (-0.038, -0.14))):
+            for wi, (dz, ang) in enumerate(((0.025, 0.14), (-0.005, 0.00), (-0.036, -0.14))):
                 wh = add_cylinder(
-                    f"cat_whisker_{sgn}_{wi}", 0.0105, 0.175,
-                    (sgn * 0.345, -0.265, 0.962 + dz),
-                    rot=(0, math.radians(90) + sgn * ang, sgn * math.radians(18)),
-                    mat=dark, verts=12
+                    f"cat_whisker_{sgn}_{wi}", 0.0085, 0.19,
+                    (sgn * 0.352, -0.268, 0.956 + dz),
+                    rot=(0, math.radians(90) + sgn * ang, sgn * math.radians(16)),
+                    mat=whisker_mat, verts=12
                 )
                 parts.append(wh)
 
-        # Fluffy dark charcoal kitten tail peeking out behind!
+        # Fluffy warm brown-charcoal kitten tail peeking out behind!
         tail = add_cylinder(
             "cat_tail", 0.056, 0.32,
             (0, 0.30, 0.30),
@@ -493,7 +516,7 @@ def build_character(char_id, mats):
             rot=(math.radians(-58), 0, 0),
             mat=fur_dark, verts=16
         )
-        tail_tip = add_sphere("cat_tail_tip", 0.062, (0, 0.43, 0.39), mat=fur_dark, segs=16, rings=12)
+        tail_tip = add_sphere("cat_tail_tip", 0.062, (0, 0.43, 0.39), mat=fur_stripe, segs=16, rings=12)
         parts += [tail, tail_tip]
 
     elif char_id == "rabbit":
@@ -1511,8 +1534,14 @@ def main():
         "shiba_fur": make_mat("ShibaFur", "#E89F55", roughness=0.44, coat=0.10),
         "scottish_coat": make_mat("ScottishCoat", "#E8D5C0", roughness=0.44, coat=0.12),
         "scottish_tabby": make_mat("ScottishTabby", "#B89A7E", roughness=0.45, coat=0.10),
-        "matarou_dark": make_mat("MatarouDark", "#5A5C60", roughness=0.48, coat=0.08),
-        "matarou_warm": make_mat("MatarouWarm", "#7A7D82", roughness=0.48, coat=0.08),
+        "matarou_dark": make_mat("MatarouDark", "#5A5045", roughness=0.48, coat=0.07),
+        "matarou_warm": make_mat("MatarouWarm", "#8F7E68", roughness=0.48, coat=0.07),
+        "matarou_stripe": make_mat("MatarouStripe", "#342E28", roughness=0.46, coat=0.08),
+        "matarou_ear_tuft": make_mat("MatarouEarTuft", "#EAE1D3", roughness=0.52, coat=0.05),
+        "matarou_eye_hazel": make_mat("MatarouEyeHazel", "#B5A672", roughness=0.14, coat=0.68),
+        "matarou_nose": make_mat("MatarouNose", "#E67B78", roughness=0.34, coat=0.22),
+        "matarou_spot": make_mat("MatarouSpot", "#C6883E", roughness=0.46, coat=0.08),
+        "matarou_whisker": make_mat("MatarouWhisker", "#665E55", roughness=0.40, coat=0.12),
         "kitten_eye_blue": make_mat("KittenEyeBlue", "#5B7087", roughness=0.14, coat=0.65),
         "frog_green": make_mat("FrogGreen", "#70D696", roughness=0.36, coat=0.22),
         "frog_belly": make_mat("FrogBelly", "#D9F9E3", roughness=0.42, coat=0.12),

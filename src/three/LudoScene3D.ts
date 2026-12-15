@@ -8,6 +8,7 @@ import {
   SeatOrientation,
   TokenState,
   getBoardSpec,
+  getBoardTeamColors,
   getTokenBoardRC,
   toGlobalTrackIndex,
 } from '../game/ludoRules';
@@ -195,6 +196,9 @@ export class LudoScene3D {
     left: Partial<Record<CharacterId, string>>;
     right: Partial<Record<CharacterId, string>>;
   } = { left: {}, right: {} };
+  private boardThumbnails: Partial<Record<BoardType, string>> = {};
+  private colorShift = 0;
+  private onRollingDiceRimShake: ((tapX: number, tapZ: number) => void) | null = null;
   private tokenVisuals = new Map<string, TokenVisual>();
   private dieObjs: THREE.Object3D[] = [];
   private dieTrailGroups: THREE.Object3D[][] = [];
@@ -429,8 +433,12 @@ export class LudoScene3D {
     this.animate();
   }
 
-  private rcToXZ(r: number, c: number): [number, number] {
-    const spec = getBoardSpec(this.boardType);
+  private getTeamColors(type: BoardType = this.boardType) {
+    return getBoardTeamColors(type, this.colorShift);
+  }
+
+  private rcToXZ(r: number, c: number, type: BoardType = this.boardType): [number, number] {
+    const spec = getBoardSpec(type);
     return [(c - spec.gridCenter) * spec.cellSize, (r - spec.gridCenter) * spec.cellSize];
   }
 
@@ -438,6 +446,34 @@ export class LudoScene3D {
     if (this.boardType === nextType && this.boardGroup) return;
     this.boardType = nextType;
     this.rebuildBoard(nextType);
+  }
+
+  public setColorShift(nextShift: number) {
+    const norm = ((Math.floor(nextShift) % 4) + 4) % 4;
+    if (this.colorShift === norm && this.boardGroup) return;
+    this.colorShift = norm;
+    this.rebuildBoard(this.boardType);
+    // Immediately re-tint every existing 3D pin's PlayerColorRing to match the looped team color!
+    const colors = this.getTeamColors();
+    for (const tv of this.tokenVisuals.values()) {
+      const teamColor = new THREE.Color(colors[tv.seatIndex].hex);
+      tv.model.traverse((obj) => {
+        if ((obj as THREE.Mesh).isMesh) {
+          const mesh = obj as THREE.Mesh;
+          if (Array.isArray(mesh.material)) {
+            mesh.material.forEach((mat) => {
+              if (mat.name.includes('PlayerColorRing')) {
+                (mat as THREE.MeshStandardMaterial).color.copy(teamColor);
+              }
+            });
+          } else if (mesh.material && mesh.material.name.includes('PlayerColorRing')) {
+            (mesh.material as THREE.MeshStandardMaterial).color.copy(teamColor);
+          }
+        }
+      });
+    }
+    this.shadowDirty = true;
+    this.markActiveMotion(500);
   }
 
   public setOnTokenClick(cb: (tokenId: string) => void) {
@@ -735,8 +771,9 @@ export class LudoScene3D {
   }
 
   /** 1. DEFAULT BOARD: Octagonal Natural Rubberwood Ludo Board (32 outer cells, center-shifted colored goal dots, 4 slim-rim triangular trays!) */
-  private buildOctagonBoard(): THREE.Group {
+  private buildOctagonBoard(isThumbnail = false): THREE.Group {
     const spec = getBoardSpec('octagon');
+    const colors = this.getTeamColors('octagon');
     const boardGroup = new THREE.Group();
     const h = OCTAGON_BOARD_SIZE / 2; // 6.45 (tight photo-exact outer rim around the 0.50..9.50 tip cells!)
     const cut = 3.74;
@@ -776,7 +813,7 @@ export class LudoScene3D {
     }
     uv.needsUpdate = true;
 
-    const topTex = createOctagonLudoBoardTexture();
+    const topTex = createOctagonLudoBoardTexture(colors);
     const topMat = new THREE.MeshStandardMaterial({
       map: topTex,
       roughness: 0.46,
@@ -791,31 +828,34 @@ export class LudoScene3D {
     topMesh.receiveShadow = true;
     boardGroup.add(topMesh);
 
-    // Active turn glow ring around the active player's triangular corner pocket!
-    const seatRingGeo = new THREE.RingGeometry(1.55, 1.75, 36);
-    const seatRingMat = new THREE.MeshBasicMaterial({
-      color: '#FFF4B8',
-      side: THREE.DoubleSide,
-      transparent: true,
-      opacity: 0.85,
-      depthWrite: false,
-      polygonOffset: true,
-      polygonOffsetFactor: -4,
-      polygonOffsetUnits: -4,
-    });
-    this.seatHighlightMesh = new THREE.Mesh(seatRingGeo, seatRingMat);
-    this.seatHighlightMesh.rotation.x = -Math.PI / 2;
-    const [initHx, initHz] = this.rcToXZ(spec.homeFocusRC[0][0], spec.homeFocusRC[0][1]);
-    this.seatHighlightMesh.position.set(initHx, BOARD_TOP_Y + 0.028, initHz);
-    this.seatHighlightMesh.visible = false;
-    boardGroup.add(this.seatHighlightMesh);
+    if (!isThumbnail) {
+      // Active turn glow ring around the active player's triangular corner pocket!
+      const seatRingGeo = new THREE.RingGeometry(1.55, 1.75, 36);
+      const seatRingMat = new THREE.MeshBasicMaterial({
+        color: '#FFF4B8',
+        side: THREE.DoubleSide,
+        transparent: true,
+        opacity: 0.85,
+        depthWrite: false,
+        polygonOffset: true,
+        polygonOffsetFactor: -4,
+        polygonOffsetUnits: -4,
+      });
+      this.seatHighlightMesh = new THREE.Mesh(seatRingGeo, seatRingMat);
+      this.seatHighlightMesh.rotation.x = -Math.PI / 2;
+      const [initHx, initHz] = this.rcToXZ(spec.homeFocusRC[0][0], spec.homeFocusRC[0][1], 'octagon');
+      this.seatHighlightMesh.position.set(initHx, BOARD_TOP_Y + 0.028, initHz);
+      this.seatHighlightMesh.visible = false;
+      boardGroup.add(this.seatHighlightMesh);
+    }
 
     return boardGroup;
   }
 
   /** 2. CLASSIC WOODEN BOX BOARD: 11x11 cross (40 outer holes + 16 goal holes + 4 circular corner homes) */
-  private buildClassicBoxBoard(): THREE.Group {
+  private buildClassicBoxBoard(isThumbnail = false): THREE.Group {
     const spec = getBoardSpec('classic_box');
+    const colors = this.getTeamColors('classic_box');
     const frameTex = createWoodTexture('#8E5B32', '#643C1D', { repeatX: 2, repeatY: 2, stainStrength: 0.26 });
     const frameMat = new THREE.MeshStandardMaterial({
       map: frameTex,
@@ -862,7 +902,7 @@ export class LudoScene3D {
       boardGroup.add(notchLip);
     }
 
-    const boardTopTex = createClassicLudoBoardTexture();
+    const boardTopTex = createClassicLudoBoardTexture(colors);
     const boardTopMat = new THREE.MeshStandardMaterial({
       map: boardTopTex,
       roughness: 0.54,
@@ -881,7 +921,7 @@ export class LudoScene3D {
     const holeRimGeo = new THREE.TorusGeometry(0.395, 0.032, 8, 24);
 
     const addRecessedHole = (r: number, c: number, isGoalDeepest = false) => {
-      const [x, z] = this.rcToXZ(r, c);
+      const [x, z] = this.rcToXZ(r, c, 'classic_box');
       const disc = new THREE.Mesh(holeDiscGeo, holeFloorMat);
       disc.position.set(x, BOARD_TOP_Y + 0.005, z);
       disc.receiveShadow = true;
@@ -899,30 +939,33 @@ export class LudoScene3D {
       for (const [r, c] of spec.homeBaseSpotsRC[seat]) addRecessedHole(r, c);
     }
 
-    const seatRingGeo = new THREE.RingGeometry(1.39, 1.57, 48);
-    const seatRingMat = new THREE.MeshBasicMaterial({
-      color: '#FFF4B8',
-      side: THREE.DoubleSide,
-      transparent: true,
-      opacity: 0.88,
-      depthWrite: false,
-      polygonOffset: true,
-      polygonOffsetFactor: -4,
-      polygonOffsetUnits: -4,
-    });
-    this.seatHighlightMesh = new THREE.Mesh(seatRingGeo, seatRingMat);
-    this.seatHighlightMesh.rotation.x = -Math.PI / 2;
-    const [initHx, initHz] = this.rcToXZ(spec.homeFocusRC[0][0], spec.homeFocusRC[0][1]);
-    this.seatHighlightMesh.position.set(initHx, BOARD_TOP_Y + 0.025, initHz);
-    this.seatHighlightMesh.visible = false;
-    boardGroup.add(this.seatHighlightMesh);
+    if (!isThumbnail) {
+      const seatRingGeo = new THREE.RingGeometry(1.39, 1.57, 48);
+      const seatRingMat = new THREE.MeshBasicMaterial({
+        color: '#FFF4B8',
+        side: THREE.DoubleSide,
+        transparent: true,
+        opacity: 0.88,
+        depthWrite: false,
+        polygonOffset: true,
+        polygonOffsetFactor: -4,
+        polygonOffsetUnits: -4,
+      });
+      this.seatHighlightMesh = new THREE.Mesh(seatRingGeo, seatRingMat);
+      this.seatHighlightMesh.rotation.x = -Math.PI / 2;
+      const [initHx, initHz] = this.rcToXZ(spec.homeFocusRC[0][0], spec.homeFocusRC[0][1], 'classic_box');
+      this.seatHighlightMesh.position.set(initHx, BOARD_TOP_Y + 0.025, initHz);
+      this.seatHighlightMesh.visible = false;
+      boardGroup.add(this.seatHighlightMesh);
+    }
 
     return boardGroup;
   }
 
   /** 3. STANDARD 15x15 SQUARE WOODEN BOARD: The original walnut-framed 52-cell board we built first! */
-  private buildSquareClassicBoard(): THREE.Group {
+  private buildSquareClassicBoard(isThumbnail = false): THREE.Group {
     const spec = getBoardSpec('square_classic');
+    const colors = this.getTeamColors('square_classic');
     const walnutTex = createWoodTexture('#7A4F2B', '#543218', { repeatX: 2, repeatY: 2, stainStrength: 0.28 });
     const walnutMat = new THREE.MeshStandardMaterial({ map: walnutTex, roughness: 0.48, metalness: 0.05 });
 
@@ -965,11 +1008,11 @@ export class LudoScene3D {
     innerSlab.receiveShadow = true;
     boardGroup.add(innerSlab);
 
-    const teamWoodMats = spec.teamColors.map((tc) => {
+    const teamWoodMats = colors.map((tc) => {
       const tex = createWoodTexture(tc.woodStainHex, tc.deepHex, { stainStrength: 0.22 });
       return new THREE.MeshStandardMaterial({ map: tex, roughness: 0.42, metalness: 0.03 });
     });
-    const teamSoftWoodMats = spec.teamColors.map((tc) => {
+    const teamSoftWoodMats = colors.map((tc) => {
       const tex = createWoodTexture(tc.softHex, tc.woodStainHex, { stainStrength: 0.16 });
       return new THREE.MeshStandardMaterial({ map: tex, roughness: 0.46, metalness: 0.02 });
     });
@@ -986,12 +1029,12 @@ export class LudoScene3D {
 
     const tileGeo = new THREE.BoxGeometry(0.92, 0.05, 0.92);
     spec.outerTrackRC.forEach(([r, c], idx) => {
-      const [x, z] = this.rcToXZ(r, c);
+      const [x, z] = this.rcToXZ(r, c, 'square_classic');
       let mat: THREE.Material = idx % 2 === 0 ? tileLightMat : tileAltMat;
       if (idx in startArrows) {
         const seat = spec.seatStartOffset.indexOf(idx as 0 | 13 | 26 | 39);
         mat = new THREE.MeshStandardMaterial({
-          map: createArrowWoodTexture(spec.teamColors[seat].woodStainHex, startArrows[idx]),
+          map: createArrowWoodTexture(colors[seat].woodStainHex, startArrows[idx]),
           roughness: 0.42,
         });
       }
@@ -1005,7 +1048,7 @@ export class LudoScene3D {
     const goalWellGeo = new THREE.CylinderGeometry(0.35, 0.37, 0.02, 24);
     for (let seat = 0; seat < 4; seat++) {
       spec.homeStretchRC[seat].forEach(([r, c], idx) => {
-        const [x, z] = this.rcToXZ(r, c);
+        const [x, z] = this.rcToXZ(r, c, 'square_classic');
         const tile = new THREE.Mesh(tileGeo, teamWoodMats[seat]);
         tile.position.set(x, BOARD_TOP_Y - 0.015, z);
         tile.receiveShadow = true;
@@ -1027,7 +1070,7 @@ export class LudoScene3D {
       roughness: 0.48,
     });
     spec.homeFocusRC.forEach(([hr, hc], seat) => {
-      const [hx, hz] = this.rcToXZ(hr, hc);
+      const [hx, hz] = this.rcToXZ(hr, hc, 'square_classic');
       const basePlate = new THREE.Mesh(new THREE.BoxGeometry(5.84, 0.07, 5.84), teamWoodMats[seat]);
       basePlate.position.set(hx, BOARD_TOP_Y - 0.01, hz);
       basePlate.receiveShadow = true;
@@ -1039,7 +1082,7 @@ export class LudoScene3D {
       boardGroup.add(innerYard);
 
       for (const [sr, sc] of spec.homeBaseSpotsRC[seat]) {
-        const [sx, sz] = this.rcToXZ(sr, sc);
+        const [sx, sz] = this.rcToXZ(sr, sc, 'square_classic');
         const well = new THREE.Mesh(new THREE.CylinderGeometry(0.54, 0.56, 0.03, 28), teamSoftWoodMats[seat]);
         well.position.set(sx, BOARD_TOP_Y + 0.03, sz);
         boardGroup.add(well);
@@ -1050,20 +1093,22 @@ export class LudoScene3D {
       }
     });
 
-    const seatRingGeo = new THREE.RingGeometry(2.92, 3.12, 4);
-    const seatRingMat = new THREE.MeshBasicMaterial({
-      color: '#FFF4B8',
-      side: THREE.DoubleSide,
-      transparent: true,
-      opacity: 0.85,
-    });
-    this.seatHighlightMesh = new THREE.Mesh(seatRingGeo, seatRingMat);
-    this.seatHighlightMesh.rotation.x = -Math.PI / 2;
-    this.seatHighlightMesh.rotation.z = Math.PI / 4;
-    const [initHx, initHz] = this.rcToXZ(spec.homeFocusRC[0][0], spec.homeFocusRC[0][1]);
-    this.seatHighlightMesh.position.set(initHx, BOARD_TOP_Y + 0.055, initHz);
-    this.seatHighlightMesh.visible = false;
-    boardGroup.add(this.seatHighlightMesh);
+    if (!isThumbnail) {
+      const seatRingGeo = new THREE.RingGeometry(2.92, 3.12, 4);
+      const seatRingMat = new THREE.MeshBasicMaterial({
+        color: '#FFF4B8',
+        side: THREE.DoubleSide,
+        transparent: true,
+        opacity: 0.85,
+      });
+      this.seatHighlightMesh = new THREE.Mesh(seatRingGeo, seatRingMat);
+      this.seatHighlightMesh.rotation.x = -Math.PI / 2;
+      this.seatHighlightMesh.rotation.z = Math.PI / 4;
+      const [initHx, initHz] = this.rcToXZ(spec.homeFocusRC[0][0], spec.homeFocusRC[0][1], 'square_classic');
+      this.seatHighlightMesh.position.set(initHx, BOARD_TOP_Y + 0.055, initHz);
+      this.seatHighlightMesh.visible = false;
+      boardGroup.add(this.seatHighlightMesh);
+    }
 
     const triCoords: [number, [number, number], [number, number]][] = [
       [0, [-1.46, -1.46], [-1.46, 1.46]],
@@ -1178,8 +1223,9 @@ export class LudoScene3D {
       }
     }
 
-    // Render crisp 3D close-up portraits of all 8 Blender character pins once!
+    // Render crisp 3D close-up portraits of all 16 Blender character pins + 3 miniature 3D board thumbnails!
     this.renderCharacterPortraits();
+    this.renderBoardThumbnails();
   }
 
   public getPortraitUrls(): {
@@ -1190,6 +1236,67 @@ export class LudoScene3D {
       left: { ...this.portraitUrls.left },
       right: { ...this.portraitUrls.right },
     };
+  }
+
+  public getBoardThumbnails(): Partial<Record<BoardType, string>> {
+    return { ...this.boardThumbnails };
+  }
+
+  /** Renders crisp 240x240 top-down miniature snapshots of all 3 actual 3D wooden boards for the Lobby menu! */
+  private renderBoardThumbnails() {
+    const size = 240;
+    const prevSize = new THREE.Vector2();
+    this.renderer.getSize(prevSize);
+    const prevPixelRatio = this.renderer.getPixelRatio();
+    const prevClearAlpha = this.renderer.getClearAlpha();
+    const prevClearColor = new THREE.Color();
+    this.renderer.getClearColor(prevClearColor);
+
+    const bScene = new THREE.Scene();
+    const hemi = new THREE.HemisphereLight('#FFF9EE', '#C8A882', 1.15);
+    const key = new THREE.DirectionalLight('#FFF6E5', 1.25);
+    key.position.set(8, 26, 6);
+    const fill = new THREE.DirectionalLight('#FFF2DC', 0.65);
+    fill.position.set(-8, 22, -6);
+    bScene.add(hemi, key, fill);
+
+    const bCam = new THREE.PerspectiveCamera(36, 1, 1, 80);
+    this.renderer.setPixelRatio(1);
+    this.renderer.setSize(size, size, false);
+    this.renderer.setClearColor('#000000', 0);
+
+    const types: { id: BoardType; dist: number; build: () => THREE.Group }[] = [
+      { id: 'octagon', dist: 21.5, build: () => this.buildOctagonBoard(true) },
+      { id: 'classic_box', dist: 25.8, build: () => this.buildClassicBoxBoard(true) },
+      { id: 'square_classic', dist: 27.6, build: () => this.buildSquareClassicBoard(true) },
+    ];
+
+    for (const item of types) {
+      const grp = item.build();
+      bScene.add(grp);
+      bCam.up.set(0, 0, -1);
+      bCam.position.set(0, item.dist, item.dist * 0.22);
+      bCam.lookAt(0, 0.2, 0.25);
+      this.renderer.clear();
+      this.renderer.render(bScene, bCam);
+      this.boardThumbnails[item.id] = this.renderer.domElement.toDataURL('image/png');
+      bScene.remove(grp);
+      grp.traverse((obj) => {
+        if ((obj as THREE.Mesh).isMesh) {
+          const m = obj as THREE.Mesh;
+          m.geometry?.dispose();
+          if (Array.isArray(m.material)) {
+            m.material.forEach((mat) => mat.dispose());
+          } else {
+            m.material?.dispose();
+          }
+        }
+      });
+    }
+
+    this.renderer.setClearColor(prevClearColor, prevClearAlpha);
+    this.renderer.setPixelRatio(prevPixelRatio);
+    this.renderer.setSize(prevSize.x, prevSize.y, false);
   }
 
   /**
@@ -1273,7 +1380,7 @@ export class LudoScene3D {
     const [hr, hc] = spec.homeFocusRC[seatIndex];
     const [hx, hz] = this.rcToXZ(hr, hc);
     this.seatHighlightMesh.position.set(hx, BOARD_TOP_Y + 0.03, hz);
-    (this.seatHighlightMesh.material as THREE.MeshBasicMaterial).color.set(spec.teamColors[seatIndex].softHex);
+    (this.seatHighlightMesh.material as THREE.MeshBasicMaterial).color.set(this.getTeamColors()[seatIndex].softHex);
     this.seatHighlightMesh.visible = true;
   }
 
@@ -1302,7 +1409,7 @@ export class LudoScene3D {
       model.rotation.order = 'YXZ';
 
       // Tint the Blender 'PlayerColorRing' material to match this board's team color for this seat!
-      const teamColor = new THREE.Color(spec.teamColors[tok.seatIndex].hex);
+      const teamColor = new THREE.Color(this.getTeamColors()[tok.seatIndex].hex);
       model.traverse((child) => {
         if ((child as THREE.Mesh).isMesh) {
           const mesh = child as THREE.Mesh;
@@ -1518,7 +1625,7 @@ export class LudoScene3D {
     for (const members of byGroup.values()) {
       if (members.length < 2) continue;
       members.sort((a, b) => (b.progress !== a.progress ? b.progress - a.progress : a.tokenIndex - b.tokenIndex));
-      const seatHex = spec.teamColors[members[0].seatIndex]?.hex ?? '#F59E0B';
+      const seatHex = this.getTeamColors()[members[0].seatIndex]?.hex ?? '#F59E0B';
 
       // White contrast backing halo + bold raised 3D torus ring (never vanishes into sub-pixel or depth z-fighting on phones!)
       const haloGeo = new THREE.RingGeometry(0.36, 0.60, 28);
@@ -1648,7 +1755,7 @@ export class LudoScene3D {
       if (lead) {
         desiredFlags.set(lead.id, {
           rank: rIdx + 1,
-          teamHex: spec.teamColors[seatIdx]?.hex ?? '#E85555',
+          teamHex: this.getTeamColors()[seatIdx]?.hex ?? '#E85555',
         });
       }
     });
@@ -2094,8 +2201,8 @@ export class LudoScene3D {
       onDieLift?: (charId: CharacterId, setDownDelay: number) => void;
     },
     swipeThrow?: DiceSwipeThrowInput
-  ): Promise<void> {
-    if (this.dieObjs.length === 0 || values.length === 0) return Promise.resolve();
+  ): Promise<number[]> {
+    if (this.dieObjs.length === 0 || values.length === 0) return Promise.resolve([...values]);
 
     this.isDiceAnimating = true;
     this.hideAllDieReadyRings();
@@ -2337,6 +2444,7 @@ export class LudoScene3D {
         rawTotalT,
         dur,
         hPow: swipeThrow ? 2.15 : style === 'low_skim' ? 2.4 : 1.65 + power * 0.45,
+        faceValue: values[dIdx],
         targetQ,
         axisA,
         axisB,
@@ -2364,7 +2472,49 @@ export class LudoScene3D {
     const qY = new THREE.Quaternion();
     const qDeflect = new THREE.Quaternion();
 
-    return new Promise<void>((resolve) => {
+    // Allow board rim-tap vibrations mid-roll to physically jolt, spin, and alter the rolling dice results!
+    let rimShakeCount = 0;
+    this.onRollingDiceRimShake = (tapX: number, tapZ: number) => {
+      if (rimShakeCount >= 5) return;
+      rimShakeCount += 1;
+      for (const st of states) {
+        if (st.elapsed < -0.15) continue;
+        const dx = st.currPos.x - tapX;
+        const dz = st.currPos.z - tapZ;
+        const dist = Math.hypot(dx, dz);
+        const prox = THREE.MathUtils.clamp(1.22 - dist / 14.0, 0.35, 1.0);
+        const inv = dist > 0.05 ? 1 / dist : 1;
+        const nx = dist > 0.05 ? dx * inv : Math.cos(st.dIdx * 1.9 + rimShakeCount);
+        const nz = dist > 0.05 ? dz * inv : Math.sin(st.dIdx * 1.9 + rimShakeCount);
+
+        // Real physical bounce + sideways knock + extra spin from the table vibration!
+        st.deflectVel.y = Math.max(st.deflectVel.y, 4.2 + prox * 3.8 + Math.random() * 1.1);
+        st.deflectVel.x += nx * (2.4 + prox * 2.8) + (Math.random() - 0.5) * 1.2;
+        st.deflectVel.z += nz * (2.4 + prox * 2.8) + (Math.random() - 0.5) * 1.2;
+        st.deflectSpinAxis.set(-nz + (Math.random() - 0.5) * 0.4, 0.45, nx + (Math.random() - 0.5) * 0.4).normalize();
+        st.deflectSpinTotal += Math.PI * 2 * (1.1 + prox * 1.15);
+
+        // Vibration genuinely perturbs the die's landed face (biasing toward a flipped face so shaking feels impactful!)
+        let nextFace = Math.floor(Math.random() * 6) + 1;
+        if (nextFace === st.faceValue && Math.random() < 0.8) {
+          nextFace = ((st.faceValue + Math.floor(Math.random() * 5)) % 6) + 1;
+        }
+        st.faceValue = nextFace;
+        st.targetQ = getDieTargetQuaternion(nextFace);
+
+        // If the die was nearly settled, extend roll slightly so the player sees it bounce, flip & land on the new face!
+        if (st.t > 0.56 || st.done) {
+          st.done = false;
+          st.dur = Math.max(st.dur, st.elapsed + 0.56);
+        }
+
+        this.spawnShockwave(new THREE.Vector3(st.currPos.x, BOARD_TOP_Y + 0.07, st.currPos.z), '#FFE066');
+        this.spawnBurst(new THREE.Vector3(st.currPos.x, st.currPos.y + 0.2, st.currPos.z), '#FFF2B2', 6);
+        callbacks?.onBounce?.(0, 0.85 * prox);
+      }
+    };
+
+    return new Promise<number[]>((resolve) => {
       this.anims.push({
         update: (dt) => {
           const safeDt = Math.max(dt, 0.001);
@@ -2710,14 +2860,16 @@ export class LudoScene3D {
                 }
               }
             }
+            const finalValues = states.map((s) => s.faceValue);
+            this.onRollingDiceRimShake = null;
             if (liftJobs.length > 0) {
               Promise.all(liftJobs).then(() => {
                 this.isDiceAnimating = false;
-                resolve();
+                resolve(finalValues);
               });
             } else {
               this.isDiceAnimating = false;
-              resolve();
+              resolve(finalValues);
             }
             return true;
           }
@@ -3554,8 +3706,8 @@ export class LudoScene3D {
         const homePos = new THREE.Vector3(hx, BOARD_TOP_Y + 0.045, hz);
 
         // Spawn impact shockwave & colorful sparkles at collision point!
-        this.spawnBurst(startPos.clone().add(new THREE.Vector3(0, 0.5, 0)), spec.teamColors[tv.seatIndex].hex, 18);
-        this.spawnShockwave(startPos.clone().add(new THREE.Vector3(0, 0.08, 0)), spec.teamColors[tv.seatIndex].hex);
+        this.spawnBurst(startPos.clone().add(new THREE.Vector3(0, 0.5, 0)), this.getTeamColors()[tv.seatIndex].hex, 18);
+        this.spawnShockwave(startPos.clone().add(new THREE.Vector3(0, 0.08, 0)), this.getTeamColors()[tv.seatIndex].hex);
 
         return new Promise<void>((resolve) => {
           const flyDur = 0.72 / speedMult;
@@ -3618,14 +3770,13 @@ export class LudoScene3D {
     const [r, c] = getTokenBoardRC(this.boardType, seatIndex, 0, p);
     const [gx, gz] = this.rcToXZ(r, c);
     this.spawnShockwave(new THREE.Vector3(gx, BOARD_TOP_Y + 0.08, gz), '#FFD84D');
-    this.spawnBurst(new THREE.Vector3(gx, BOARD_TOP_Y + 0.85, gz), spec.teamColors[seatIndex].hex, 28);
+    this.spawnBurst(new THREE.Vector3(gx, BOARD_TOP_Y + 0.85, gz), this.getTeamColors()[seatIndex].hex, 28);
     this.spawnBurst(new THREE.Vector3(gx, BOARD_TOP_Y + 1.05, gz), '#FFD84D', 18);
   }
 
   /** Grand 3D confetti & shockwave celebration when a player gets ALL 4 pins into Goal! */
   public celebrateGrandVictory(seatIndex: number) {
-    const spec = getBoardSpec(this.boardType);
-    const teamHex = spec.teamColors[seatIndex].hex;
+    const teamHex = this.getTeamColors()[seatIndex].hex;
     const palette = [teamHex, '#FFD84D', '#FF7AA2', '#64C98B', '#74C0FC', '#FFA94D', '#FFFFFF'];
 
     // Expanding concentric golden & team-colored shockwaves across the wooden board
@@ -4127,7 +4278,7 @@ export class LudoScene3D {
       if (onRim && pt) {
         this.triggerRimTapVibration(pt.x, pt.z);
       }
-      if (onRim || outside) {
+      if ((onRim && !this.isDiceAnimating) || outside) {
         this.onBoardEdgeOrOutsideTap?.();
       }
     }
@@ -4210,8 +4361,10 @@ export class LudoScene3D {
       });
     }
 
-    // 4. Lively 2-bounce rattle-hop & playful scoot on resting wooden dice (ALWAYS preserves exact top face value!)
-    if (!this.isHoldingDie && !this.isDiceAnimating) {
+    // 4. Vibrate dice: if dice are currently rolling, the table shake physically jolts & alters their outcome!
+    if (this.isDiceAnimating && this.onRollingDiceRimShake) {
+      this.onRollingDiceRimShake(tapX, tapZ);
+    } else if (!this.isHoldingDie && !this.isDiceAnimating) {
       this.dieObjs.forEach((die, idx) => {
         if (!die.visible || this.dieKickAnimating[idx]) return;
         const hop = this.dieRimHops[idx];

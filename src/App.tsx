@@ -147,8 +147,8 @@ const COUNT_WORDS = [
 const DEFAULT_PLAYERS: PlayerConfig[] = [
   { seatIndex: 0, type: 'human', characterId: 'cat', name: 'またろう', facingDeg: 0 },
   { seatIndex: 1, type: 'cpu', characterId: 'dog', name: 'しばくん', facingDeg: 0 },
-  { seatIndex: 2, type: 'cpu', characterId: 'frog', name: 'けろ', facingDeg: 0 },
-  { seatIndex: 3, type: 'cpu', characterId: 'ghost', name: 'ふわり', facingDeg: 0 },
+  { seatIndex: 2, type: 'cpu', characterId: 'frog', name: 'ケロりん', facingDeg: 0 },
+  { seatIndex: 3, type: 'cpu', characterId: 'ghost', name: 'ゆうくん', facingDeg: 0 },
 ];
 
 const sleep = (ms: number) => new Promise((res) => setTimeout(res, ms));
@@ -163,6 +163,8 @@ export default function App() {
     left: Partial<Record<CharacterId, string>>;
     right: Partial<Record<CharacterId, string>>;
   }>({ left: {}, right: {} });
+  const [boardThumbnails, setBoardThumbnails] = useState<Partial<Record<BoardType, string>>>({});
+  const [colorShift, setColorShift] = useState<number>(0);
 
   const [screen, setScreen] = useState<ScreenMode>('lobby');
   const [boardType, setBoardType] = useState<BoardType>('octagon');
@@ -276,6 +278,8 @@ export default function App() {
   optionalRulesRef.current = optionalRules;
   const boardTypeRef = useRef(boardType);
   boardTypeRef.current = boardType;
+  const colorShiftRef = useRef(colorShift);
+  colorShiftRef.current = colorShift;
   const totalRoundsRef = useRef(totalRounds);
   totalRoundsRef.current = totalRounds;
   const currentRoundRef = useRef(currentRound);
@@ -284,7 +288,7 @@ export default function App() {
   seatStarsRef.current = seatStars;
   const roundStarsAwardedRef = useRef<Set<number>>(new Set());
 
-  const teamColors = useMemo(() => getBoardTeamColors(boardType), [boardType]);
+  const teamColors = useMemo(() => getBoardTeamColors(boardType, colorShift), [boardType, colorShift]);
   const canResume = hasActiveGame && activeGameBoardType === boardType;
 
   const activePlayers = useMemo(() => players.filter((p) => p.type !== 'none'), [players]);
@@ -491,6 +495,7 @@ export default function App() {
     sc.preloadAssets()
       .then(() => {
         setPortraits(sc.getPortraitUrls());
+        setBoardThumbnails(sc.getBoardThumbnails());
         setAssetsLoaded(true);
         const initTokens = createInitialTokens(playersRef.current);
         setTokens(initTokens);
@@ -507,20 +512,21 @@ export default function App() {
     };
   }, []);
 
-  // Update 3D board & preview whenever boardType or player setup changes in lobby!
+  // Update 3D board & preview whenever boardType, colorShift, or player setup changes in lobby!
   useEffect(() => {
     if (!assetsLoaded || screen !== 'lobby') return;
     const sc = sceneRef.current;
     if (!sc) return;
     sc.setBoardType(boardType);
+    sc.setColorShift(colorShift);
     if (!hasActiveGame || activeGameBoardType !== boardType) {
       const previewTokens = createInitialTokens(players);
       sc.syncTokens(players, previewTokens);
     } else {
-      // Keep paused board positions while live-updating character models!
+      // Keep paused board positions while live-updating character models & team colors!
       sc.syncTokens(players, tokensRef.current);
     }
-  }, [players, boardType, assetsLoaded, screen, hasActiveGame, activeGameBoardType]);
+  }, [players, boardType, colorShift, assetsLoaded, screen, hasActiveGame, activeGameBoardType]);
 
   // Keep 3D dice clickability synced with human waiting_roll state
   useEffect(() => {
@@ -611,7 +617,7 @@ export default function App() {
     const p = playersRef.current.find((pl) => pl.seatIndex === seatIndex);
     if (!p) return;
     const ch = getCharacter(p.characterId);
-    const tc = getBoardTeamColors(boardTypeRef.current)[seatIndex];
+    const tc = getBoardTeamColors(boardTypeRef.current, colorShiftRef.current)[seatIndex];
     setSeatSpeeches((prev) => ({ ...prev, [seatIndex]: text }));
     setSpeech({ charId: ch.id, emoji: ch.emoji, name: p.name, text, accent: tc.hex });
   }, []);
@@ -987,7 +993,7 @@ export default function App() {
             }
           }, 260);
           sc.celebrateGrandVictory(move.seatIndex);
-          const teamHex = getBoardTeamColors(boardTypeRef.current)[move.seatIndex].hex;
+          const teamHex = getBoardTeamColors(boardTypeRef.current, colorShiftRef.current)[move.seatIndex].hex;
           const kId = Date.now();
           setKusudamaEvent({
             id: kId,
@@ -1137,7 +1143,7 @@ export default function App() {
       voiceEngine.playVoice(p.characterId, 'roll');
     }
 
-    await sc.animateDiceRoll(
+    const finalValues = await sc.animateDiceRoll(
       rolledValues,
       seat,
       mult,
@@ -1165,19 +1171,19 @@ export default function App() {
     setIsThrowingPose(false);
     if (sid !== sessionIdRef.current) return;
 
-    setDiceValues(rolledValues);
-    diceRef.current = rolledValues;
+    setDiceValues(finalValues);
+    diceRef.current = finalValues;
 
     const moves = getLegalMoves(
       boardTypeRef.current,
       tokensRef.current,
       seat,
-      rolledValues,
+      finalValues,
       optionalRulesRef.current
     );
 
     if (moves.length === 0) {
-      const sum = rolledValues.reduce((a, b) => a + b, 0);
+      const sum = finalValues.reduce((a, b) => a + b, 0);
       voiceEngine.playNoMoveSad(p.characterId);
       sayLine(seat, `${sum}が出たけど、動かせるピンがないよ〜`);
       await sleep(Math.round(680 / mult));
@@ -1480,7 +1486,7 @@ export default function App() {
       emoji: ch.emoji,
       name: ch.name,
       text: `${ch.lines.roll}（${ch.species}）`,
-      accent: getBoardTeamColors(boardTypeRef.current)[seatIndex].hex,
+      accent: getBoardTeamColors(boardTypeRef.current, colorShiftRef.current)[seatIndex].hex,
     });
   };
 
@@ -1503,7 +1509,7 @@ export default function App() {
         emoji: ch.emoji,
         name: ch.name,
         text: `${ch.lines.roll}（${ch.species}）`,
-        accent: getBoardTeamColors(boardTypeRef.current)[seatIndex].hex,
+        accent: getBoardTeamColors(boardTypeRef.current, colorShiftRef.current)[seatIndex].hex,
       });
     }
   };
@@ -1721,7 +1727,7 @@ export default function App() {
               </div>
             </div>
 
-            {/* Board Type Selector (3 Wooden Boards — Octagon Default!) */}
+            {/* 1段目: Board Type Selector with Miniature 3D Board Previews! */}
             <div style={{ marginBottom: 14 }}>
               <div style={{ fontSize: 11, fontWeight: 800, color: '#63462C', marginBottom: 6 }}>
                 🪵 盤面デザインをえらぶ（背景の3Dボードがすぐ切り替わります）
@@ -1729,13 +1735,18 @@ export default function App() {
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: 8 }}>
                 {BOARD_LIST.map((b) => {
                   const selected = boardType === b.id;
+                  const bColors = getBoardTeamColors(b.id, colorShift);
+                  const thumbUrl = boardThumbnails[b.id];
                   return (
                     <button
                       key={b.id}
                       onClick={() => setBoardType(b.id)}
                       style={{
+                        display: 'flex',
+                        flexDirection: 'column',
+                        alignItems: 'stretch',
                         textAlign: 'left',
-                        padding: '8px 11px',
+                        padding: '8px 9px',
                         borderRadius: 14,
                         border: selected ? '2.5px solid #B96114' : '1.5px solid #DFC9A8',
                         background: selected ? '#FFF4DE' : '#FFFDF8',
@@ -1745,26 +1756,388 @@ export default function App() {
                       }}
                     >
                       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 4 }}>
-                        <span style={{ fontSize: 12, fontWeight: 900, color: '#3E2A1B' }}>{b.label}</span>
-                        <div style={{ display: 'flex', gap: 2 }}>
-                          {b.teamColors.map((tc) => (
+                        <span style={{ fontSize: 11.5, fontWeight: 900, color: '#3E2A1B', lineHeight: 1.2 }}>{b.label}</span>
+                        <div style={{ display: 'flex', gap: 2, flexShrink: 0 }}>
+                          {bColors.map((tc) => (
                             <span
                               key={tc.id}
-                              style={{ width: 8, height: 8, borderRadius: 999, background: tc.hex }}
+                              style={{ width: 7, height: 7, borderRadius: 999, background: tc.hex }}
                             />
                           ))}
                         </div>
                       </div>
-                      <div style={{ fontSize: 10, fontWeight: 700, color: '#7D6046', marginTop: 2 }}>
+                      <div style={{ fontSize: 9.5, fontWeight: 700, color: '#7D6046', marginTop: 2 }}>
                         {b.shortDesc}
                       </div>
+                      {thumbUrl && (
+                        <div
+                          style={{
+                            marginTop: 6,
+                            width: '100%',
+                            height: 82,
+                            borderRadius: 10,
+                            background: selected ? 'rgba(255, 252, 245, 0.85)' : 'rgba(244, 232, 212, 0.55)',
+                            border: `1px solid ${selected ? '#E4B368' : '#E8D8BC'}`,
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                            overflow: 'hidden',
+                            padding: 3,
+                          }}
+                        >
+                          <img
+                            src={thumbUrl}
+                            alt={b.label}
+                            style={{
+                              width: '100%',
+                              height: '100%',
+                              objectFit: 'contain',
+                              filter: 'drop-shadow(0 3px 5px rgba(70, 42, 16, 0.22))',
+                            }}
+                          />
+                        </div>
+                      )}
                     </button>
                   );
                 })}
               </div>
             </div>
 
-            {/* Tabletop / Smartphone Seating Presets & Customizable Overhead Tilt Angle */}
+            {/* 2段目: Character & Player Selection + 4-Color Loop Button! */}
+            <div style={{ marginBottom: 14 }}>
+              <div
+                style={{
+                  display: 'flex',
+                  flexWrap: 'wrap',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  gap: 8,
+                  marginBottom: 8,
+                }}
+              >
+                <div style={{ fontSize: 11.5, fontWeight: 900, color: '#63462C' }}>
+                  🐾 キャラ＆プレイヤー設定（1タップで拡大・2タップで決定）
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setColorShift((c) => (c + 1) % 4);
+                    voiceEngine.playStepHop(3);
+                  }}
+                  className="pill-btn"
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: 6,
+                    padding: '5px 11px',
+                    borderRadius: 10,
+                    fontSize: 11.5,
+                    fontWeight: 900,
+                    background: '#FFF7E4',
+                    border: '1.5px solid #D9A45B',
+                    color: '#5A3818',
+                  }}
+                  title="押すたびに4人のキャラに割り当てたチームカラーがループします"
+                >
+                  <span>🎨 色チェンジ</span>
+                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: 3 }}>
+                    {teamColors.map((tc) => (
+                      <span
+                        key={tc.id}
+                        style={{
+                          width: 10,
+                          height: 10,
+                          borderRadius: 999,
+                          background: tc.hex,
+                          border: '1px solid rgba(60, 35, 10, 0.25)',
+                        }}
+                      />
+                    ))}
+                  </span>
+                </button>
+              </div>
+
+              {/* 4 Player Seat Cards */}
+              <div
+                style={{
+                  display: 'grid',
+                  gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 290px), 1fr))',
+                  gap: 10,
+                }}
+              >
+                {players.map((p) => {
+                  const tc = teamColors[p.seatIndex];
+                  const ch = getCharacter(p.characterId);
+                  const disabled = p.type === 'none';
+
+                  return (
+                    <div
+                      key={p.seatIndex}
+                      style={{
+                        background: disabled ? 'rgba(240, 232, 220, 0.55)' : '#FFFDF8',
+                        border: `2px solid ${disabled ? '#DDD0BE' : tc.hex}`,
+                        borderRadius: 18,
+                        padding: 12,
+                        opacity: disabled ? 0.65 : 1,
+                        transition: 'all 0.15s ease',
+                      }}
+                    >
+                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginBottom: 8 }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0, flex: 1 }}>
+                          <span
+                            style={{
+                              width: 24,
+                              height: 24,
+                              borderRadius: 999,
+                              background: tc.hex,
+                              color: '#FFF',
+                              fontSize: 12,
+                              fontWeight: 900,
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              justifyContent: 'center',
+                              flexShrink: 0,
+                            }}
+                          >
+                            {p.seatIndex + 1}
+                          </span>
+                          <input
+                            value={p.name}
+                            disabled={disabled}
+                            maxLength={10}
+                            onChange={(e) => updatePlayer(p.seatIndex, { name: e.target.value })}
+                            style={{
+                              width: '100%',
+                              maxWidth: 94,
+                              border: '1px solid #E5D6BE',
+                              borderRadius: 8,
+                              padding: '3px 7px',
+                              fontSize: 13,
+                              fontWeight: 800,
+                              background: '#FFF',
+                              color: '#3E2A1B',
+                            }}
+                          />
+                          <span style={{ fontSize: 10, color: '#7D6046', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                            {ch.species}
+                          </span>
+                        </div>
+
+                        <div style={{ display: 'flex', gap: 3 }}>
+                          {(['human', 'cpu', 'none'] as PlayerType[]).map((t) => {
+                            const on = p.type === t;
+                            const lbl = t === 'human' ? '人間' : t === 'cpu' ? 'CPU' : 'なし';
+                            return (
+                              <button
+                                key={t}
+                                onClick={() => updatePlayer(p.seatIndex, { type: t })}
+                                className={`pill-btn ${on ? 'active' : ''}`}
+                                style={{ padding: '4px 8px', borderRadius: 8, fontSize: 11, fontWeight: 700 }}
+                              >
+                                {lbl}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+
+                      {!disabled && (
+                        <>
+                          {/* 1st-Tap Enlarged 3D Character Preview Card (2nd tap confirms selection!) */}
+                          {charPreview && charPreview.seatIndex === p.seatIndex && (() => {
+                            const prevCh = getCharacter(charPreview.charId);
+                            const prevImg = portraits.right[charPreview.charId];
+                            const isAlreadyCurrent = p.characterId === charPreview.charId;
+                            return (
+                              <div
+                                onClick={() => handleCharacterTap(p.seatIndex, charPreview.charId)}
+                                className="animate-pop-in"
+                                style={{
+                                  display: 'flex',
+                                  alignItems: 'center',
+                                  gap: 12,
+                                  padding: '10px 12px',
+                                  marginBottom: 8,
+                                  borderRadius: 16,
+                                  background: `linear-gradient(135deg, #FFFDF8 0%, ${tc.softHex} 100%)`,
+                                  border: `2.5px solid ${tc.hex}`,
+                                  boxShadow: '0 6px 16px rgba(90, 55, 20, 0.14)',
+                                  cursor: 'pointer',
+                                  position: 'relative',
+                                }}
+                                title="もう1回タップしてこのキャラに決定！"
+                              >
+                                <div
+                                  style={{
+                                    width: 112,
+                                    height: 112,
+                                    borderRadius: 18,
+                                    background: 'radial-gradient(circle at 50% 42%, #FFFFFF 0%, rgba(255, 248, 232, 0.72) 100%)',
+                                    border: `2px solid ${tc.hex}88`,
+                                    display: 'flex',
+                                    alignItems: 'center',
+                                    justifyContent: 'center',
+                                    flexShrink: 0,
+                                    overflow: 'hidden',
+                                  }}
+                                >
+                                  {prevImg ? (
+                                    <img
+                                      src={prevImg}
+                                      alt={prevCh.name}
+                                      style={{
+                                        width: '108%',
+                                        height: '108%',
+                                        objectFit: 'contain',
+                                        filter: 'drop-shadow(0 5px 8px rgba(60, 35, 10, 0.22))',
+                                      }}
+                                    />
+                                  ) : (
+                                    <span style={{ fontSize: 54 }}>{prevCh.emoji}</span>
+                                  )}
+                                </div>
+                                <div style={{ flex: 1, minWidth: 0, textAlign: 'left' }}>
+                                  <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                                    <span style={{ fontSize: 17, fontWeight: 900, color: '#3E2A1B' }}>
+                                      {prevCh.name}
+                                    </span>
+                                    <span
+                                      style={{
+                                        fontSize: 10.5,
+                                        fontWeight: 800,
+                                        padding: '2px 7px',
+                                        borderRadius: 999,
+                                        background: '#FFFDF8',
+                                        border: '1px solid #E2CCA8',
+                                        color: '#7A5634',
+                                      }}
+                                    >
+                                      {prevCh.species}
+                                    </span>
+                                  </div>
+                                  <div
+                                    style={{
+                                      fontSize: 11.5,
+                                      fontWeight: 700,
+                                      color: '#63462C',
+                                      marginTop: 4,
+                                      lineHeight: 1.35,
+                                    }}
+                                  >
+                                    「{prevCh.lines.roll}」
+                                  </div>
+                                  <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginTop: 8 }}>
+                                    <span
+                                      className="wood-btn"
+                                      style={{
+                                        display: 'inline-flex',
+                                        alignItems: 'center',
+                                        padding: '5px 11px',
+                                        borderRadius: 10,
+                                        fontSize: 11.5,
+                                        fontWeight: 900,
+                                      }}
+                                    >
+                                      {isAlreadyCurrent ? '✨ もう1回タップで決定！' : '👆 もう1回タップで選択！'}
+                                    </span>
+                                    <button
+                                      type="button"
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        setCharPreview(null);
+                                      }}
+                                      className="pill-btn"
+                                      style={{ padding: '4px 8px', borderRadius: 8, fontSize: 10.5, fontWeight: 800 }}
+                                    >
+                                      とじる
+                                    </button>
+                                  </div>
+                                </div>
+                              </div>
+                            );
+                          })()}
+
+                          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, minmax(0, 1fr))', gap: 5 }}>
+                            {CHARACTERS.map((cand) => {
+                              const selected = p.characterId === cand.id;
+                              const isPreviewing =
+                                charPreview?.seatIndex === p.seatIndex && charPreview?.charId === cand.id;
+                              const thumb = portraits.right[cand.id];
+                              return (
+                                <button
+                                  key={cand.id}
+                                  onClick={() => handleCharacterTap(p.seatIndex, cand.id as CharacterId)}
+                                  style={{
+                                    display: 'flex',
+                                    alignItems: 'center',
+                                    justifyContent: 'flex-start',
+                                    gap: 4,
+                                    padding: '4px 5px',
+                                    borderRadius: 10,
+                                    border: isPreviewing
+                                      ? '2.5px solid #DF7E22'
+                                      : selected
+                                      ? `2px solid ${tc.hex}`
+                                      : '1.5px solid #E7D9C4',
+                                    background: isPreviewing
+                                      ? '#FFF3D1'
+                                      : selected
+                                      ? tc.softHex
+                                      : '#FFF',
+                                    boxShadow: isPreviewing ? '0 0 0 2px rgba(223, 126, 34, 0.28)' : 'none',
+                                    fontSize: 10.5,
+                                    fontWeight: selected || isPreviewing ? 800 : 600,
+                                    color: '#3E2A1B',
+                                    cursor: 'pointer',
+                                    minWidth: 0,
+                                  }}
+                                  title={isPreviewing ? 'もう1回タップで決定！' : '1タップで拡大・2タップ目で選択'}
+                                >
+                                  {thumb ? (
+                                    <img
+                                      src={thumb}
+                                      alt={cand.name}
+                                      style={{ width: 22, height: 22, objectFit: 'contain', flexShrink: 0 }}
+                                    />
+                                  ) : (
+                                    <span style={{ fontSize: 14, flexShrink: 0 }}>{cand.emoji}</span>
+                                  )}
+                                  <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                                    {cand.name}
+                                  </span>
+                                </button>
+                              );
+                            })}
+                          </div>
+
+                          {/* Per-player seated orientation selector (rotates 3D character facing, camera view & tabletop UI!) */}
+                          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 4, marginTop: 7 }}>
+                            <span style={{ fontSize: 10, fontWeight: 800, color: '#7D6046' }}>座る向き:</span>
+                            <div style={{ display: 'flex', gap: 3 }}>
+                              {ORIENTATION_OPTIONS.map((opt) => {
+                                const on = p.facingDeg === opt.deg;
+                                return (
+                                  <button
+                                    key={opt.deg}
+                                    onClick={() => updatePlayer(p.seatIndex, { facingDeg: opt.deg })}
+                                    className={`pill-btn ${on ? 'active' : ''}`}
+                                    style={{ padding: '3px 7px', borderRadius: 8, fontSize: 10, fontWeight: 800 }}
+                                  >
+                                    {opt.short}
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          </div>
+                        </>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* 3段目以降: Tabletop / Smartphone Seating Presets & Customizable Overhead Tilt Angle */}
             <div
               style={{
                 display: 'flex',
@@ -1900,7 +2273,7 @@ export default function App() {
                 display: 'flex',
                 flexDirection: 'column',
                 gap: 8,
-                marginBottom: 14,
+                marginBottom: 4,
               }}
             >
               {/* Match Rounds (Default 5) & Base Dice Count (1..4) */}
@@ -2096,285 +2469,6 @@ export default function App() {
                   🚃 グループ移動モード: {optionalRules.groupMoveMode ? 'ON' : 'OFF'}
                 </button>
               </div>
-            </div>
-
-            {/* 4 Player Seat Cards */}
-            <div
-              style={{
-                display: 'grid',
-                gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 290px), 1fr))',
-                gap: 10,
-              }}
-            >
-              {players.map((p) => {
-                const tc = teamColors[p.seatIndex];
-                const ch = getCharacter(p.characterId);
-                const disabled = p.type === 'none';
-
-                return (
-                  <div
-                    key={p.seatIndex}
-                    style={{
-                      background: disabled ? 'rgba(240, 232, 220, 0.55)' : '#FFFDF8',
-                      border: `2px solid ${disabled ? '#DDD0BE' : tc.hex}`,
-                      borderRadius: 18,
-                      padding: 12,
-                      opacity: disabled ? 0.65 : 1,
-                      transition: 'all 0.15s ease',
-                    }}
-                  >
-                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginBottom: 8 }}>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0, flex: 1 }}>
-                        <span
-                          style={{
-                            width: 24,
-                            height: 24,
-                            borderRadius: 999,
-                            background: tc.hex,
-                            color: '#FFF',
-                            fontSize: 12,
-                            fontWeight: 900,
-                            display: 'inline-flex',
-                            alignItems: 'center',
-                            justifyContent: 'center',
-                            flexShrink: 0,
-                          }}
-                        >
-                          {p.seatIndex + 1}
-                        </span>
-                        <input
-                          value={p.name}
-                          disabled={disabled}
-                          maxLength={10}
-                          onChange={(e) => updatePlayer(p.seatIndex, { name: e.target.value })}
-                          style={{
-                            width: '100%',
-                            maxWidth: 94,
-                            border: '1px solid #E5D6BE',
-                            borderRadius: 8,
-                            padding: '3px 7px',
-                            fontSize: 13,
-                            fontWeight: 800,
-                            background: '#FFF',
-                            color: '#3E2A1B',
-                          }}
-                        />
-                        <span style={{ fontSize: 10, color: '#7D6046', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                          {ch.species}
-                        </span>
-                      </div>
-
-                      <div style={{ display: 'flex', gap: 3 }}>
-                        {(['human', 'cpu', 'none'] as PlayerType[]).map((t) => {
-                          const on = p.type === t;
-                          const lbl = t === 'human' ? '人間' : t === 'cpu' ? 'CPU' : 'なし';
-                          return (
-                            <button
-                              key={t}
-                              onClick={() => updatePlayer(p.seatIndex, { type: t })}
-                              className={`pill-btn ${on ? 'active' : ''}`}
-                              style={{ padding: '4px 8px', borderRadius: 8, fontSize: 11, fontWeight: 700 }}
-                            >
-                              {lbl}
-                            </button>
-                          );
-                        })}
-                      </div>
-                    </div>
-
-                    {!disabled && (
-                      <>
-                        {/* 1st-Tap Enlarged 3D Character Preview Card (2nd tap confirms selection!) */}
-                        {charPreview && charPreview.seatIndex === p.seatIndex && (() => {
-                          const prevCh = getCharacter(charPreview.charId);
-                          const prevImg = portraits.right[charPreview.charId];
-                          const isAlreadyCurrent = p.characterId === charPreview.charId;
-                          return (
-                            <div
-                              onClick={() => handleCharacterTap(p.seatIndex, charPreview.charId)}
-                              className="animate-pop-in"
-                              style={{
-                                display: 'flex',
-                                alignItems: 'center',
-                                gap: 12,
-                                padding: '10px 12px',
-                                marginBottom: 8,
-                                borderRadius: 16,
-                                background: `linear-gradient(135deg, #FFFDF8 0%, ${tc.softHex} 100%)`,
-                                border: `2.5px solid ${tc.hex}`,
-                                boxShadow: '0 6px 16px rgba(90, 55, 20, 0.14)',
-                                cursor: 'pointer',
-                                position: 'relative',
-                              }}
-                              title="もう1回タップしてこのキャラに決定！"
-                            >
-                              <div
-                                style={{
-                                  width: 112,
-                                  height: 112,
-                                  borderRadius: 18,
-                                  background: 'radial-gradient(circle at 50% 42%, #FFFFFF 0%, rgba(255, 248, 232, 0.72) 100%)',
-                                  border: `2px solid ${tc.hex}88`,
-                                  display: 'flex',
-                                  alignItems: 'center',
-                                  justifyContent: 'center',
-                                  flexShrink: 0,
-                                  overflow: 'hidden',
-                                }}
-                              >
-                                {prevImg ? (
-                                  <img
-                                    src={prevImg}
-                                    alt={prevCh.name}
-                                    style={{
-                                      width: '108%',
-                                      height: '108%',
-                                      objectFit: 'contain',
-                                      filter: 'drop-shadow(0 5px 8px rgba(60, 35, 10, 0.22))',
-                                    }}
-                                  />
-                                ) : (
-                                  <span style={{ fontSize: 54 }}>{prevCh.emoji}</span>
-                                )}
-                              </div>
-                              <div style={{ flex: 1, minWidth: 0, textAlign: 'left' }}>
-                                <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-                                  <span style={{ fontSize: 17, fontWeight: 900, color: '#3E2A1B' }}>
-                                    {prevCh.name}
-                                  </span>
-                                  <span
-                                    style={{
-                                      fontSize: 10.5,
-                                      fontWeight: 800,
-                                      padding: '2px 7px',
-                                      borderRadius: 999,
-                                      background: '#FFFDF8',
-                                      border: '1px solid #E2CCA8',
-                                      color: '#7A5634',
-                                    }}
-                                  >
-                                    {prevCh.species}
-                                  </span>
-                                </div>
-                                <div
-                                  style={{
-                                    fontSize: 11.5,
-                                    fontWeight: 700,
-                                    color: '#63462C',
-                                    marginTop: 4,
-                                    lineHeight: 1.35,
-                                  }}
-                                >
-                                  「{prevCh.lines.roll}」
-                                </div>
-                                <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginTop: 8 }}>
-                                  <span
-                                    className="wood-btn"
-                                    style={{
-                                      display: 'inline-flex',
-                                      alignItems: 'center',
-                                      padding: '5px 11px',
-                                      borderRadius: 10,
-                                      fontSize: 11.5,
-                                      fontWeight: 900,
-                                    }}
-                                  >
-                                    {isAlreadyCurrent ? '✨ もう1回タップで決定！' : '👆 もう1回タップで選択！'}
-                                  </span>
-                                  <button
-                                    type="button"
-                                    onClick={(e) => {
-                                      e.stopPropagation();
-                                      setCharPreview(null);
-                                    }}
-                                    className="pill-btn"
-                                    style={{ padding: '4px 8px', borderRadius: 8, fontSize: 10.5, fontWeight: 800 }}
-                                  >
-                                    とじる
-                                  </button>
-                                </div>
-                              </div>
-                            </div>
-                          );
-                        })()}
-
-                        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, minmax(0, 1fr))', gap: 5 }}>
-                          {CHARACTERS.map((cand) => {
-                            const selected = p.characterId === cand.id;
-                            const isPreviewing =
-                              charPreview?.seatIndex === p.seatIndex && charPreview?.charId === cand.id;
-                            const thumb = portraits.right[cand.id];
-                            return (
-                              <button
-                                key={cand.id}
-                                onClick={() => handleCharacterTap(p.seatIndex, cand.id as CharacterId)}
-                                style={{
-                                  display: 'flex',
-                                  alignItems: 'center',
-                                  justifyContent: 'flex-start',
-                                  gap: 4,
-                                  padding: '4px 5px',
-                                  borderRadius: 10,
-                                  border: isPreviewing
-                                    ? '2.5px solid #DF7E22'
-                                    : selected
-                                    ? `2px solid ${tc.hex}`
-                                    : '1.5px solid #E7D9C4',
-                                  background: isPreviewing
-                                    ? '#FFF3D1'
-                                    : selected
-                                    ? tc.softHex
-                                    : '#FFF',
-                                  boxShadow: isPreviewing ? '0 0 0 2px rgba(223, 126, 34, 0.28)' : 'none',
-                                  fontSize: 10.5,
-                                  fontWeight: selected || isPreviewing ? 800 : 600,
-                                  color: '#3E2A1B',
-                                  cursor: 'pointer',
-                                  minWidth: 0,
-                                }}
-                                title={isPreviewing ? 'もう1回タップで決定！' : '1タップで拡大・2タップ目で選択'}
-                              >
-                                {thumb ? (
-                                  <img
-                                    src={thumb}
-                                    alt={cand.name}
-                                    style={{ width: 22, height: 22, objectFit: 'contain', flexShrink: 0 }}
-                                  />
-                                ) : (
-                                  <span style={{ fontSize: 14, flexShrink: 0 }}>{cand.emoji}</span>
-                                )}
-                                <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                                  {cand.name}
-                                </span>
-                              </button>
-                            );
-                          })}
-                        </div>
-
-                        {/* Per-player seated orientation selector (rotates 3D character facing, camera view & tabletop UI!) */}
-                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 4, marginTop: 7 }}>
-                          <span style={{ fontSize: 10, fontWeight: 800, color: '#7D6046' }}>座る向き:</span>
-                          <div style={{ display: 'flex', gap: 3 }}>
-                            {ORIENTATION_OPTIONS.map((opt) => {
-                              const on = p.facingDeg === opt.deg;
-                              return (
-                                <button
-                                  key={opt.deg}
-                                  onClick={() => updatePlayer(p.seatIndex, { facingDeg: opt.deg })}
-                                  className={`pill-btn ${on ? 'active' : ''}`}
-                                  style={{ padding: '3px 7px', borderRadius: 8, fontSize: 10, fontWeight: 800 }}
-                                >
-                                  {opt.short}
-                                </button>
-                              );
-                            })}
-                          </div>
-                        </div>
-                      </>
-                    )}
-                  </div>
-                );
-              })}
             </div>
 
             </div>
@@ -3192,113 +3286,21 @@ export default function App() {
                   : '1位 ★+3・2位 ★+2・3位 ★+1 ゲット！'}
               </p>
 
-              {/* This Round Placement + Earned Stars */}
-              <div style={{ textAlign: 'left', fontSize: 11, fontWeight: 900, color: '#7A5634', marginBottom: 5 }}>
-                今回の順位（獲得★）
-              </div>
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginBottom: 14 }}>
-                {rankings.map((seatIdx, i) => {
-                  const p = players.find((pl) => pl.seatIndex === seatIdx);
-                  if (!p) return null;
-                  const ch = getCharacter(p.characterId);
-                  const tc = teamColors[seatIdx];
-                  const medal = i === 0 ? '🥇' : i === 1 ? '🥈' : i === 2 ? '🥉' : '🍀';
-                  const gained = RANK_STAR_REWARDS[i] ?? 0;
-                  const totalS = seatStars[seatIdx] ?? 0;
-                  return (
-                    <div
-                      key={seatIdx}
-                      style={{
-                        display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: 'space-between',
-                        padding: '8px 12px',
-                        borderRadius: 13,
-                        background: i === 0 ? '#FFF7D6' : '#FFFDF8',
-                        border: `2px solid ${i === 0 ? '#E6AE2E' : '#E5D6BE'}`,
-                      }}
-                    >
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 9 }}>
-                        <span style={{ fontSize: 20 }}>{medal}</span>
-                        <div
-                          style={{
-                            width: 40,
-                            height: 40,
-                            borderRadius: 999,
-                            background: tc.softHex,
-                            border: `2px solid ${tc.hex}`,
-                            display: 'flex',
-                            alignItems: 'center',
-                            justifyContent: 'center',
-                            overflow: 'hidden',
-                            flexShrink: 0,
-                          }}
-                        >
-                          {portraits.right[p.characterId] ? (
-                            <img
-                              src={portraits.right[p.characterId]}
-                              alt={p.name}
-                              style={{ width: '112%', height: '112%', objectFit: 'contain' }}
-                            />
-                          ) : (
-                            <span style={{ fontSize: 18 }}>{ch.emoji}</span>
-                          )}
-                        </div>
-                        <div style={{ textAlign: 'left' }}>
-                          <div style={{ fontWeight: 900, fontSize: 14 }}>{p.name}</div>
-                          <div style={{ fontSize: 10.5, color: '#7A5F47' }}>
-                            合計 ★{totalS}
-                          </div>
-                        </div>
-                      </div>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                        {gained > 0 && (
-                          <span
-                            style={{
-                              fontSize: 12,
-                              fontWeight: 900,
-                              padding: '2px 8px',
-                              borderRadius: 999,
-                              background: '#FFF1B8',
-                              color: '#A16207',
-                              border: '1px solid #F0C441',
-                            }}
-                          >
-                            +{gained}★
-                          </span>
-                        )}
-                        <span
-                          style={{
-                            fontSize: 11.5,
-                            fontWeight: 900,
-                            padding: '2px 9px',
-                            borderRadius: 999,
-                            background: tc.softHex,
-                            color: tc.deepHex,
-                          }}
-                        >
-                          {i + 1}位
-                        </span>
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-
-              {/* Overall Series ★ Standings (shown whenever totalRounds > 1) */}
-              {totalRounds > 1 && (
+              {/* When the final specified round finishes: show GRAND OVERALL STANDINGS BIG & ON TOP, with final round below! */}
+              {isSeriesOver && totalRounds > 1 ? (
                 <>
-                  <div style={{ textAlign: 'left', fontSize: 11, fontWeight: 900, color: '#7A5634', marginBottom: 5 }}>
-                    {isSeriesOver ? '👑 最終★ランキング' : `⭐ ここまでの★合計（${currentRound}/${totalRounds}回戦）`}
+                  <div style={{ textAlign: 'left', fontSize: 12.5, fontWeight: 900, color: '#9C5A0B', marginBottom: 7 }}>
+                    👑 総合順位（全{totalRounds}回戦 最終★ランキング）
                   </div>
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: 5, marginBottom: 18 }}>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginBottom: 16 }}>
                     {seriesSorted.map((p, idx) => {
                       const s = seatStars[p.seatIndex] ?? 0;
                       const bigS = Math.floor(s / 5);
                       const smallS = s % 5;
-                      const isChamp = isSeriesOver && s === topSeriesStars && s > 0;
+                      const isChamp = s === topSeriesStars && s > 0;
                       const stc = teamColors[p.seatIndex];
                       const sch = getCharacter(p.characterId);
+                      const medal = isChamp ? '👑' : idx === 0 ? '🥇' : idx === 1 ? '🥈' : idx === 2 ? '🥉' : '🍀';
                       return (
                         <div
                           key={p.seatIndex}
@@ -3306,23 +3308,28 @@ export default function App() {
                             display: 'flex',
                             alignItems: 'center',
                             justifyContent: 'space-between',
-                            padding: '6px 12px',
-                            borderRadius: 12,
-                            background: isChamp ? 'linear-gradient(90deg, #FFF3B0, #FFFCE8)' : '#FAF4EA',
-                            border: `1.5px solid ${isChamp ? '#E6A817' : '#E3D2B8'}`,
+                            padding: isChamp ? '12px 14px' : '10px 13px',
+                            borderRadius: 16,
+                            background: isChamp
+                              ? 'linear-gradient(135deg, #FFF3B0 0%, #FFFCE8 100%)'
+                              : idx === 1
+                              ? '#FAF7F0'
+                              : '#FFFDF8',
+                            border: `${isChamp ? 3 : 2}px solid ${isChamp ? '#E6A817' : idx === 1 ? '#C7B89E' : '#E5D6BE'}`,
+                            boxShadow: isChamp ? '0 5px 14px rgba(212, 136, 6, 0.24)' : 'none',
                           }}
                         >
-                          <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13, fontWeight: 900 }}>
-                            <span style={{ minWidth: 20, textAlign: 'center' }}>
-                              {isChamp ? '👑' : `${idx + 1}.`}
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                            <span style={{ fontSize: isChamp ? 26 : 22, minWidth: 28, textAlign: 'center' }}>
+                              {medal}
                             </span>
                             <div
                               style={{
-                                width: 32,
-                                height: 32,
+                                width: isChamp ? 52 : 44,
+                                height: isChamp ? 52 : 44,
                                 borderRadius: 999,
                                 background: stc.softHex,
-                                border: `1.5px solid ${stc.hex}`,
+                                border: `${isChamp ? 3 : 2}px solid ${stc.hex}`,
                                 display: 'flex',
                                 alignItems: 'center',
                                 justifyContent: 'center',
@@ -3337,32 +3344,296 @@ export default function App() {
                                   style={{ width: '112%', height: '112%', objectFit: 'contain' }}
                                 />
                               ) : (
-                                <span style={{ fontSize: 15 }}>{sch.emoji}</span>
+                                <span style={{ fontSize: 22 }}>{sch.emoji}</span>
                               )}
                             </div>
-                            <span>{p.name}</span>
+                            <div style={{ textAlign: 'left' }}>
+                              <div style={{ fontWeight: 900, fontSize: isChamp ? 17 : 15, color: '#3E2A1B' }}>
+                                {p.name}
+                              </div>
+                              <div style={{ display: 'flex', alignItems: 'center', gap: 2, marginTop: 2 }}>
+                                {s === 0 ? (
+                                  <span style={{ fontSize: 11, color: '#9E8568', fontWeight: 800 }}>☆ 0</span>
+                                ) : (
+                                  <>
+                                    {Array.from({ length: bigS }, (_, bi) => (
+                                      <span key={`sb-${bi}`} className="win-star-big">★</span>
+                                    ))}
+                                    {Array.from({ length: smallS }, (_, si) => (
+                                      <span key={`ss-${si}`} className="win-star-small">★</span>
+                                    ))}
+                                  </>
+                                )}
+                              </div>
+                            </div>
                           </div>
-                          <div style={{ display: 'flex', alignItems: 'center', gap: 2 }}>
-                            {s === 0 ? (
-                              <span style={{ fontSize: 11, color: '#9E8568', fontWeight: 800 }}>☆ 0</span>
-                            ) : (
-                              <>
-                                {Array.from({ length: bigS }, (_, bi) => (
-                                  <span key={`sb-${bi}`} className="win-star-big">★</span>
-                                ))}
-                                {Array.from({ length: smallS }, (_, si) => (
-                                  <span key={`ss-${si}`} className="win-star-small">★</span>
-                                ))}
-                                <span style={{ fontSize: 12, fontWeight: 900, color: '#9C6300', marginLeft: 4 }}>
-                                  ({s}★)
-                                </span>
-                              </>
-                            )}
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                            <span
+                              style={{
+                                fontSize: isChamp ? 15 : 13,
+                                fontWeight: 900,
+                                padding: isChamp ? '4px 11px' : '3px 9px',
+                                borderRadius: 999,
+                                background: isChamp ? '#FFE680' : '#FFF4CC',
+                                color: '#8F5000',
+                                border: `1.5px solid ${isChamp ? '#E09F18' : '#E8C563'}`,
+                              }}
+                            >
+                              ★ {s}
+                            </span>
+                            <span
+                              style={{
+                                fontSize: 12,
+                                fontWeight: 900,
+                                padding: '3px 9px',
+                                borderRadius: 999,
+                                background: stc.softHex,
+                                color: stc.deepHex,
+                              }}
+                            >
+                              {idx + 1}位
+                            </span>
                           </div>
                         </div>
                       );
                     })}
                   </div>
+
+                  {/* Compact Final Round Breakdown below */}
+                  <div style={{ textAlign: 'left', fontSize: 10.5, fontWeight: 800, color: '#8A6B4C', marginBottom: 4 }}>
+                    第{currentRound}回戦（最終戦）の結果
+                  </div>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 4, marginBottom: 16 }}>
+                    {rankings.map((seatIdx, i) => {
+                      const p = players.find((pl) => pl.seatIndex === seatIdx);
+                      if (!p) return null;
+                      const ch = getCharacter(p.characterId);
+                      const tc = teamColors[seatIdx];
+                      const gained = RANK_STAR_REWARDS[i] ?? 0;
+                      return (
+                        <div
+                          key={seatIdx}
+                          style={{
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'space-between',
+                            padding: '5px 10px',
+                            borderRadius: 10,
+                            background: '#FAF4EA',
+                            border: '1px solid #E5D6BE',
+                            fontSize: 12,
+                          }}
+                        >
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 7, fontWeight: 800 }}>
+                            <span style={{ minWidth: 18, textAlign: 'center', color: '#7A5634' }}>{i + 1}位</span>
+                            <div
+                              style={{
+                                width: 26,
+                                height: 26,
+                                borderRadius: 999,
+                                background: tc.softHex,
+                                border: `1.5px solid ${tc.hex}`,
+                                display: 'flex',
+                                alignItems: 'center',
+                                justifyContent: 'center',
+                                overflow: 'hidden',
+                                flexShrink: 0,
+                              }}
+                            >
+                              {portraits.right[p.characterId] ? (
+                                <img
+                                  src={portraits.right[p.characterId]}
+                                  alt={p.name}
+                                  style={{ width: '112%', height: '112%', objectFit: 'contain' }}
+                                />
+                              ) : (
+                                <span style={{ fontSize: 13 }}>{ch.emoji}</span>
+                              )}
+                            </div>
+                            <span>{p.name}</span>
+                          </div>
+                          {gained > 0 ? (
+                            <span style={{ fontSize: 11, fontWeight: 900, color: '#A16207' }}>+{gained}★</span>
+                          ) : (
+                            <span style={{ fontSize: 10.5, fontWeight: 700, color: '#9E8568' }}>—</span>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                </>
+              ) : (
+                <>
+                  {/* This Round Placement + Earned Stars */}
+                  <div style={{ textAlign: 'left', fontSize: 11, fontWeight: 900, color: '#7A5634', marginBottom: 5 }}>
+                    今回の順位（獲得★）
+                  </div>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginBottom: 14 }}>
+                    {rankings.map((seatIdx, i) => {
+                      const p = players.find((pl) => pl.seatIndex === seatIdx);
+                      if (!p) return null;
+                      const ch = getCharacter(p.characterId);
+                      const tc = teamColors[seatIdx];
+                      const medal = i === 0 ? '🥇' : i === 1 ? '🥈' : i === 2 ? '🥉' : '🍀';
+                      const gained = RANK_STAR_REWARDS[i] ?? 0;
+                      const totalS = seatStars[seatIdx] ?? 0;
+                      return (
+                        <div
+                          key={seatIdx}
+                          style={{
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'space-between',
+                            padding: '8px 12px',
+                            borderRadius: 13,
+                            background: i === 0 ? '#FFF7D6' : '#FFFDF8',
+                            border: `2px solid ${i === 0 ? '#E6AE2E' : '#E5D6BE'}`,
+                          }}
+                        >
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 9 }}>
+                            <span style={{ fontSize: 20 }}>{medal}</span>
+                            <div
+                              style={{
+                                width: 40,
+                                height: 40,
+                                borderRadius: 999,
+                                background: tc.softHex,
+                                border: `2px solid ${tc.hex}`,
+                                display: 'flex',
+                                alignItems: 'center',
+                                justifyContent: 'center',
+                                overflow: 'hidden',
+                                flexShrink: 0,
+                              }}
+                            >
+                              {portraits.right[p.characterId] ? (
+                                <img
+                                  src={portraits.right[p.characterId]}
+                                  alt={p.name}
+                                  style={{ width: '112%', height: '112%', objectFit: 'contain' }}
+                                />
+                              ) : (
+                                <span style={{ fontSize: 18 }}>{ch.emoji}</span>
+                              )}
+                            </div>
+                            <div style={{ textAlign: 'left' }}>
+                              <div style={{ fontWeight: 900, fontSize: 14 }}>{p.name}</div>
+                              <div style={{ fontSize: 10.5, color: '#7A5F47' }}>
+                                合計 ★{totalS}
+                              </div>
+                            </div>
+                          </div>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                            {gained > 0 && (
+                              <span
+                                style={{
+                                  fontSize: 12,
+                                  fontWeight: 900,
+                                  padding: '2px 8px',
+                                  borderRadius: 999,
+                                  background: '#FFF1B8',
+                                  color: '#A16207',
+                                  border: '1px solid #F0C441',
+                                }}
+                              >
+                                +{gained}★
+                              </span>
+                            )}
+                            <span
+                              style={{
+                                fontSize: 11.5,
+                                fontWeight: 900,
+                                padding: '2px 9px',
+                                borderRadius: 999,
+                                background: tc.softHex,
+                                color: tc.deepHex,
+                              }}
+                            >
+                              {i + 1}位
+                            </span>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+
+                  {/* Overall Series ★ Standings (mid-series summary when totalRounds > 1) */}
+                  {totalRounds > 1 && (
+                    <>
+                      <div style={{ textAlign: 'left', fontSize: 11, fontWeight: 900, color: '#7A5634', marginBottom: 5 }}>
+                        ⭐ ここまでの★合計（{currentRound}/{totalRounds}回戦）
+                      </div>
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: 5, marginBottom: 18 }}>
+                        {seriesSorted.map((p, idx) => {
+                          const s = seatStars[p.seatIndex] ?? 0;
+                          const bigS = Math.floor(s / 5);
+                          const smallS = s % 5;
+                          const stc = teamColors[p.seatIndex];
+                          const sch = getCharacter(p.characterId);
+                          return (
+                            <div
+                              key={p.seatIndex}
+                              style={{
+                                display: 'flex',
+                                alignItems: 'center',
+                                justifyContent: 'space-between',
+                                padding: '6px 12px',
+                                borderRadius: 12,
+                                background: '#FAF4EA',
+                                border: '1.5px solid #E3D2B8',
+                              }}
+                            >
+                              <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13, fontWeight: 900 }}>
+                                <span style={{ minWidth: 20, textAlign: 'center' }}>{idx + 1}.</span>
+                                <div
+                                  style={{
+                                    width: 32,
+                                    height: 32,
+                                    borderRadius: 999,
+                                    background: stc.softHex,
+                                    border: `1.5px solid ${stc.hex}`,
+                                    display: 'flex',
+                                    alignItems: 'center',
+                                    justifyContent: 'center',
+                                    overflow: 'hidden',
+                                    flexShrink: 0,
+                                  }}
+                                >
+                                  {portraits.right[p.characterId] ? (
+                                    <img
+                                      src={portraits.right[p.characterId]}
+                                      alt={p.name}
+                                      style={{ width: '112%', height: '112%', objectFit: 'contain' }}
+                                    />
+                                  ) : (
+                                    <span style={{ fontSize: 15 }}>{sch.emoji}</span>
+                                  )}
+                                </div>
+                                <span>{p.name}</span>
+                              </div>
+                              <div style={{ display: 'flex', alignItems: 'center', gap: 2 }}>
+                                {s === 0 ? (
+                                  <span style={{ fontSize: 11, color: '#9E8568', fontWeight: 800 }}>☆ 0</span>
+                                ) : (
+                                  <>
+                                    {Array.from({ length: bigS }, (_, bi) => (
+                                      <span key={`sb-${bi}`} className="win-star-big">★</span>
+                                    ))}
+                                    {Array.from({ length: smallS }, (_, si) => (
+                                      <span key={`ss-${si}`} className="win-star-small">★</span>
+                                    ))}
+                                    <span style={{ fontSize: 12, fontWeight: 900, color: '#9C6300', marginLeft: 4 }}>
+                                      ({s}★)
+                                    </span>
+                                  </>
+                                )}
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </>
+                  )}
                 </>
               )}
 

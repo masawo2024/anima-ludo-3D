@@ -262,8 +262,11 @@ export function getBoardSpec(boardType: BoardType): BoardSpec {
   return BOARD_SPECS[boardType];
 }
 
-export function getBoardTeamColors(boardType: BoardType): TeamColorDef[] {
-  return BOARD_SPECS[boardType].teamColors;
+export function getBoardTeamColors(boardType: BoardType, colorShift = 0): TeamColorDef[] {
+  const base = BOARD_SPECS[boardType].teamColors;
+  const shift = ((colorShift % 4) + 4) % 4;
+  if (shift === 0) return base;
+  return [0, 1, 2, 3].map((i) => ({ ...base[(i + shift) % 4], id: i }));
 }
 
 export function toGlobalTrackIndex(
