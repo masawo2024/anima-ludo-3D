@@ -827,6 +827,26 @@ class CuteVoiceEngine {
   public playWinFanfare() {
     this.playGrandWinFanfare();
   }
+
+  /** Crisp wooden peg click ("カチッ") as the first-player roulette wheel passes a divider */
+  public playRouletteTick(progress = 0) {
+    const p = Math.max(0, Math.min(1, progress));
+    const pitch = 1.48 - p * 0.24;
+    const intensity = 0.62 + p * 0.24;
+    this.playWoodTap(0, intensity, pitch);
+    this.playTone(980 - p * 180, 0, 0.032, 'triangle', 0.11, 640);
+  }
+
+  /** Bright cheerful ascending chime ("ピンポーン♪") when the roulette lands on the first player! */
+  public playRouletteWin() {
+    const notes = [523.25, 659.25, 783.99, 1046.5]; // C5 - E5 - G5 - C6
+    notes.forEach((f, idx) => {
+      const t = idx * 0.068;
+      const dur = idx === notes.length - 1 ? 0.36 : 0.11;
+      this.playTone(f, t, dur, 'triangle', idx === notes.length - 1 ? 0.22 : 0.17);
+      this.playTone(f * 2, t + 0.004, dur * 0.68, 'sine', idx === notes.length - 1 ? 0.10 : 0.06);
+    });
+  }
 }
 
 export const voiceEngine = new CuteVoiceEngine();

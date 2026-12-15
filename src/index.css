@@ -1138,3 +1138,123 @@ button {
     opacity: 0;
   }
 }
+
+/* First-Player Selection & Wooden Roulette Modal */
+.starter-modal-card {
+  width: 100%;
+  max-width: 460px;
+  max-height: calc(100vh - 24px);
+  max-height: calc(100dvh - 24px);
+  overflow-y: auto;
+  border-radius: 26px;
+  padding: 18px 20px 18px;
+  text-align: center;
+}
+
+.starter-player-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  margin: 12px 0 14px;
+}
+
+.starter-player-btn {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 11px;
+  border-radius: 16px;
+  background: #FFFDF8;
+  border: 2.5px solid var(--team-color, #D6B991);
+  box-shadow: 0 3px 0 rgba(120, 82, 42, 0.18), 0 6px 14px rgba(58, 36, 16, 0.08);
+  cursor: pointer;
+  text-align: left;
+  transition: transform 0.14s ease, box-shadow 0.14s ease, background 0.14s ease;
+  color: #3E2712;
+  font-family: inherit;
+}
+
+.starter-player-btn:hover {
+  transform: translateY(-2px);
+  background: #FFF8EA;
+  box-shadow: 0 5px 0 rgba(120, 82, 42, 0.22), 0 10px 18px rgba(58, 36, 16, 0.12);
+}
+
+.starter-player-btn:active {
+  transform: translateY(1px) scale(0.98);
+  box-shadow: 0 1px 0 rgba(120, 82, 42, 0.18);
+}
+
+.roulette-stage {
+  position: relative;
+  width: 248px;
+  height: 248px;
+  margin: 10px auto 12px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.roulette-pointer {
+  position: absolute;
+  top: -11px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 4;
+  transform-origin: 50% 22%;
+  filter: drop-shadow(0 3px 4px rgba(48, 26, 10, 0.42));
+  pointer-events: none;
+}
+
+.roulette-pointer.tick-a {
+  animation: roulettePointerKickA 0.12s ease-out;
+}
+
+.roulette-pointer.tick-b {
+  animation: roulettePointerKickB 0.12s ease-out;
+}
+
+@keyframes roulettePointerKickA {
+  0% { transform: translateX(-50%) rotate(0deg); }
+  35% { transform: translateX(-50%) rotate(-18deg); }
+  100% { transform: translateX(-50%) rotate(0deg); }
+}
+
+@keyframes roulettePointerKickB {
+  0% { transform: translateX(-50%) rotate(0deg); }
+  35% { transform: translateX(-50%) rotate(-18deg); }
+  100% { transform: translateX(-50%) rotate(0deg); }
+}
+
+.roulette-winner-banner {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 7px 16px;
+  border-radius: 999px;
+  font-size: 14.5px;
+  font-weight: 900;
+  color: #3E2712;
+  background: #FFFDF8;
+  border: 2.5px solid #D9A043;
+  box-shadow: 0 4px 12px rgba(72, 44, 16, 0.14);
+}
+
+@media (max-width: 480px) {
+  .starter-modal-card {
+    padding: 14px 14px 15px;
+    border-radius: 22px;
+  }
+  .starter-player-grid {
+    gap: 8px;
+  }
+  .starter-player-btn {
+    padding: 8px 9px;
+    gap: 7px;
+  }
+  .roulette-stage {
+    width: 220px;
+    height: 220px;
+  }
+}

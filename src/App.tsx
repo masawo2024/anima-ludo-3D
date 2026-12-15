@@ -241,6 +241,13 @@ export default function App() {
   const [boardRotationDeg, setBoardRotationDeg] = useState(0);
   const [showExitConfirm, setShowExitConfirm] = useState(false);
   const [exitFallbackHint, setExitFallbackHint] = useState(false);
+  const [starterPicker, setStarterPicker] = useState<{
+    mode: 'choose' | 'spinning' | 'decided';
+    wheelDeg: number;
+    pointerIdx: number;
+    winnerSeat: number | null;
+    tickSeq: number;
+  } | null>(null);
   const [installPromptEvent, setInstallPromptEvent] = useState<{
     prompt: () => Promise<void>;
     userChoice: Promise<{ outcome: 'accepted' | 'dismissed' }>;
@@ -293,6 +300,24 @@ export default function App() {
   const seatStarsRef = useRef(seatStars);
   seatStarsRef.current = seatStars;
   const roundStarsAwardedRef = useRef<Set<number>>(new Set());
+  const seriesFirstSeatRef = useRef<number>(0);
+  const starterRafRef = useRef<number | null>(null);
+  const starterTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const clearStarterRouletteTimers = useCallback(() => {
+    if (starterRafRef.current !== null) {
+      cancelAnimationFrame(starterRafRef.current);
+      starterRafRef.current = null;
+    }
+    if (starterTimeoutRef.current !== null) {
+      clearTimeout(starterTimeoutRef.current);
+      starterTimeoutRef.current = null;
+    }
+  }, []);
+
+  useEffect(() => {
+    return () => clearStarterRouletteTimers();
+  }, [clearStarterRouletteTimers]);
 
   const teamColors = useMemo(() => getBoardTeamColors(boardType, colorShift), [boardType, colorShift]);
   const canResume = hasActiveGame && activeGameBoardType === boardType;
@@ -1311,12 +1336,29 @@ export default function App() {
   }, [screen, handleRollDice]);
 
   /** Internal helper to launch a specific round (1..totalRounds), resetting board & optionally resetting series ★ */
-  const launchRound = (roundNum: number, resetSeriesStars: boolean) => {
+  const launchRound = (roundNum: number, resetSeriesStars: boolean, explicitFirstSeat?: number) => {
     if (activePlayers.length < 2) return;
+    clearStarterRouletteTimers();
+    setStarterPicker(null);
     sessionIdRef.current += 1;
     const freshTokens = createInitialTokens(players);
-    // Rotate starting seat fairly on subsequent rounds in the series!
-    const starter = activePlayers[(roundNum - 1) % activePlayers.length];
+
+    // Pick starting seat: explicit starter on Round 1 (chosen directly or by roulette),
+    // and rotate clockwise fairly from Round 1's starter on subsequent rounds!
+    let starter = activePlayers[0];
+    if (explicitFirstSeat !== undefined) {
+      const found = activePlayers.find((p) => p.seatIndex === explicitFirstSeat);
+      if (found) starter = found;
+      if (resetSeriesStars) {
+        seriesFirstSeatRef.current = starter.seatIndex;
+      }
+    } else {
+      const baseIdx = Math.max(
+        0,
+        activePlayers.findIndex((p) => p.seatIndex === seriesFirstSeatRef.current)
+      );
+      starter = activePlayers[(baseIdx + (roundNum - 1)) % activePlayers.length];
+    }
     const firstSeat = starter.seatIndex;
 
     if (resetSeriesStars) {
@@ -1373,9 +1415,108 @@ export default function App() {
     sayLine(firstSeat, `${getCharacter(starter.characterId).lines.deploy}`);
   };
 
-  /** Start a brand new multi-round series from Round 1 */
+  /** Open first-player selection modal (direct pick or "おまかせ" roulette) when starting a new game */
   const startNewGame = () => {
-    launchRound(1, true);
+    if (activePlayers.length < 2) return;
+    clearStarterRouletteTimers();
+    setCharPreview(null);
+    setStarterPicker({
+      mode: 'choose',
+      wheelDeg: 0,
+      pointerIdx: 0,
+      winnerSeat: null,
+      tickSeq: 0,
+    });
+  };
+
+  /** Cancel first-player selection modal (only allowed before roulette starts spinning) */
+  const cancelStarterPicker = () => {
+    if (starterPicker?.mode === 'spinning') return;
+    clearStarterRouletteTimers();
+    setStarterPicker(null);
+  };
+
+  /** Immediately begin Round 1 with the specifically chosen player going first */
+  const handleChooseStarterSeat = (seatIndex: number) => {
+    clearStarterRouletteTimers();
+    launchRound(1, true, seatIndex);
+  };
+
+  /** Spin the wooden roulette wheel to fairly auto-pick the starting player ("おまかせ") */
+  const handleStartRoulette = () => {
+    if (!starterPicker || starterPicker.mode !== 'choose' || activePlayers.length < 2) return;
+    voiceEngine.unlock();
+    clearStarterRouletteTimers();
+
+    const candidates = [...activePlayers];
+    const n = candidates.length;
+    const sliceDeg = 360 / n;
+    const winIdx = Math.floor(Math.random() * n);
+    const winner = candidates[winIdx];
+
+    // Wedge `i` covers [i * sliceDeg, (i + 1) * sliceDeg] clockwise from 12 o'clock.
+    // Rotating the wheel clockwise by `wheelDeg` places `((-wheelDeg % 360) + 360) % 360` at 12 o'clock.
+    const localTarget = (winIdx + 0.18 + Math.random() * 0.64) * sliceDeg;
+    const fullSpins = 5 + Math.floor(Math.random() * 3);
+    const targetDeg = fullSpins * 360 + (360 - localTarget);
+
+    const durationMs = 3100;
+    const startTime = performance.now();
+    let prevIdx = 0;
+    let tickSeq = 0;
+
+    setStarterPicker({
+      mode: 'spinning',
+      wheelDeg: 0,
+      pointerIdx: 0,
+      winnerSeat: null,
+      tickSeq: 0,
+    });
+    voiceEngine.playRouletteTick(0);
+
+    const step = (now: number) => {
+      const elapsed = now - startTime;
+      const t = Math.min(1, elapsed / durationMs);
+      // Satisfying quartic ease-out deceleration like a real weighted wooden wheel
+      const eased = 1 - Math.pow(1 - t, 4);
+      const currDeg = targetDeg * eased;
+      const localAtTop = (((-currDeg) % 360) + 360) % 360;
+      const currIdx = Math.floor(localAtTop / sliceDeg) % n;
+
+      if (currIdx !== prevIdx) {
+        prevIdx = currIdx;
+        tickSeq += 1;
+        voiceEngine.playRouletteTick(t);
+      }
+
+      if (t < 1) {
+        setStarterPicker({
+          mode: 'spinning',
+          wheelDeg: currDeg,
+          pointerIdx: currIdx,
+          winnerSeat: null,
+          tickSeq,
+        });
+        starterRafRef.current = requestAnimationFrame(step);
+      } else {
+        starterRafRef.current = null;
+        voiceEngine.playRouletteWin();
+        voiceEngine.playVoice(winner.characterId, 'deploy');
+        setStarterPicker({
+          mode: 'decided',
+          wheelDeg: targetDeg,
+          pointerIdx: winIdx,
+          winnerSeat: winner.seatIndex,
+          tickSeq,
+        });
+        starterTimeoutRef.current = setTimeout(() => {
+          starterTimeoutRef.current = null;
+          launchRound(1, true, winner.seatIndex);
+        }, 1250);
+      }
+    };
+
+    starterRafRef.current = requestAnimationFrame(step);
   };
 
   /** Advance to the next round in the active multi-round series */
@@ -3776,6 +3917,472 @@ export default function App() {
                   設定・キャラ変更
                 </button>
               </div>
+            </div>
+          </div>
+        );
+      })()}
+
+      {/* ================================================================= */}
+      {/* FIRST-PLAYER PICKER & WOODEN ROULETTE MODAL                       */}
+      {/* ================================================================= */}
+      {starterPicker && (() => {
+        const candidates = activePlayers;
+        const n = candidates.length;
+        const sliceDeg = 360 / Math.max(1, n);
+        const cx = 130;
+        const cy = 130;
+        const wheelR = 110;
+        const pointedPlayer = candidates[starterPicker.pointerIdx % Math.max(1, n)] ?? candidates[0];
+        const winnerPlayer =
+          starterPicker.winnerSeat !== null
+            ? candidates.find((p) => p.seatIndex === starterPicker.winnerSeat) ?? pointedPlayer
+            : null;
+        const seatBadges = ['①', '②', '③', '④'];
+
+        return (
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="starter-picker-title"
+            onClick={starterPicker.mode === 'choose' ? cancelStarterPicker : undefined}
+            style={{
+              position: 'absolute',
+              inset: 0,
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              background: 'rgba(46, 30, 16, 0.56)',
+              backdropFilter: 'blur(3px)',
+              padding: 14,
+              zIndex: 55,
+            }}
+          >
+            <div
+              className="wood-panel starter-modal-card animate-pop-in"
+              onClick={(e) => e.stopPropagation()}
+            >
+              {starterPicker.mode === 'choose' ? (
+                <>
+                  <div
+                    id="starter-picker-title"
+                    style={{
+                      fontSize: 18,
+                      fontWeight: 900,
+                      color: '#3E2712',
+                      marginBottom: 4,
+                    }}
+                  >
+                    🎯 いちばんに はじめる プレイヤー
+                  </div>
+                  <div
+                    style={{
+                      fontSize: 12,
+                      fontWeight: 700,
+                      color: '#7A5B3E',
+                    }}
+                  >
+                    さきにサイコロをふるキャラをえらぶか、「おまかせ」でルーレット！
+                  </div>
+
+                  {/* Direct Player Picker Grid */}
+                  <div className="starter-player-grid">
+                    {candidates.map((p) => {
+                      const tc = teamColors[p.seatIndex];
+                      const charDef = getCharacter(p.characterId);
+                      const imgSrc = portraits.right[p.characterId];
+                      const typeLabel =
+                        p.type === 'human'
+                          ? '人間'
+                          : p.type === 'smart_cpu'
+                          ? 'かしこいCPU'
+                          : 'CPU';
+                      return (
+                        <button
+                          key={p.seatIndex}
+                          onClick={() => handleChooseStarterSeat(p.seatIndex)}
+                          className="starter-player-btn"
+                          style={{ ['--team-color' as string]: tc.hex }}
+                        >
+                          <div
+                            style={{
+                              width: 48,
+                              height: 48,
+                              borderRadius: 13,
+                              background: `${tc.hex}18`,
+                              border: `2px solid ${tc.hex}66`,
+                              display: 'flex',
+                              alignItems: 'center',
+                              justifyContent: 'center',
+                              flexShrink: 0,
+                              overflow: 'hidden',
+                            }}
+                          >
+                            {imgSrc ? (
+                              <img
+                                src={imgSrc}
+                                alt={p.name}
+                                style={{ width: '94%', height: '94%', objectFit: 'contain' }}
+                              />
+                            ) : (
+                              <span style={{ fontSize: 24 }}>{charDef.emoji}</span>
+                            )}
+                          </div>
+                          <div style={{ minWidth: 0, flex: 1 }}>
+                            <div
+                              style={{
+                                display: 'flex',
+                                alignItems: 'center',
+                                gap: 4,
+                                marginBottom: 2,
+                              }}
+                            >
+                              <span
+                                style={{
+                                  display: 'inline-flex',
+                                  alignItems: 'center',
+                                  justifyContent: 'center',
+                                  padding: '1px 6px',
+                                  borderRadius: 999,
+                                  fontSize: 10,
+                                  fontWeight: 900,
+                                  color: '#FFF',
+                                  background: tc.hex,
+                                }}
+                              >
+                                {seatBadges[p.seatIndex]}
+                              </span>
+                              <span
+                                style={{
+                                  fontSize: 10,
+                                  fontWeight: 800,
+                                  color: '#7E5E40',
+                                }}
+                              >
+                                {typeLabel}
+                              </span>
+                            </div>
+                            <div
+                              style={{
+                                fontSize: 14,
+                                fontWeight: 900,
+                                color: '#3E2712',
+                                whiteSpace: 'nowrap',
+                                overflow: 'hidden',
+                                textOverflow: 'ellipsis',
+                              }}
+                            >
+                              {p.name}
+                            </div>
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  {/* Primary "おまかせ" Roulette Button + Cancel */}
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                    <button
+                      onClick={handleStartRoulette}
+                      className="wood-btn"
+                      style={{
+                        width: '100%',
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        gap: 8,
+                        padding: '13px 18px',
+                        borderRadius: 16,
+                        fontSize: 15.5,
+                        fontWeight: 900,
+                      }}
+                    >
+                      <span style={{ fontSize: 18 }}>🎰</span>
+                      おまかせ（ルーレットできめる！）
+                    </button>
+                    <button
+                      onClick={cancelStarterPicker}
+                      className="pill-btn"
+                      style={{
+                        alignSelf: 'center',
+                        padding: '7px 18px',
+                        borderRadius: 12,
+                        fontSize: 12,
+                        fontWeight: 800,
+                      }}
+                    >
+                      もどる
+                    </button>
+                  </div>
+                </>
+              ) : (
+                <>
+                  <div
+                    id="starter-picker-title"
+                    style={{
+                      fontSize: 18,
+                      fontWeight: 900,
+                      color: starterPicker.mode === 'decided' ? '#B96114' : '#3E2712',
+                      marginBottom: 2,
+                    }}
+                  >
+                    {starterPicker.mode === 'decided'
+                      ? '🎉 いちばんの プレイヤー けってい！'
+                      : '🎰 おまかせルーレット！'}
+                  </div>
+                  <div style={{ fontSize: 12, fontWeight: 700, color: '#7A5B3E' }}>
+                    {starterPicker.mode === 'decided'
+                      ? 'まもなくゲームがはじまるよ♪'
+                      : 'だれが いちばんになるかな…？'}
+                  </div>
+
+                  {/* Spinning Wooden Roulette Wheel */}
+                  <div className="roulette-stage">
+                    {/* Top wooden-red pointer arrow that physically kicks on each peg */}
+                    <svg
+                      width="34"
+                      height="38"
+                      viewBox="0 0 34 38"
+                      className={`roulette-pointer ${
+                        starterPicker.tickSeq > 0
+                          ? starterPicker.tickSeq % 2 === 0
+                            ? 'tick-a'
+                            : 'tick-b'
+                          : ''
+                      }`}
+                    >
+                      <path
+                        d="M17 36 L4 11 C2 6 6 2 11 2 L23 2 C28 2 32 6 30 11 Z"
+                        fill="#D93829"
+                        stroke="#FFF8EA"
+                        strokeWidth="3"
+                        strokeLinejoin="round"
+                      />
+                      <circle cx="17" cy="11" r="4" fill="#FFD966" />
+                    </svg>
+
+                    <svg
+                      viewBox="0 0 260 260"
+                      style={{
+                        width: '100%',
+                        height: '100%',
+                        filter: 'drop-shadow(0 8px 16px rgba(58, 34, 14, 0.28))',
+                      }}
+                    >
+                      <defs>
+                        <radialGradient id="rouletteWoodRim" cx="38%" cy="32%" r="72%">
+                          <stop offset="0%" stopColor="#D7A76E" />
+                          <stop offset="65%" stopColor="#9E6A36" />
+                          <stop offset="100%" stopColor="#6D431D" />
+                        </radialGradient>
+                        {candidates.map((p, idx) => (
+                          <clipPath key={`clip-${p.seatIndex}`} id={`roulette-avatar-clip-${idx}`}>
+                            <circle cx="0" cy="0" r="23" />
+                          </clipPath>
+                        ))}
+                      </defs>
+
+                      {/* Outer wooden frame */}
+                      <circle
+                        cx={cx}
+                        cy={cy}
+                        r={124}
+                        fill="url(#rouletteWoodRim)"
+                        stroke="#573415"
+                        strokeWidth="3"
+                      />
+                      <circle
+                        cx={cx}
+                        cy={cy}
+                        r={113}
+                        fill="#FFF8EC"
+                        stroke="#F4D7A6"
+                        strokeWidth="2"
+                      />
+
+                      {/* Rotating Wheel Disc */}
+                      <g transform={`rotate(${starterPicker.wheelDeg} ${cx} ${cy})`}>
+                        {candidates.map((p, idx) => {
+                          const tc = teamColors[p.seatIndex];
+                          const startDeg = -90 + idx * sliceDeg;
+                          const endDeg = startDeg + sliceDeg;
+                          const midDeg = startDeg + sliceDeg / 2;
+                          const rad0 = (startDeg * Math.PI) / 180;
+                          const rad1 = (endDeg * Math.PI) / 180;
+                          const midRad = (midDeg * Math.PI) / 180;
+
+                          const x0 = cx + wheelR * Math.cos(rad0);
+                          const y0 = cy + wheelR * Math.sin(rad0);
+                          const x1 = cx + wheelR * Math.cos(rad1);
+                          const y1 = cy + wheelR * Math.sin(rad1);
+
+                          const pathD = `M ${cx} ${cy} L ${x0.toFixed(2)} ${y0.toFixed(2)} A ${wheelR} ${wheelR} 0 0 1 ${x1.toFixed(2)} ${y1.toFixed(2)} Z`;
+
+                          const iconR = n === 2 ? 58 : 64;
+                          const ix = cx + iconR * Math.cos(midRad);
+                          const iy = cy + iconR * Math.sin(midRad);
+                          const labelR = n === 2 ? 93 : 95;
+                          const lx = cx + labelR * Math.cos(midRad);
+                          const ly = cy + labelR * Math.sin(midRad);
+                          const imgSrc = portraits.right[p.characterId];
+                          const charDef = getCharacter(p.characterId);
+                          const isWinnerSlice =
+                            starterPicker.mode === 'decided' && winnerPlayer?.seatIndex === p.seatIndex;
+                          const displayName = p.name.length > 5 ? `${p.name.slice(0, 5)}…` : p.name;
+
+                          return (
+                            <g key={p.seatIndex}>
+                              <path
+                                d={pathD}
+                                fill={tc.hex}
+                                fillOpacity={isWinnerSlice ? 1 : 0.88}
+                                stroke="#FFFDF8"
+                                strokeWidth={isWinnerSlice ? 4 : 3}
+                              />
+                              {/* Soft glossy highlight inside wedge */}
+                              <g transform={`translate(${ix.toFixed(2)} ${iy.toFixed(2)}) rotate(${(midDeg + 90).toFixed(2)})`}>
+                                <circle
+                                  cx="0"
+                                  cy="0"
+                                  r="25"
+                                  fill="#FFFDF8"
+                                  stroke={isWinnerSlice ? '#FFD700' : 'rgba(255,255,255,0.9)'}
+                                  strokeWidth={isWinnerSlice ? 3.5 : 2}
+                                />
+                                {imgSrc ? (
+                                  <image
+                                    href={imgSrc}
+                                    x="-23"
+                                    y="-23"
+                                    width="46"
+                                    height="46"
+                                    preserveAspectRatio="xMidYMid meet"
+                                    clipPath={`url(#roulette-avatar-clip-${idx})`}
+                                  />
+                                ) : (
+                                  <text
+                                    x="0"
+                                    y="8"
+                                    textAnchor="middle"
+                                    fontSize="24"
+                                  >
+                                    {charDef.emoji}
+                                  </text>
+                                )}
+                              </g>
+                              <g transform={`translate(${lx.toFixed(2)} ${ly.toFixed(2)}) rotate(${(midDeg + 90).toFixed(2)})`}>
+                                <text
+                                  x="0"
+                                  y="4"
+                                  textAnchor="middle"
+                                  fontSize="11.5"
+                                  fontWeight="900"
+                                  fill="#FFFFFF"
+                                  stroke="rgba(54, 30, 10, 0.72)"
+                                  strokeWidth="3"
+                                  paintOrder="stroke"
+                                >
+                                  {displayName}
+                                </text>
+                              </g>
+                            </g>
+                          );
+                        })}
+
+                        {/* Golden brass pegs at every wedge divider */}
+                        {candidates.map((p, idx) => {
+                          const pegRad = ((-90 + idx * sliceDeg) * Math.PI) / 180;
+                          const px = cx + 114 * Math.cos(pegRad);
+                          const py = cy + 114 * Math.sin(pegRad);
+                          return (
+                            <circle
+                              key={`peg-${p.seatIndex}`}
+                              cx={px}
+                              cy={py}
+                              r="4.5"
+                              fill="#FFE27A"
+                              stroke="#7D4C15"
+                              strokeWidth="1.6"
+                            />
+                          );
+                        })}
+                      </g>
+
+                      {/* Center brass hub medallion */}
+                      <circle
+                        cx={cx}
+                        cy={cy}
+                        r="22"
+                        fill="#FFF8EA"
+                        stroke="#9E6A36"
+                        strokeWidth="4"
+                      />
+                      <text x={cx} y={cy + 7} textAnchor="middle" fontSize="19">
+                        🎲
+                      </text>
+                    </svg>
+                  </div>
+
+                  {/* Live pointed / winning player banner */}
+                  {pointedPlayer && (() => {
+                    const displayP = winnerPlayer ?? pointedPlayer;
+                    const tc = teamColors[displayP.seatIndex];
+                    const imgSrc = portraits.right[displayP.characterId];
+                    return (
+                      <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 10 }}>
+                        <div
+                          className="roulette-winner-banner"
+                          style={{
+                            borderColor: tc.hex,
+                            background:
+                              starterPicker.mode === 'decided' ? '#FFF6DB' : '#FFFDF8',
+                          }}
+                        >
+                          {imgSrc && (
+                            <img
+                              src={imgSrc}
+                              alt={displayP.name}
+                              style={{ width: 28, height: 28, objectFit: 'contain' }}
+                            />
+                          )}
+                          <span
+                            style={{
+                              width: 10,
+                              height: 10,
+                              borderRadius: '50%',
+                              background: tc.hex,
+                              display: 'inline-block',
+                            }}
+                          />
+                          <span>
+                            {starterPicker.mode === 'decided'
+                              ? `🎉 ${displayP.name} からスタート！`
+                              : `${displayP.name}`}
+                          </span>
+                        </div>
+
+                        {starterPicker.mode === 'decided' && winnerPlayer && (
+                          <button
+                            onClick={() => handleChooseStarterSeat(winnerPlayer.seatIndex)}
+                            className="wood-btn"
+                            style={{
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              gap: 6,
+                              padding: '9px 20px',
+                              borderRadius: 14,
+                              fontSize: 13.5,
+                              fontWeight: 900,
+                            }}
+                          >
+                            <Play size={15} />
+                            すぐスタート！
+                          </button>
+                        )}
+                      </div>
+                    );
+                  })()}
+                </>
+              )}
             </div>
           </div>
         );
