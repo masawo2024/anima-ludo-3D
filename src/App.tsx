@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Bot,
+  Brain,
   Camera,
   Compass,
   Crown,
@@ -34,6 +35,7 @@ import {
   SeatOrientation,
   TokenState,
   chooseCpuMove,
+  chooseSmartCpuMove,
   computeTurnDiceCount,
   createInitialTokens,
   getBoardSpec,
@@ -171,7 +173,11 @@ export default function App() {
   const [activeGameBoardType, setActiveGameBoardType] = useState<BoardType | null>(null);
   const [hasActiveGame, setHasActiveGame] = useState(false);
   const [pausedFromFinished, setPausedFromFinished] = useState(false);
-  const [charPreview, setCharPreview] = useState<{ seatIndex: number; charId: CharacterId } | null>(null);
+  const [charPreview, setCharPreview] = useState<{
+    seatIndex: number;
+    charId: CharacterId;
+    draftName: string;
+  } | null>(null);
   const [players, setPlayers] = useState<PlayerConfig[]>(DEFAULT_PLAYERS);
   const [tokens, setTokens] = useState<TokenState[]>(() => createInitialTokens(DEFAULT_PLAYERS));
 
@@ -846,9 +852,12 @@ export default function App() {
       }
       if (sid !== sessionIdRef.current) return;
 
-      // Hold the final counted number briefly when no capture occurred (captures already hold during knockback flight!)
+      // Hold the final counted number or reaction briefly so players can read it comfortably!
       if (!move.isDeploy && move.capturedTokenIds.length === 0) {
-        await sleep(Math.round(520 / Math.max(0.9, Math.min(1.3, mult))));
+        await sleep(Math.round(520 / Math.max(0.9, Math.min(1.25, mult))));
+        if (sid !== sessionIdRef.current) return;
+      } else if (move.isDeploy) {
+        await sleep(Math.round(520 / Math.max(0.95, Math.min(1.25, mult))));
         if (sid !== sessionIdRef.current) return;
       }
       setStepCount(null);
@@ -1043,10 +1052,10 @@ export default function App() {
           move.seatIndex,
           nextStreak >= 2 ? `🔥 ${nextStreak}れんぞく！もういっかい！` : `${prefix}もういっかい！`
         );
-        await sleep(Math.round(280 / mult));
+        await sleep(Math.round(920 / Math.max(0.95, Math.min(1.25, mult))));
         if (sid !== sessionIdRef.current) return;
       } else {
-        await sleep(Math.round(180 / mult));
+        await sleep(Math.round(240 / Math.max(0.95, Math.min(1.3, mult))));
         if (sid !== sessionIdRef.current) return;
       }
 
@@ -1182,36 +1191,58 @@ export default function App() {
       optionalRulesRef.current
     );
 
+    const sum = finalValues.reduce((a, b) => a + b, 0);
+    // Keep post-roll speech bubbles comfortably readable across Normal/Fast/Turbo speeds!
+    const readScale = Math.max(1.0, Math.min(1.25, mult));
+
     if (moves.length === 0) {
-      const sum = finalValues.reduce((a, b) => a + b, 0);
       voiceEngine.playNoMoveSad(p.characterId);
       sayLine(seat, `${sum}が出たけど、動かせるピンがないよ〜`);
-      await sleep(Math.round(680 / mult));
+      await sleep(Math.round(1450 / readScale));
       if (sid !== sessionIdRef.current) return;
       advanceTurn(false);
       return;
     }
 
-    // CPU chooses smartly after a brief rhythmic beat
-    if (p.type === 'cpu') {
+    // CPU or Smart CPU chooses after a clear readable beat showing the settled dice & reaction line!
+    if (p.type === 'cpu' || p.type === 'smart_cpu') {
       setLegalMoves(moves);
       sc.setSelectableTokens(moves.flatMap((m) => m.groupTokenIds ?? [m.tokenId]));
-      await sleep(Math.round(300 / mult));
-      if (sid !== sessionIdRef.current) return;
-      const cpuChoice = chooseCpuMove(
-        boardTypeRef.current,
-        tokensRef.current,
-        moves,
-        optionalRulesRef.current
+      sayLine(
+        seat,
+        p.type === 'smart_cpu' ? `🧠 ${sum}だね！よし、ここだ！` : `🎲 ${sum}が出たよ！いくよ〜！`
       );
+      await sleep(Math.round(980 / readScale));
+      if (sid !== sessionIdRef.current) return;
+      const cpuChoice =
+        p.type === 'smart_cpu'
+          ? chooseSmartCpuMove(
+              boardTypeRef.current,
+              tokensRef.current,
+              moves,
+              optionalRulesRef.current,
+              {
+                baseDiceCount: baseDiceCountRef.current,
+                turnCount: turnCountRef.current,
+                accelTurnThreshold: accelThresholdRef.current,
+                hasExtraRoll: isExtraRoll(finalValues),
+              }
+            )
+          : chooseCpuMove(
+              boardTypeRef.current,
+              tokensRef.current,
+              moves,
+              optionalRulesRef.current
+            );
       executeMove(cpuChoice);
       return;
     }
 
-    // Human player: auto-move if only 1 distinct choice & autoMoveSingle is ON
+    // Human player: auto-move if only 1 distinct choice & autoMoveSingle is ON (after readable reaction!)
     const allWaitingDeploy = moves.every((m) => m.isDeploy);
     if (autoMoveRef.current && (moves.length === 1 || allWaitingDeploy)) {
-      await sleep(Math.round(180 / mult));
+      sayLine(seat, moves[0].isDeploy ? '🚀 しゅつげきするよっ！' : `🎲 ${sum}マスすすむよ！`);
+      await sleep(Math.round(900 / readScale));
       if (sid !== sessionIdRef.current) return;
       executeMove(moves[0]);
       return;
@@ -1251,15 +1282,15 @@ export default function App() {
     });
   }, [handleRollDice]);
 
-  // Automatic CPU turn driver
+  // Automatic CPU / Smart CPU turn driver
   useEffect(() => {
     if (screen !== 'playing' || phase !== 'waiting_roll') return;
     const p = players.find((pl) => pl.seatIndex === currentSeat);
-    if (!p || p.type !== 'cpu') return;
+    if (!p || (p.type !== 'cpu' && p.type !== 'smart_cpu')) return;
     const mult = SPEED_MULT[speedMode];
     const timer = setTimeout(() => {
       handleRollDice();
-    }, Math.round(380 / mult));
+    }, Math.round(420 / Math.max(1.0, Math.min(1.4, mult))));
     return () => clearTimeout(timer);
   }, [screen, phase, currentSeat, players, speedMode, handleRollDice]);
 
@@ -1471,20 +1502,23 @@ export default function App() {
     sceneRef.current?.setLobbyMode(true);
   };
 
-  /** 2-tap character selection: 1st tap enlarges the 3D character + plays voice; 2nd tap confirms selection! */
+  /** 2-tap character selection: 1st tap enlarges the 3D character + enables renaming + plays voice; 2nd tap confirms! */
   const handleCharacterTap = (seatIndex: number, charId: CharacterId) => {
+    const ch = getCharacter(charId);
     if (charPreview && charPreview.seatIndex === seatIndex && charPreview.charId === charId) {
-      updatePlayer(seatIndex, { characterId: charId });
+      const nextName = charPreview.draftName.trim() || ch.name;
+      updatePlayer(seatIndex, { characterId: charId, name: nextName });
       setCharPreview(null);
       return;
     }
-    setCharPreview({ seatIndex, charId });
-    const ch = getCharacter(charId);
+    const currP = playersRef.current.find((pl) => pl.seatIndex === seatIndex);
+    const initialDraft = currP && currP.characterId === charId ? currP.name : ch.name;
+    setCharPreview({ seatIndex, charId, draftName: initialDraft });
     voiceEngine.playVoice(charId, 'roll');
     setSpeech({
       charId: ch.id,
       emoji: ch.emoji,
-      name: ch.name,
+      name: initialDraft,
       text: `${ch.lines.roll}（${ch.species}）`,
       accent: getBoardTeamColors(boardTypeRef.current, colorShiftRef.current)[seatIndex].hex,
     });
@@ -1882,8 +1916,19 @@ export default function App() {
                         transition: 'all 0.15s ease',
                       }}
                     >
-                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginBottom: 8 }}>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0, flex: 1 }}>
+                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6, marginBottom: 8, flexWrap: 'wrap' }}>
+                        <div
+                          onClick={() => !disabled && handleCharacterTap(p.seatIndex, p.characterId)}
+                          style={{
+                            display: 'flex',
+                            alignItems: 'center',
+                            gap: 7,
+                            minWidth: 0,
+                            flex: 1,
+                            cursor: disabled ? 'default' : 'pointer',
+                          }}
+                          title={disabled ? undefined : 'タップしてキャラ拡大＆名前変更'}
+                        >
                           <span
                             style={{
                               width: 24,
@@ -1901,38 +1946,45 @@ export default function App() {
                           >
                             {p.seatIndex + 1}
                           </span>
-                          <input
-                            value={p.name}
-                            disabled={disabled}
-                            maxLength={10}
-                            onChange={(e) => updatePlayer(p.seatIndex, { name: e.target.value })}
+                          <span
                             style={{
-                              width: '100%',
-                              maxWidth: 94,
-                              border: '1px solid #E5D6BE',
-                              borderRadius: 8,
-                              padding: '3px 7px',
-                              fontSize: 13,
-                              fontWeight: 800,
-                              background: '#FFF',
+                              fontSize: 13.5,
+                              fontWeight: 900,
                               color: '#3E2A1B',
+                              whiteSpace: 'nowrap',
+                              overflow: 'hidden',
+                              textOverflow: 'ellipsis',
                             }}
-                          />
+                          >
+                            {p.name}
+                          </span>
                           <span style={{ fontSize: 10, color: '#7D6046', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
                             {ch.species}
                           </span>
                         </div>
 
-                        <div style={{ display: 'flex', gap: 3 }}>
-                          {(['human', 'cpu', 'none'] as PlayerType[]).map((t) => {
+                        <div style={{ display: 'flex', gap: 3, flexShrink: 0 }}>
+                          {(['human', 'cpu', 'smart_cpu', 'none'] as PlayerType[]).map((t) => {
                             const on = p.type === t;
-                            const lbl = t === 'human' ? '人間' : t === 'cpu' ? 'CPU' : 'なし';
+                            const lbl =
+                              t === 'human'
+                                ? '人間'
+                                : t === 'cpu'
+                                ? 'CPU'
+                                : t === 'smart_cpu'
+                                ? 'かしこいCPU'
+                                : 'なし';
                             return (
                               <button
                                 key={t}
                                 onClick={() => updatePlayer(p.seatIndex, { type: t })}
                                 className={`pill-btn ${on ? 'active' : ''}`}
-                                style={{ padding: '4px 8px', borderRadius: 8, fontSize: 11, fontWeight: 700 }}
+                                style={{ padding: '4px 6.5px', borderRadius: 8, fontSize: 10.5, fontWeight: 800, whiteSpace: 'nowrap' }}
+                                title={
+                                  t === 'smart_cpu'
+                                    ? '盤面のピン配置・危険確率・グループ戦術を分析して最短ゴールを狙う頭脳派CPU'
+                                    : undefined
+                                }
                               >
                                 {lbl}
                               </button>
@@ -1943,7 +1995,7 @@ export default function App() {
 
                       {!disabled && (
                         <>
-                          {/* 1st-Tap Enlarged 3D Character Preview Card (2nd tap confirms selection!) */}
+                          {/* 1st-Tap Enlarged 3D Character Preview Card (includes name editor! 2nd tap confirms selection!) */}
                           {charPreview && charPreview.seatIndex === p.seatIndex && (() => {
                             const prevCh = getCharacter(charPreview.charId);
                             const prevImg = portraits.right[charPreview.charId];
@@ -1997,10 +2049,34 @@ export default function App() {
                                   )}
                                 </div>
                                 <div style={{ flex: 1, minWidth: 0, textAlign: 'left' }}>
-                                  <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-                                    <span style={{ fontSize: 17, fontWeight: 900, color: '#3E2A1B' }}>
-                                      {prevCh.name}
-                                    </span>
+                                  <div
+                                    style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}
+                                    onClick={(e) => e.stopPropagation()}
+                                  >
+                                    <input
+                                      value={charPreview.draftName}
+                                      maxLength={10}
+                                      placeholder={prevCh.name}
+                                      aria-label="キャラ名を変更"
+                                      onChange={(e) => {
+                                        const val = e.target.value;
+                                        setCharPreview((curr) => (curr ? { ...curr, draftName: val } : null));
+                                        if (isAlreadyCurrent) {
+                                          updatePlayer(p.seatIndex, { name: val });
+                                        }
+                                      }}
+                                      style={{
+                                        width: '100%',
+                                        maxWidth: 122,
+                                        border: `1.5px solid ${tc.hex}88`,
+                                        borderRadius: 9,
+                                        padding: '4px 8px',
+                                        fontSize: 14,
+                                        fontWeight: 900,
+                                        background: '#FFFFFF',
+                                        color: '#3E2A1B',
+                                      }}
+                                    />
                                     <span
                                       style={{
                                         fontSize: 10.5,
@@ -2026,7 +2102,7 @@ export default function App() {
                                   >
                                     「{prevCh.lines.roll}」
                                   </div>
-                                  <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginTop: 8 }}>
+                                  <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginTop: 7 }}>
                                     <span
                                       className="wood-btn"
                                       style={{
@@ -2044,6 +2120,9 @@ export default function App() {
                                       type="button"
                                       onClick={(e) => {
                                         e.stopPropagation();
+                                        if (isAlreadyCurrent && !charPreview.draftName.trim()) {
+                                          updatePlayer(p.seatIndex, { name: prevCh.name });
+                                        }
                                         setCharPreview(null);
                                       }}
                                       className="pill-btn"
@@ -2685,7 +2764,13 @@ export default function App() {
                       <div className="player-hud-name-row">
                         <span className="player-hud-name-text">{p.name}</span>
                         <span style={{ color: '#8A6F56', display: 'inline-flex', alignItems: 'center', flexShrink: 0 }}>
-                          {p.type === 'human' ? <User size={11} /> : <Bot size={11} />}
+                          {p.type === 'human' ? (
+                            <User size={11} />
+                          ) : p.type === 'smart_cpu' ? (
+                            <Brain size={11} />
+                          ) : (
+                            <Bot size={11} />
+                          )}
                         </span>
                       </div>
                       {/* Earned ★ Stars (replaces goal-pin count! 5★ = 1 big gleaming ★) */}
@@ -3083,7 +3168,8 @@ export default function App() {
                           whiteSpace: 'nowrap',
                         }}
                       >
-                        P{currentSeat + 1}・{isHumanTurn ? '人間' : 'CPU'}
+                        P{currentSeat + 1}・
+                        {isHumanTurn ? '人間' : currentPlayer.type === 'smart_cpu' ? '🧠かしこいCPU' : 'CPU'}
                       </span>
                       {optionalRules.groupMoveMode && turnDiceInfo.aliveGroupSize >= 2 ? (
                         <span
@@ -3149,7 +3235,7 @@ export default function App() {
                             <span key={stepCount} className="animate-count-pop" style={{ display: 'inline-block', fontSize: 15 }}>
                               🐾 {COUNT_WORDS[(stepCount - 1) % COUNT_WORDS.length]}
                             </span>
-                          ) : isRolling ? (
+                          ) : isRolling && diceValues.length === 0 ? (
                             `${'🎲'.repeat(turnDiceInfo.count)} えいっ！！`
                           ) : diceValues.length > 0 ? (
                             <div>

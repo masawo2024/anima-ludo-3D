@@ -424,35 +424,35 @@ def build_character(char_id, mats):
         chin = add_sphere("cat_chin", 0.088, (0, -0.335, 0.895), scale=(1.35, 0.75, 0.72), mat=fur_white, segs=18, rings=12)
         parts.append(chin)
 
-        # Photo-faithful wide, soft, fluffy HALF-FOLDED Scottish Fold ears (smooth curved fold + creamy ear tufts!)
+        # Signature HALF-FOLDED Scottish Fold ears (半折れ耳: clear upright base rising above skull + forward-folded upper half!)
         for sgn in (-1, 1):
-            ear_base = add_sphere(
-                f"cat_ear_base_{sgn}", 0.128,
-                (sgn * 0.285, -0.015, 1.325),
-                scale=(1.12, 0.74, 0.88),
-                rot=(math.radians(10), sgn * math.radians(26), sgn * math.radians(-12)),
-                mat=fur_dark, segs=22, rings=14
+            ear_base = add_cone(
+                f"cat_ear_base_{sgn}", 0.132, 0.088, 0.185,
+                (sgn * 0.258, -0.005, 1.385),
+                scale=(1.04, 0.68, 1.0),
+                rot=(math.radians(6), sgn * math.radians(22), sgn * math.radians(-10)),
+                mat=fur_dark, verts=22
             )
-            # Soft warm-cream fluffy ear tuft peeking from beneath the forward fold (just like the photo!)
+            # Soft warm-cream fluffy ear tuft peeking from inside the lower upright ear opening!
             ear_tuft = add_sphere(
-                f"cat_ear_tuft_{sgn}", 0.078,
-                (sgn * 0.305, -0.076, 1.322),
-                scale=(1.04, 0.50, 0.76),
-                rot=(math.radians(14), sgn * math.radians(26), 0),
+                f"cat_ear_tuft_{sgn}", 0.068,
+                (sgn * 0.272, -0.056, 1.382),
+                scale=(0.94, 0.42, 0.78),
+                rot=(math.radians(14), sgn * math.radians(20), 0),
                 mat=ear_tuft_mat, segs=16, rings=10
             )
-            # Upper half folds softly forward-outward with dark charcoal-brown tip rim!
-            ear_fold = add_sphere(
-                f"cat_ear_fold_{sgn}", 0.105,
-                (sgn * 0.332, -0.075, 1.368),
-                scale=(1.18, 0.68, 0.52),
-                rot=(math.radians(32), sgn * math.radians(28), sgn * math.radians(-18)),
-                mat=fur_stripe, segs=20, rings=12
+            # Upper half bends & folds cleanly forward-downward halfway up (unmistakable 半折れ silhouette!)
+            ear_fold = add_cone(
+                f"cat_ear_fold_{sgn}", 0.104, 0.028, 0.172,
+                (sgn * 0.308, -0.086, 1.442),
+                scale=(1.06, 0.54, 1.0),
+                rot=(math.radians(78), sgn * math.radians(28), sgn * math.radians(-20)),
+                mat=fur_stripe, verts=20
             )
             ear_tip = add_sphere(
-                f"cat_ear_tip_{sgn}", 0.052,
-                (sgn * 0.372, -0.118, 1.342),
-                scale=(1.02, 0.65, 0.70),
+                f"cat_ear_tip_{sgn}", 0.045,
+                (sgn * 0.338, -0.150, 1.404),
+                scale=(0.96, 0.64, 0.76),
                 mat=fur_warm, segs=14, rings=10
             )
             parts += [ear_base, ear_tuft, ear_fold, ear_tip]
@@ -808,80 +808,120 @@ def build_character(char_id, mats):
                 parts.append(bead)
 
     elif char_id == "sheep":
-        # Moko — Fluffy Cloud-Wool Sheep Ludo Pin!
+        # Meeteru — Kawaii Cloud-Wool Sheep modeled after user's reference illustration!
+        # Fluffy creamy-white cloud wool hood & body, sweet pale-ivory face framed by scalloped wool bangs,
+        # big golden-butterscotch curled spiral horns, white+pastel-pink horizontal ears right under horns,
+        # warm dark-brown eyes + rosy circular cheeks + tiny nose & "ω" smile, and cute dark-brown hooves waving!
         wool = mats["sheep_wool"]
         face_m = mats["sheep_face"]
         horn_m = mats["sheep_horn"]
-        ribbon_m = mats["sky_ribbon"]
+        horn_groove = mats["sheep_horn_dark"]
+        hoof_m = mats["sheep_hoof"]
+        ear_pink = mats["sheep_ear_pink"]
+        cheek_m = mats["sheep_cheek"]
         parts += create_ludo_pin_base("sheep", wool, team, wood_base)
 
-        # Fluffy cloud wool puffs ringing the pin body!
-        for i in range(8):
-            ang = (2.0 * math.pi * i) / 8.0
-            puff = add_sphere(
-                f"sheep_body_puff_{i}", 0.155,
-                (math.cos(ang) * 0.21, math.sin(ang) * 0.21, 0.44 + (i % 2) * 0.06),
-                scale=(1.05, 1.05, 0.95), mat=wool, segs=18, rings=12
-            )
-            parts.append(puff)
+        # Extra-plump fluffy cloud-wool body puffs ringing the pawn torso (2 lush tiers!)
+        for tier_z, tier_r, tier_rad, count in ((0.40, 0.215, 0.165, 8), (0.62, 0.205, 0.160, 8)):
+            for i in range(count):
+                ang = (2.0 * math.pi * i) / count + (0.39 if tier_z > 0.5 else 0.0)
+                puff = add_sphere(
+                    f"sheep_bpuff_{int(tier_z*100)}_{i}", tier_rad,
+                    (math.cos(ang) * tier_r, math.sin(ang) * tier_r, tier_z),
+                    scale=(1.06, 1.04, 0.96), mat=wool, segs=18, rings=12
+                )
+                parts.append(puff)
 
-        # Cute sky-blue neck ribbon + bow
-        collar = add_torus("sheep_collar", 0.21, 0.036, (0, 0, 0.73), mat=ribbon_m)
-        bow_c = add_sphere("sheep_bow_c", 0.045, (0, -0.23, 0.70), mat=ribbon_m)
-        bow_l = add_sphere("sheep_bow_l", 0.068, (-0.075, -0.22, 0.70), scale=(1.1, 0.45, 0.8), mat=ribbon_m)
-        bow_r = add_sphere("sheep_bow_r", 0.068, (0.075, -0.22, 0.70), scale=(1.1, 0.45, 0.8), mat=ribbon_m)
-        parts += [collar, bow_c, bow_l, bow_r]
+        # Cute fluffy little sheep arms with dark-chocolate hooves (right arm adorably raised waving just like the illustration!)
+        # Left arm resting cozy on tummy (clearly proud of the belly wool puffs!)
+        arm_l = add_sphere("sheep_arm_L", 0.112, (-0.23, -0.26, 0.54), scale=(0.90, 0.84, 1.12), rot=(math.radians(16), math.radians(-18), 0), mat=wool, segs=18, rings=12)
+        hoof_l = add_sphere("sheep_hoof_L", 0.072, (-0.185, -0.345, 0.455), scale=(1.05, 0.72, 0.90), rot=(math.radians(14), 0, math.radians(-18)), mat=hoof_m, segs=16, rings=10)
+        # Right arm raised up happily waving!
+        arm_r = add_sphere("sheep_arm_R", 0.115, (0.27, -0.13, 0.67), scale=(0.88, 0.82, 1.22), rot=(math.radians(-18), math.radians(-38), math.radians(24)), mat=wool, segs=18, rings=12)
+        hoof_r = add_sphere("sheep_hoof_R", 0.074, (0.335, -0.185, 0.775), scale=(0.98, 0.72, 1.05), rot=(math.radians(-15), math.radians(-35), math.radians(18)), mat=hoof_m, segs=16, rings=10)
+        parts += [arm_l, hoof_l, arm_r, hoof_r]
 
-        # Warm peach-cream oval sheep face
-        head = add_sphere("sheep_head", 0.34, (0, -0.02, 1.03), scale=(1.02, 0.96, 0.96), mat=face_m, segs=30, rings=20)
+        # Sweet soft creamy-ivory round oval face peeking out from the fluffy wool cloud
+        head = add_sphere("sheep_head", 0.345, (0, -0.04, 1.02), scale=(1.08, 0.94, 0.90), mat=face_m, segs=32, rings=22)
         parts.append(head)
 
-        # Fluffy cloud wool hair crown & back-of-head puffs!
-        crown_pts = [
-            (0.0, -0.14, 1.35, 0.175),
-            (-0.18, -0.08, 1.31, 0.165),
-            (0.18, -0.08, 1.31, 0.165),
-            (-0.27, 0.04, 1.19, 0.165),
-            (0.27, 0.04, 1.19, 0.165),
-            (0.0, 0.18, 1.24, 0.225),
-            (-0.16, 0.19, 1.07, 0.195),
-            (0.16, 0.19, 1.07, 0.195),
-            (0.0, 0.14, 0.93, 0.185),
+        # Lush scalloped fluffy cloud-wool hood framing the entire head + cute wavy wool bangs on the forehead!
+        wool_hood_pts = [
+            # Scalloped wavy bangs right across the forehead (3 cute puffs!)
+            (0.0, -0.265, 1.245, 0.125),
+            (-0.145, -0.235, 1.225, 0.118),
+            (0.145, -0.235, 1.225, 0.118),
+            # Big fluffy top cloud crown
+            (0.0, -0.08, 1.38, 0.195),
+            (-0.18, -0.05, 1.34, 0.175),
+            (0.18, -0.05, 1.34, 0.175),
+            # Fluffy side cheek wool framing the face oval
+            (-0.315, -0.05, 1.15, 0.155),
+            (0.315, -0.05, 1.15, 0.155),
+            (-0.335, -0.04, 0.98, 0.155),
+            (0.335, -0.04, 0.98, 0.155),
+            (-0.265, -0.08, 0.84, 0.145),
+            (0.265, -0.08, 0.84, 0.145),
+            # Full fluffy wool back of head
+            (0.0, 0.18, 1.24, 0.245),
+            (-0.18, 0.18, 1.06, 0.215),
+            (0.18, 0.18, 1.06, 0.215),
+            (0.0, 0.16, 0.90, 0.210),
         ]
-        for ci, (cx, cy, cz, cr) in enumerate(crown_pts):
-            parts.append(add_sphere(f"sheep_crown_{ci}", cr, (cx, cy, cz), mat=wool, segs=18, rings=12))
+        for ci, (cx, cy, cz, cr) in enumerate(wool_hood_pts):
+            parts.append(add_sphere(f"sheep_hood_{ci}", cr, (cx, cy, cz), mat=wool, segs=18, rings=12))
 
-        # Cute droopy side ears + tiny golden baby horns
+        # Iconic GOLDEN-BUTTERSCOTCH CURLED SPIRAL RAM HORNS (sculpted multi-segment tapered spiral curl!)
         for sgn in (-1, 1):
+            n_seg = 18
+            for hi in range(n_seg):
+                u = hi / (n_seg - 1)
+                ang = math.radians(118 - u * 330)
+                rad_sp = 0.150 * (1.0 - 0.58 * u)
+                hx = sgn * (0.325 + math.cos(ang) * rad_sp)
+                hz = 1.265 + math.sin(ang) * rad_sp
+                hy = -0.115 - u * 0.095
+                tube_r = 0.074 * (1.0 - 0.60 * u)
+                seg = add_sphere(f"sheep_horn_{sgn}_{hi}", tube_r, (hx, hy, hz), scale=(1.0, 0.84, 1.0), mat=horn_m, segs=14, rings=10)
+                parts.append(seg)
+
+            # Cute horizontal white sheep ears with soft pastel-pink inner ear tucked RIGHT UNDER the spiral horns!
             ear = add_sphere(
                 f"sheep_ear_{sgn}", 0.135,
-                (sgn * 0.36, -0.02, 1.06),
-                scale=(1.15, 0.50, 0.56),
-                rot=(0, sgn * math.radians(-24), sgn * math.radians(-12)),
-                mat=face_m, segs=18, rings=12
+                (sgn * 0.435, -0.055, 1.075),
+                scale=(1.22, 0.48, 0.54),
+                rot=(0, sgn * math.radians(-10), sgn * math.radians(-10)),
+                mat=wool, segs=18, rings=12
             )
             ear_in = add_sphere(
-                f"sheep_ear_in_{sgn}", 0.085,
-                (sgn * 0.36, -0.06, 1.05),
-                scale=(1.05, 0.35, 0.45),
-                rot=(0, sgn * math.radians(-24), sgn * math.radians(-12)),
-                mat=pink, segs=14, rings=10
+                f"sheep_ear_in_{sgn}", 0.092,
+                (sgn * 0.435, -0.095, 1.072),
+                scale=(1.12, 0.34, 0.42),
+                rot=(0, sgn * math.radians(-10), sgn * math.radians(-10)),
+                mat=ear_pink, segs=16, rings=10
             )
-            horn = add_torus(
-                f"sheep_horn_{sgn}", 0.095, 0.042,
-                (sgn * 0.24, -0.06, 1.34),
-                scale=(0.95, 0.72, 1.0),
-                rot=(math.radians(78), sgn * math.radians(22), sgn * math.radians(28)),
-                mat=horn_m
-            )
-            parts += [ear, ear_in, horn]
+            parts += [ear, ear_in]
 
-        # Cute pink nose & bright gentle eyes
-        nose = add_sphere("sheep_nose", 0.038, (0, -0.355, 0.97), scale=(1.25, 0.65, 0.80), mat=pink)
-        parts.append(nose)
-        parts += add_cute_eyes("sheep", -0.33, 1.045, x_off=0.132, eye_r=0.056, dark_mat=dark, white_mat=white, cheek_mat=cheek, cheek_z_off=-0.08, cheek_x_off=0.22)
-        # Fluffy cotton-ball tail
-        parts.append(add_sphere("sheep_tail", 0.115, (0, 0.30, 0.36), mat=wool, segs=16, rings=12))
+        # Sweet picture-book face: warm dark-chocolate glossy eyes + rosy round cheeks + tiny nose & "ω" smile!
+        for side, sgn in (("L", -1), ("R", 1)):
+            eye = add_sphere(f"sheep_eye_{side}", 0.052, (sgn * 0.145, -0.348, 1.025), scale=(0.98, 0.62, 1.06), mat=hoof_m, segs=20, rings=14)
+            hl = add_sphere(f"sheep_hl_{side}", 0.017, (sgn * 0.145 - 0.015, -0.376, 1.044), scale=(0.95, 0.42, 0.95), mat=white, segs=12, rings=8)
+            ch = add_sphere(f"sheep_cheek_{side}", 0.058, (sgn * 0.228, -0.305, 0.952), scale=(1.12, 0.34, 0.84), mat=cheek_m, segs=16, rings=10)
+            parts += [eye, hl, ch]
+
+        nose = add_sphere("sheep_nose", 0.028, (0, -0.368, 0.985), scale=(1.22, 0.55, 0.80), mat=hoof_m, segs=16, rings=10)
+        nose_stem = add_cylinder("sheep_nose_stem", 0.009, 0.036, (0, -0.366, 0.964), mat=hoof_m, verts=12)
+        parts += [nose, nose_stem]
+        for sgn in (-1, 1):
+            for si in range(11):
+                u = si / 10.0
+                mx = sgn * (u * 0.064)
+                mz = 0.948 - math.sin(u * math.pi) * 0.014 + (u * u) * 0.012
+                my = -0.366 + (mx * mx) * 1.15
+                parts.append(add_sphere(f"sheep_mouth_{sgn}_{si}", 0.0115, (mx, my, mz), scale=(1.0, 0.55, 1.0), mat=hoof_m, segs=10, rings=6))
+
+        # Cute fluffy cotton-puff tail on the back-right!
+        parts.append(add_sphere("sheep_tail", 0.125, (0.04, 0.31, 0.40), mat=wool, segs=16, rings=12))
 
     elif char_id == "monkey":
         # Ukki — Cheeky Chestnut Monkey Ludo Pin!
@@ -1557,9 +1597,13 @@ def main():
         "panda_brown": make_mat("PandaBrown", "#4E4A36", roughness=0.48, coat=0.06),
         "panda_eye_dark": make_mat("PandaEyeDark", "#211E14", roughness=0.34, coat=0.16),
         "panda_cheek": make_mat("PandaCheek", "#FFCBC4", roughness=0.52, coat=0.05),
-        "sheep_wool": make_mat("SheepWool", "#FCF8F0", roughness=0.52, coat=0.06),
-        "sheep_face": make_mat("SheepFace", "#F7DFC4", roughness=0.42, coat=0.12),
-        "sheep_horn": make_mat("SheepHorn", "#E2C088", roughness=0.36, coat=0.20),
+        "sheep_wool": make_mat("SheepWool", "#FFFDF7", roughness=0.52, coat=0.05),
+        "sheep_face": make_mat("SheepFace", "#FFF8EC", roughness=0.44, coat=0.10),
+        "sheep_horn": make_mat("SheepHorn", "#F6C574", roughness=0.34, coat=0.18),
+        "sheep_horn_dark": make_mat("SheepHornDark", "#7A4F2B", roughness=0.42, coat=0.10),
+        "sheep_hoof": make_mat("SheepHoof", "#4B3022", roughness=0.38, coat=0.14),
+        "sheep_ear_pink": make_mat("SheepEarPink", "#FFBCC5", roughness=0.46, coat=0.08),
+        "sheep_cheek": make_mat("SheepCheek", "#FFABB8", roughness=0.50, coat=0.06),
         "sky_ribbon": make_mat("SkyRibbon", "#6BB8F2", roughness=0.34, coat=0.22),
         "monkey_fur": make_mat("MonkeyFur", "#9E5E35", roughness=0.45, coat=0.10),
         "monkey_face": make_mat("MonkeyFace", "#FADDC0", roughness=0.40, coat=0.12),
@@ -1582,6 +1626,106 @@ def main():
         "shima_beak": make_mat("ShimaBeak", "#1E1B1A", roughness=0.18, coat=0.50),
         "shima_cheek": make_mat("ShimaCheek", "#FFC2CE", roughness=0.50, coat=0.06),
     }
+
+    if os.environ.get("ONLY_SHEEP") == "1":
+        sheep_obj = build_character("sheep", mats)
+        export_glb(sheep_obj, os.path.join(MODELS_DIR, "sheep.glb"))
+        print(f"Exported sheep.glb ({len(sheep_obj.data.polygons)} polys)")
+        scene = bpy.context.scene
+        scene.render.engine = "CYCLES"
+        scene.cycles.device = "CPU"
+        scene.cycles.samples = 18
+        scene.cycles.use_denoising = True
+        scene.render.resolution_x = 460
+        scene.render.resolution_y = 460
+        scene.render.filepath = os.path.join(BLENDER_DIR, "sheep_preview.png")
+        world = bpy.data.worlds.new("SheepWorld")
+        scene.world = world
+        world.use_nodes = True
+        bg = next(n for n in world.node_tree.nodes if n.type == "BACKGROUND")
+        bg.inputs["Color"].default_value = hex_to_rgba("#F4ECE0")
+        bg.inputs["Strength"].default_value = 0.95
+        bpy.ops.object.light_add(type="AREA", location=(-2.0, -3.6, 3.6))
+        key = bpy.context.active_object
+        key.data.energy = 340
+        key.data.size = 3.0
+        key.rotation_euler = (math.radians(52), 0, math.radians(-26))
+        sheep_obj.rotation_euler = (0, 0, math.radians(-8))
+        bpy.ops.object.camera_add(location=(0.0, -2.95, 1.15))
+        cam = bpy.context.active_object
+        cam.data.lens = 46
+        cam.rotation_euler = (Vector((0, 0, 0.88)) - cam.location).to_track_quat("-Z", "Y").to_euler()
+        scene.camera = cam
+        bpy.ops.render.render(write_still=True)
+        print("Rendered sheep_preview.png")
+        return
+
+    if os.environ.get("ONLY_CAT_SHEEP") == "1":
+        cat_obj = build_character("cat", mats)
+        export_glb(cat_obj, os.path.join(MODELS_DIR, "cat.glb"))
+        print(f"Exported cat.glb ({len(cat_obj.data.polygons)} polys)")
+        sheep_obj = build_character("sheep", mats)
+        export_glb(sheep_obj, os.path.join(MODELS_DIR, "sheep.glb"))
+        print(f"Exported sheep.glb ({len(sheep_obj.data.polygons)} polys)")
+        die_obj = build_wooden_die(mats)
+
+        scene = bpy.context.scene
+        scene.render.engine = "CYCLES"
+        scene.cycles.device = "CPU"
+        scene.cycles.samples = 20
+        scene.cycles.use_denoising = True
+        scene.render.resolution_x = 760
+        scene.render.resolution_y = 440
+        scene.render.filepath = os.path.join(BLENDER_DIR, "cat_sheep_preview.png")
+        world = bpy.data.worlds.new("CatSheepWorld")
+        scene.world = world
+        world.use_nodes = True
+        bg = next(n for n in world.node_tree.nodes if n.type == "BACKGROUND")
+        bg.inputs["Color"].default_value = hex_to_rgba("#F4ECE0")
+        bg.inputs["Strength"].default_value = 0.95
+        bpy.ops.object.light_add(type="AREA", location=(-2.0, -3.8, 3.8))
+        key = bpy.context.active_object
+        key.data.energy = 360
+        key.data.size = 3.2
+        key.rotation_euler = (math.radians(52), 0, math.radians(-26))
+        cat_obj.location = (-0.68, 0, 0)
+        cat_obj.rotation_euler = (0, 0, math.radians(10))
+        sheep_obj.location = (0.68, 0, 0)
+        sheep_obj.rotation_euler = (0, 0, math.radians(-10))
+        die_obj.hide_render = True
+        bpy.ops.object.camera_add(location=(0.0, -3.45, 1.18))
+        cam = bpy.context.active_object
+        cam.data.lens = 46
+        cam.rotation_euler = (Vector((0, 0, 0.92)) - cam.location).to_track_quat("-Z", "Y").to_euler()
+        scene.camera = cam
+        bpy.ops.render.render(write_still=True)
+        print("Rendered cat_sheep_preview.png")
+
+        # Refresh PWA icons with Matarou's restored half-folded ears!
+        icons_dir = os.path.join(PROJECT_DIR, "public", "icons")
+        os.makedirs(icons_dir, exist_ok=True)
+        sheep_obj.hide_render = True
+        die_obj.hide_render = False
+        cat_obj.location = (-0.28, 0.0, 0.0)
+        cat_obj.rotation_euler = (0, 0, math.radians(16))
+        die_obj.location = (0.56, -0.18, 0.42)
+        die_obj.scale = (0.78, 0.78, 0.78)
+        die_obj.rotation_euler = (math.radians(16), math.radians(-14), math.radians(-28))
+        for fname, res, cam_dist in (
+            ("icon-512.png", 512, 3.35),
+            ("icon-192.png", 192, 3.35),
+            ("apple-touch-icon.png", 180, 3.35),
+            ("icon-maskable-512.png", 512, 4.15),
+        ):
+            scene.render.resolution_x = res
+            scene.render.resolution_y = res
+            cam.location = (0.08, -cam_dist, 1.48)
+            cam.data.lens = 46
+            cam.rotation_euler = (Vector((0.08, 0.0, 0.76)) - cam.location).to_track_quat("-Z", "Y").to_euler()
+            scene.render.filepath = os.path.join(icons_dir, fname)
+            bpy.ops.render.render(write_still=True)
+            print(f"Updated PWA icon {fname} ({res}x{res})")
+        return
 
     if os.environ.get("ONLY_SHIMAENAGA") == "1":
         sh_obj = build_character("shimaenaga", mats)

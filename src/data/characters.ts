@@ -68,7 +68,7 @@ export const CHARACTERS: CharacterDef[] = [
     name: 'またろう',
     species: 'スコティッシュフォールド',
     emoji: '🐱',
-    modelUrl: './models/cat.glb?v=6',
+    modelUrl: './models/cat.glb?v=7',
     accentHex: '#7A6A58',
     softHex: '#F5EFE6',
     lines: {
@@ -187,7 +187,7 @@ export const CHARACTERS: CharacterDef[] = [
     name: 'メエてる',
     species: 'ひつじ',
     emoji: '🐑',
-    modelUrl: './models/sheep.glb',
+    modelUrl: './models/sheep.glb?v=2',
     accentHex: '#6BB8F2',
     softHex: '#EDF8FD',
     lines: {

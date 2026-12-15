@@ -1,7 +1,7 @@
 import type { CharacterId, TeamColorDef } from '../data/characters';
 
 export type BoardType = 'octagon' | 'classic_box' | 'square_classic';
-export type PlayerType = 'human' | 'cpu' | 'none';
+export type PlayerType = 'human' | 'cpu' | 'smart_cpu' | 'none';
 /** Which edge of the screen/tablet the player is sitting at: 0=Bottom, 90=Left, 180=Top, 270=Right */
 export type SeatOrientation = 0 | 90 | 180 | 270;
 
@@ -826,6 +826,291 @@ export function chooseCpuMove(
     }
 
     score += Math.random() * 6;
+
+    if (score > bestScore) {
+      bestScore = score;
+      best = m;
+    }
+  }
+
+  return best;
+}
+
+/** Precomputed exact probability distributions for sums of 1..4 six-sided dice */
+const DICE_SUM_DIST: Record<number, Map<number, number>> = (() => {
+  const out: Record<number, Map<number, number>> = {};
+  let curr = new Map<number, number>([[0, 1]]);
+  for (let d = 1; d <= 4; d++) {
+    const next = new Map<number, number>();
+    for (const [sum, prob] of curr.entries()) {
+      for (let face = 1; face <= 6; face++) {
+        next.set(sum + face, (next.get(sum + face) ?? 0) + prob / 6);
+      }
+    }
+    out[d] = next;
+    curr = next;
+  }
+  return out;
+})();
+
+function getDiceRangeHitProb(diceCount: number, dist: number, groupSpan = 1): number {
+  const d = Math.max(1, Math.min(4, Math.floor(diceCount)));
+  const distMap = DICE_SUM_DIST[d];
+  if (!distMap) return 0;
+  let prob = 0;
+  // In Group Move Mode, a group of size `groupSpan` lands members at steps S, S-1, ..., S-(groupSpan-1)
+  // so an enemy at forward distance `dist` is hit if S ∈ [dist, dist + groupSpan - 1]
+  for (let k = 0; k < groupSpan; k++) {
+    prob += distMap.get(dist + k) ?? 0;
+  }
+  return Math.min(1, prob);
+}
+
+/**
+ * Smart CPU ("かしこいCPU"): simulates every legal move onto the full board state and evaluates
+ * expected turns to finish all 4 pins — factoring exact multi-dice & group capture probabilities,
+ * group-wipe risk vs. extra-dice velocity, safe goal-zone escape, enemy group hunting, and 4-pin tempo.
+ */
+export function chooseSmartCpuMove(
+  boardType: BoardType,
+  tokens: TokenState[],
+  moves: MoveOption[],
+  rules: OptionalRules = DEFAULT_OPTIONAL_RULES,
+  context: {
+    baseDiceCount?: number;
+    turnCount?: number;
+    accelTurnThreshold?: number;
+    hasExtraRoll?: boolean;
+  } = {}
+): MoveOption {
+  if (moves.length === 1) return moves[0];
+  const spec = BOARD_SPECS[boardType];
+  const mySeat = moves[0].seatIndex;
+  const baseDiceCount = context.baseDiceCount ?? 1;
+  const turnCount = context.turnCount ?? 0;
+  const accelTurnThreshold = context.accelTurnThreshold ?? 0;
+  const hasExtraRoll = Boolean(context.hasExtraRoll);
+
+  // Helper: estimate how many dice a given seat will roll on its next turn
+  const estimateSeatDice = (toks: TokenState[], seat: number) =>
+    computeTurnDiceCount({
+      baseDiceCount,
+      turnCount: turnCount + 1,
+      accelTurnThreshold,
+      optionalRules: rules,
+      boardType,
+      tokens: toks,
+      seatIndex: seat,
+    }).count;
+
+  // Helper: exact probability that ANY enemy hits global track square `targetGlobal` on their next turn
+  const computeSquareThreat = (toks: TokenState[], targetGlobal: number): number => {
+    let surviveProb = 1.0;
+
+    // Group enemy tokens by seat so we know each seat's dice count and active groups
+    const enemySeats = new Set<number>();
+    for (const t of toks) {
+      if (t.seatIndex !== mySeat && !t.finished) enemySeats.add(t.seatIndex);
+    }
+
+    for (const eSeat of enemySeats) {
+      const eDice = estimateSeatDice(toks, eSeat);
+      const seatToks = toks.filter((t) => t.seatIndex === eSeat && !t.finished);
+
+      // 1. Threat from enemy waiting pins deploying onto enemy Start square (5 or 6 on any die!)
+      const hasWaiting = seatToks.some((t) => t.progress === -1);
+      if (hasWaiting && targetGlobal === spec.seatStartOffset[eSeat]) {
+        const pDeploy = 1 - Math.pow(4 / 6, eDice);
+        surviveProb *= 1 - pDeploy * 0.85;
+      }
+
+      // 2. Threat from enemy pins already on the main track (deduplicating grouped members by lead pin!)
+      const handledGroupIds = new Set<string>();
+      for (const et of seatToks) {
+        if (et.progress < 0 || et.progress > spec.lastTrackProgress) continue;
+
+        let span = 1;
+        let leadProg = et.progress;
+        if (rules.groupMoveMode && et.groupId) {
+          if (handledGroupIds.has(et.groupId)) continue;
+          handledGroupIds.add(et.groupId);
+          const gMembers = seatToks.filter((m) => m.groupId === et.groupId);
+          span = gMembers.length;
+          leadProg = Math.max(...gMembers.map((m) => m.progress));
+        }
+
+        const eg = toGlobalTrackIndex(boardType, eSeat, leadProg);
+        if (eg === null) continue;
+        const fwdDist = (targetGlobal - eg + spec.mainTrackLen) % spec.mainTrackLen;
+        if (fwdDist === 0) continue;
+
+        // Enemy can only hit `targetGlobal` if they don't turn into their own home stretch BEFORE reaching it!
+        if (leadProg + fwdDist <= spec.lastTrackProgress) {
+          const pHit = getDiceRangeHitProb(eDice, fwdDist, span);
+          if (pHit > 0) {
+            surviveProb *= 1 - pHit;
+          }
+        }
+      }
+    }
+
+    return 1 - surviveProb;
+  };
+
+  let best = moves[0];
+  let bestScore = -Infinity;
+
+  for (const m of moves) {
+    // 1. Simulate the EXACT post-move board state for this candidate move
+    const memberMoveMap = new Map((m.groupMemberMoves ?? []).map((mm) => [mm.tokenId, mm]));
+    const capturedSet = new Set(m.capturedTokenIds);
+    const rawNext: TokenState[] = tokens.map((t) => {
+      const gm = memberMoveMap.get(t.id);
+      if (gm) {
+        return { ...t, progress: gm.toProgress, finished: gm.isGoal, groupId: gm.isGoal ? undefined : t.groupId };
+      }
+      if (t.id === m.tokenId) {
+        return { ...t, progress: m.toProgress, finished: m.isGoal, groupId: m.isGoal ? undefined : t.groupId };
+      }
+      if (capturedSet.has(t.id)) {
+        return { ...t, progress: -1, finished: false, groupId: undefined };
+      }
+      return t;
+    });
+    const simTokens = reconcileGroups(boardType, rawNext, rules.groupMoveMode);
+
+    const myTokens = simTokens.filter((t) => t.seatIndex === mySeat);
+    const finishedCount = myTokens.filter((t) => t.finished).length;
+
+    // Instant victory -> ALWAYS take it immediately!
+    if (finishedCount === 4) {
+      return m;
+    }
+
+    let score = 0;
+
+    // 2. Core race objective: minimize total remaining pips to get ALL 4 pins into Goal!
+    let totalRemainingDist = 0;
+    let activeOnBoard = 0;
+    let waitingCount = 0;
+    for (const t of myTokens) {
+      if (t.finished) continue;
+      if (t.progress === -1) {
+        waitingCount += 1;
+        // Waiting pins must first roll 5/6 to enter, then traverse the full track
+        totalRemainingDist += spec.goalZoneMin + 8.5;
+      } else {
+        activeOnBoard += 1;
+        totalRemainingDist += Math.max(0, spec.goalZoneMin - t.progress);
+      }
+    }
+    score -= totalRemainingDist * 5.4;
+    score += finishedCount * 310;
+
+    // Entering the completely safe goal zone / scoring a goal locks in irreversible race progress!
+    if (m.isGoal) score += 165;
+    if (m.fromProgress <= spec.lastTrackProgress && m.toProgress > spec.lastTrackProgress) {
+      score += 130;
+    }
+
+    // 3. Deployment tempo: keep pins flowing onto the board so we never stall with pins stranded in base
+    if (m.isDeploy) {
+      const prevActive = tokens.filter((t) => t.seatIndex === mySeat && !t.finished && t.progress >= 0).length;
+      score += prevActive === 0 ? 155 : prevActive === 1 ? 115 : prevActive === 2 ? 82 : 58;
+    }
+    // Slight bonus for clearing our own Start square when we still have pins waiting to deploy
+    if (m.fromProgress === 0 && !m.isDeploy && waitingCount > 0) {
+      score += rules.noStackOwnPins ? 46 : 22;
+    }
+
+    // 4. Exact Risk & Group Velocity Evaluation across ALL of our pins on the post-move board!
+    const myNextDice = estimateSeatDice(simTokens, mySeat);
+    // Multi-dice velocity multiplier is HUGE when we still have lots of track left to cover!
+    const paceFactor = Math.min(1.6, totalRemainingDist / (spec.mainTrackLen * 1.4));
+    if (myNextDice > baseDiceCount) {
+      score += (myNextDice - baseDiceCount) * (92 * paceFactor + 36);
+    }
+
+    const riskScale = hasExtraRoll ? 0.72 : 1.0;
+    const myHandledGroups = new Set<string>();
+
+    for (const t of myTokens) {
+      if (t.finished || t.progress < 0) continue;
+      if (t.progress > spec.lastTrackProgress) {
+        // Safe inside goal zone — immune to capture!
+        score += 32;
+        continue;
+      }
+
+      if (rules.groupMoveMode && t.groupId) {
+        if (myHandledGroups.has(t.groupId)) continue;
+        myHandledGroups.add(t.groupId);
+
+        const members = myTokens.filter((gm) => gm.groupId === t.groupId && !gm.finished);
+        // If ANY member of a group is captured, the ENTIRE group is wiped back to base!
+        let groupSurvive = 1.0;
+        let combinedLostValue = 0;
+        for (const gm of members) {
+          const gIdx = toGlobalTrackIndex(boardType, mySeat, gm.progress);
+          if (gIdx !== null) {
+            const pHit = computeSquareThreat(simTokens, gIdx);
+            groupSurvive *= 1 - pHit;
+          }
+          combinedLostValue += gm.progress + 9;
+        }
+        const groupHitProb = 1 - groupSurvive;
+        // Heavy risk weighting for exposed groups so Smart CPU actively protects & evacuates threatened trains!
+        const extraDiceLoss = (members.length - 1) * 16;
+        score -= groupHitProb * (combinedLostValue + extraDiceLoss) * 5.2 * riskScale;
+
+        // Bonus for keeping a safe living group alive on early/mid track
+        if (groupHitProb < 0.22) {
+          score += members.length * 24;
+        }
+      } else {
+        const gIdx = toGlobalTrackIndex(boardType, mySeat, t.progress);
+        if (gIdx !== null) {
+          const pHit = computeSquareThreat(simTokens, gIdx);
+          const lostValue = t.progress + 8.5;
+          score -= pHit * lostValue * 4.5 * riskScale;
+        }
+      }
+    }
+
+    // 5. Offensive Capture Value (especially hunting high-progress enemies & wiping enemy groups!)
+    if (m.capturedTokenIds.length > 0) {
+      let victimProgressSum = 0;
+      for (const cid of m.capturedTokenIds) {
+        const vt = tokens.find((t) => t.id === cid);
+        if (vt) victimProgressSum += Math.max(2, vt.progress + 10);
+      }
+      score += victimProgressSum * 3.8 + m.capturedTokenIds.length * 65;
+      if (m.capturedTokenIds.length >= 2) {
+        // Huge bonus for wiping an entire enemy group and stripping their multi-dice power!
+        score += 150 * (m.capturedTokenIds.length - 1);
+      }
+    }
+
+    // 6. Hunter Positioning: stalking high-progress enemies from behind (1..6 or next-dice range)
+    const movedGlobal = toGlobalTrackIndex(boardType, mySeat, m.toProgress);
+    if (movedGlobal !== null && m.toProgress <= spec.lastTrackProgress) {
+      for (const et of simTokens) {
+        if (et.seatIndex === mySeat || et.finished || et.progress < 0 || et.progress > spec.lastTrackProgress) {
+          continue;
+        }
+        const eg = toGlobalTrackIndex(boardType, et.seatIndex, et.progress);
+        if (eg === null) continue;
+        const huntDist = (eg - movedGlobal + spec.mainTrackLen) % spec.mainTrackLen;
+        if (huntDist >= 1 && huntDist <= myNextDice * 6 && m.toProgress + huntDist <= spec.lastTrackProgress) {
+          const pCatch = getDiceRangeHitProb(myNextDice, huntDist, 1);
+          const targetVal = et.progress + (et.groupId ? 18 : 6);
+          score += pCatch * targetVal * 1.15;
+        }
+      }
+    }
+
+    // Tiny tie-breaker jitter so identical moves feel organic
+    score += Math.random() * 0.4;
 
     if (score > bestScore) {
       bestScore = score;
