@@ -915,9 +915,7 @@ export default function App() {
         }
         return t;
       });
-      if (move.isGoal) {
-        nextTokens = promoteContiguousGoalTokens(boardTypeRef.current, nextTokens, move.seatIndex).tokens;
-      }
+      nextTokens = promoteContiguousGoalTokens(boardTypeRef.current, nextTokens, move.seatIndex).tokens;
       // Reconcile living groups (merges newly stacked pins, dissolves 1-pin remnants)
       nextTokens = reconcileGroups(
         boardTypeRef.current,

@@ -304,8 +304,15 @@ export function getNextGoalSlot(
   seatIndex: number
 ): number {
   const spec = BOARD_SPECS[boardType];
-  const finishedCount = tokens.filter((t) => t.seatIndex === seatIndex && t.finished).length;
-  return spec.goalZoneMax - finishedCount;
+  const occupiedFinished = new Set(
+    tokens
+      .filter((t) => t.seatIndex === seatIndex && t.finished)
+      .map((t) => t.progress)
+  );
+  for (let slot = spec.goalZoneMax; slot >= spec.goalZoneMin; slot--) {
+    if (!occupiedFinished.has(slot)) return slot;
+  }
+  return spec.goalZoneMin - 1;
 }
 
 export function promoteContiguousGoalTokens(
@@ -321,10 +328,12 @@ export function promoteContiguousGoalTokens(
     const nextSlot = getNextGoalSlot(boardType, updated, seatIndex);
     if (nextSlot < spec.goalZoneMin) break;
     const standing = updated.find(
-      (t) => t.seatIndex === seatIndex && !t.finished && t.progress === nextSlot
+      (t) => t.seatIndex === seatIndex && !t.finished && t.progress >= nextSlot
     );
     if (!standing) break;
+    standing.progress = nextSlot;
     standing.finished = true;
+    standing.groupId = undefined;
     promotedCount += 1;
   }
 
@@ -593,12 +602,26 @@ export function getLegalMoves(
       if (members.length >= 2) {
         const lead = members[0];
         const leadRawTarget = lead.progress + totalSteps;
-        const simTokens = tokens.map((t) => ({ ...t }));
+        let simTokens = tokens.map((t) => ({ ...t }));
         const memberMoves: GroupMemberMove[] = [];
         const allCaptured = new Set<string>();
 
         for (let idx = 0; idx < members.length; idx++) {
           const m = members[idx];
+          const simExisting = simTokens.find((t) => t.id === m.id);
+          if (simExisting?.finished) {
+            memberMoves.push({
+              tokenId: m.id,
+              seatIndex,
+              tokenIndex: m.tokenIndex,
+              fromProgress: m.progress,
+              toProgress: simExisting.progress,
+              pathProgresses: [],
+              isGoal: true,
+              capturedTokenIds: [],
+            });
+            continue;
+          }
           const desiredRaw = idx === 0 ? leadRawTarget : Math.max(m.progress, leadRawTarget - idx);
 
           if (desiredRaw <= m.progress) {
@@ -661,11 +684,16 @@ export function getLegalMoves(
             for (const cid of memCaptured) allCaptured.add(cid);
           }
 
-          // Update simulated token state for subsequent followers' goal slots
+          // Update simulated token state AND immediately promote any unfinished pin standing
+          // in an adjacent goal-zone slot so subsequent group followers never collide with it!
           const simSelf = simTokens.find((t) => t.id === m.id);
           if (simSelf) {
             simSelf.progress = targetProgress;
             simSelf.finished = isGoal;
+            if (isGoal) simSelf.groupId = undefined;
+          }
+          if (isGoal) {
+            simTokens = promoteContiguousGoalTokens(boardType, simTokens, seatIndex).tokens;
           }
 
           memberMoves.push({
@@ -977,7 +1005,10 @@ export function chooseSmartCpuMove(
       }
       return t;
     });
-    const simTokens = reconcileGroups(boardType, rawNext, rules.groupMoveMode);
+    const promotedNext = m.isGoal
+      ? promoteContiguousGoalTokens(boardType, rawNext, mySeat).tokens
+      : rawNext;
+    const simTokens = reconcileGroups(boardType, promotedNext, rules.groupMoveMode);
 
     const myTokens = simTokens.filter((t) => t.seatIndex === mySeat);
     const finishedCount = myTokens.filter((t) => t.finished).length;
