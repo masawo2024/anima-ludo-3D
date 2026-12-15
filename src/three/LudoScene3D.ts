@@ -106,6 +106,7 @@ interface TokenVisual {
   facingYaw: number;
   targetScale: number;
   isSelectable: boolean;
+  isInBase: boolean;
   isAnimating: boolean;
   isThrowingPose: boolean;
   // Reactive dice-dodge & dice-deflect animation state
@@ -1475,6 +1476,7 @@ export class LudoScene3D {
       teamRingMesh.rotation.x = Math.PI / 2;
       teamRingMesh.position.y = 0.042;
       teamRingMesh.renderOrder = 2;
+      teamRingMesh.visible = tok.progress !== -1;
 
       // Soft contact drop-shadow staying cleanly grounded on the wooden board
       const shadowMesh = new THREE.Mesh(new THREE.PlaneGeometry(0.95, 0.95), this.softShadowMat);
@@ -1513,6 +1515,7 @@ export class LudoScene3D {
         facingYaw,
         targetScale: 1,
         isSelectable: false,
+        isInBase: tok.progress === -1,
         isAnimating: false,
         isThrowingPose: false,
         dodgeTarget: new THREE.Vector3(),
@@ -1564,6 +1567,8 @@ export class LudoScene3D {
       list.forEach((tok, i) => {
         const tv = this.tokenVisuals.get(tok.id);
         if (!tv || tv.isAnimating) return;
+
+        tv.isInBase = tok.progress === -1;
 
         const [r, c] = getTokenBoardRC(this.boardType, tok.seatIndex, tok.tokenIndex, tok.progress);
         const [bx, bz] = this.rcToXZ(r, c);
@@ -3496,6 +3501,7 @@ export class LudoScene3D {
     const tv = this.tokenVisuals.get(tokenId);
     if (!tv || pathProgresses.length === 0) return;
     tv.isAnimating = true;
+    tv.isInBase = false;
     tv.ringMesh.visible = false;
 
     const captureSet = new Set(captureTargetIds);
@@ -3810,6 +3816,7 @@ export class LudoScene3D {
         const tv = this.tokenVisuals.get(tid);
         if (!tv) return Promise.resolve();
         tv.isAnimating = true;
+        tv.isInBase = true;
         this.knockedBackTokenIds.add(tid);
 
         const spec = getBoardSpec(this.boardType);
@@ -4817,7 +4824,9 @@ export class LudoScene3D {
       tv.shadowMesh.scale.setScalar(shScale);
 
       const showSoloTeamRing =
-        !this.groupedTokenIds.has(tv.tokenId) && !this.knockedBackTokenIds.has(tv.tokenId);
+        !tv.isInBase &&
+        !this.groupedTokenIds.has(tv.tokenId) &&
+        !this.knockedBackTokenIds.has(tv.tokenId);
       tv.teamRingMesh.visible = showSoloTeamRing;
       if (showSoloTeamRing) {
         tv.teamRingMesh.position.y = -heightAboveBoard + 0.042;
