@@ -99,6 +99,7 @@ interface TokenVisual {
   root: THREE.Group;
   model: THREE.Object3D;
   ringMesh: THREE.Mesh;
+  teamRingMesh: THREE.Mesh;
   shadowMesh: THREE.Mesh;
   basePos: THREE.Vector3;
   seatFacingDeg: SeatOrientation;
@@ -221,6 +222,7 @@ export class LudoScene3D {
     }[];
   }[] = [];
   private knockedBackTokenIds = new Set<string>();
+  private groupedTokenIds = new Set<string>();
 
   // Pre-cached shared geometries/materials so burst effects cause 0ms GC/shader stutter
   private softShadowMat: THREE.MeshBasicMaterial;
@@ -469,6 +471,7 @@ export class LudoScene3D {
     const colors = this.getTeamColors();
     for (const tv of this.tokenVisuals.values()) {
       const teamColor = new THREE.Color(colors[tv.seatIndex].hex);
+      (tv.teamRingMesh.material as THREE.MeshBasicMaterial).color.copy(teamColor);
       tv.model.traverse((obj) => {
         if ((obj as THREE.Mesh).isMesh) {
           const mesh = obj as THREE.Mesh;
@@ -1457,6 +1460,22 @@ export class LudoScene3D {
       ringMesh.position.y = 0.04;
       ringMesh.visible = false;
 
+      // Slim, crisp team-color circle rim around every non-grouped pin base so team ownership is immediately clear
+      // (deliberately thinner & without white halo so it is unmistakably distinct from bold grouped markers!)
+      const teamRingGeo = new THREE.TorusGeometry(0.41, 0.024, 8, 28);
+      const teamRingMat = new THREE.MeshBasicMaterial({
+        color: teamColor,
+        transparent: true,
+        opacity: 0.92,
+        polygonOffset: true,
+        polygonOffsetFactor: -3,
+        polygonOffsetUnits: -3,
+      });
+      const teamRingMesh = new THREE.Mesh(teamRingGeo, teamRingMat);
+      teamRingMesh.rotation.x = Math.PI / 2;
+      teamRingMesh.position.y = 0.042;
+      teamRingMesh.renderOrder = 2;
+
       // Soft contact drop-shadow staying cleanly grounded on the wooden board
       const shadowMesh = new THREE.Mesh(new THREE.PlaneGeometry(0.95, 0.95), this.softShadowMat);
       shadowMesh.rotation.x = -Math.PI / 2;
@@ -1472,6 +1491,7 @@ export class LudoScene3D {
 
       root.add(model);
       root.add(ringMesh);
+      root.add(teamRingMesh);
       root.add(shadowMesh);
       root.add(hitCyl);
       this.scene.add(root);
@@ -1486,6 +1506,7 @@ export class LudoScene3D {
         root,
         model,
         ringMesh,
+        teamRingMesh,
         shadowMesh,
         basePos: new THREE.Vector3(),
         seatFacingDeg,
@@ -1622,6 +1643,7 @@ export class LudoScene3D {
       }
     }
     this.liveGroupVisuals = [];
+    this.groupedTokenIds.clear();
 
     const byGroup = new Map<string, TokenState[]>();
     for (const tok of tokens) {
@@ -1743,6 +1765,7 @@ export class LudoScene3D {
 
       if (memberRings.length >= 2) {
         this.liveGroupVisuals.push({ tokenIds, memberRings, links });
+        for (const id of tokenIds) this.groupedTokenIds.add(id);
       }
     }
     this.groupLinksGroup.visible = true;
@@ -4787,11 +4810,19 @@ export class LudoScene3D {
         }
       }
 
-      // Keep drop-shadow pinned cleanly on the board surface beneath jumping/flying pins
+      // Keep drop-shadow & slim team-color base marker pinned cleanly on the board surface beneath pins
       const heightAboveBoard = Math.max(0, tv.root.position.y - BOARD_TOP_Y);
       tv.shadowMesh.position.y = -heightAboveBoard + 0.02;
       const shScale = Math.max(0.45, 1.0 - heightAboveBoard * 0.12) * tv.targetScale;
       tv.shadowMesh.scale.setScalar(shScale);
+
+      const showSoloTeamRing =
+        !this.groupedTokenIds.has(tv.tokenId) && !this.knockedBackTokenIds.has(tv.tokenId);
+      tv.teamRingMesh.visible = showSoloTeamRing;
+      if (showSoloTeamRing) {
+        tv.teamRingMesh.position.y = -heightAboveBoard + 0.042;
+        tv.teamRingMesh.scale.setScalar(tv.targetScale);
+      }
 
       // Gentle joyful flutter on rank flags held by finished team lead pins!
       if (tv.rankFlagPivot) {
