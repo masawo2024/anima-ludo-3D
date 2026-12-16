@@ -2151,10 +2151,10 @@ export class LudoScene3D {
     ctx.clearRect(0, 0, cw, ch);
 
     const themes: Record<number, { bgTop: string; bgBot: string; border: string; text: string; badge?: string }> = {
-      1: { bgTop: '#FFF3A8', bgBot: '#F59F00', border: '#A16207', text: '#5C3000', badge: '👑' },
-      2: { bgTop: '#FFFFFF', bgBot: '#CBD5E1', border: '#475569', text: '#1E293B' },
-      3: { bgTop: '#FFE4C4', bgBot: '#D97706', border: '#7C2D12', text: '#451A03' },
-      4: { bgTop: '#FFFDF8', bgBot: '#F3E5D0', border: teamHex, text: '#3E2A1B' },
+      1: { bgTop: '#FFFDF0', bgBot: '#FFE066', border: '#D97706', text: '#4A1F00', badge: '👑' },
+      2: { bgTop: '#FFFFFF', bgBot: '#E6F0FA', border: '#475569', text: '#0F172A' },
+      3: { bgTop: '#FFF8EC', bgBot: '#FFD29E', border: '#C25E1A', text: '#4A1D06' },
+      4: { bgTop: '#FFFFFF', bgBot: '#FFF5E4', border: teamHex, text: '#2E1A0D' },
     };
     const th = themes[rank] ?? themes[4];
 
@@ -2205,13 +2205,13 @@ export class LudoScene3D {
       ctx.fillText(th.badge, textCenterX, ch * 0.30);
     }
 
-    ctx.font = "900 102px 'M PLUS Rounded 1c', 'Hiragino Maru Gothic ProN', sans-serif";
+    ctx.font = "900 112px 'M PLUS Rounded 1c', 'Hiragino Maru Gothic ProN', sans-serif";
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.lineWidth = 10;
-    ctx.strokeStyle = '#FFFDF8';
+    ctx.lineWidth = 14;
+    ctx.strokeStyle = '#FFFFFF';
     ctx.lineJoin = 'round';
-    const numY = th.badge ? ch * 0.64 : ch * 0.52;
+    const numY = th.badge ? ch * 0.65 : ch * 0.53;
     ctx.strokeText(String(rank), textCenterX, numY);
     ctx.fillStyle = th.text;
     ctx.fillText(String(rank), textCenterX, numY);
@@ -2254,23 +2254,20 @@ export class LudoScene3D {
     const frontTex = this.drawTriangularPennantCanvas(rank, teamHex, true);
     const backTex = this.drawTriangularPennantCanvas(rank, teamHex, false);
 
-    const frontMat = new THREE.MeshStandardMaterial({
+    // Use bright unlit MeshBasicMaterial so vertical flags stay vivid & crisp from every tilt/lighting angle!
+    const frontMat = new THREE.MeshBasicMaterial({
       map: frontTex,
       transparent: true,
       alphaTest: 0.15,
-      roughness: 0.42,
-      metalness: 0.06,
     });
     const frontMesh = new THREE.Mesh(new THREE.PlaneGeometry(flagW, flagH), frontMat);
     frontMesh.position.set(flagW * 0.5, 0, 0.012);
     pivot.add(frontMesh);
 
-    const backMat = new THREE.MeshStandardMaterial({
+    const backMat = new THREE.MeshBasicMaterial({
       map: backTex,
       transparent: true,
       alphaTest: 0.15,
-      roughness: 0.42,
-      metalness: 0.06,
     });
     const backMesh = new THREE.Mesh(new THREE.PlaneGeometry(flagW, flagH), backMat);
     backMesh.rotation.y = Math.PI;
