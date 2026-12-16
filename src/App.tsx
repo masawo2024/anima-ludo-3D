@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  BookOpen,
   Bot,
   Brain,
   Camera,
@@ -47,6 +48,7 @@ import {
   reconcileGroups,
 } from './game/ludoRules';
 import { DiceSwipeThrowInput, LudoScene3D } from './three/LudoScene3D';
+import { TutorialModal } from './components/TutorialModal';
 
 type ScreenMode = 'lobby' | 'playing' | 'finished';
 type TurnPhase = 'waiting_roll' | 'rolling' | 'choosing_move' | 'animating';
@@ -241,6 +243,7 @@ export default function App() {
   const [boardRotationDeg, setBoardRotationDeg] = useState(0);
   const [showExitConfirm, setShowExitConfirm] = useState(false);
   const [exitFallbackHint, setExitFallbackHint] = useState(false);
+  const [showTutorial, setShowTutorial] = useState(false);
   const [starterPicker, setStarterPicker] = useState<{
     roundNum: number;
     resetSeriesStars: boolean;
@@ -1222,7 +1225,7 @@ export default function App() {
 
     if (moves.length === 0) {
       voiceEngine.playNoMoveSad(p.characterId);
-      sayLine(seat, `${sum}が出たけど、動かせるピンがないよ〜`);
+      sayLine(seat, `${sum}が出たけど、動かせるコマがないよ〜`);
       await sleep(Math.round(1450 / readScale));
       if (sid !== sessionIdRef.current) return;
       advanceTurn(false);
@@ -1277,7 +1280,7 @@ export default function App() {
     setLegalMoves(moves);
     setPhase('choosing_move');
     sc.setSelectableTokens(moves.flatMap((m) => m.groupTokenIds ?? [m.tokenId]));
-    sayLine(seat, '✨ 光るピンをタッチ！');
+    sayLine(seat, '✨ 光るコマをタッチ！');
   }, [advanceTurn, executeMove, sayLine, screen]);
 
   // Wire up holding & swiping the 3D wooden dice directly on the board to roll!
@@ -1896,7 +1899,20 @@ export default function App() {
                 )}
               </div>
 
-              <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+              <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 6 }}>
+                <button
+                  onClick={() => {
+                    voiceEngine.unlock();
+                    voiceEngine.playWoodTap(0, 0.45, 1.32);
+                    setShowTutorial(true);
+                  }}
+                  className="wood-btn"
+                  style={{ display: 'flex', alignItems: 'center', gap: 5, padding: '7px 12px', borderRadius: 12, fontSize: 12, fontWeight: 900 }}
+                  title="デフォルト設定でのルールをアニメーション付きでわかりやすくデモします"
+                >
+                  <BookOpen size={15} />
+                  チュートリアル
+                </button>
                 {installPromptEvent && (
                   <button
                     onClick={handleInstallApp}
@@ -2140,7 +2156,7 @@ export default function App() {
                                 style={{ padding: '4px 6.5px', borderRadius: 8, fontSize: 10.5, fontWeight: 800, whiteSpace: 'nowrap' }}
                                 title={
                                   t === 'smart_cpu'
-                                    ? '盤面のピン配置・危険確率・グループ戦術を分析して最短ゴールを狙う頭脳派CPU'
+                                    ? '盤面のコマ配置・危険確率・グループ戦術を分析して最短ゴールを狙う頭脳派CPU'
                                     : undefined
                                 }
                               >
@@ -2431,7 +2447,7 @@ export default function App() {
                     onClick={() => setAutoMoveSingle((v) => !v)}
                     className={`pill-btn ${autoMoveSingle ? 'active' : ''}`}
                     style={{ padding: '4px 9px', borderRadius: 9, fontSize: 11, fontWeight: 800 }}
-                    title="動かせるピンが1つだけのときに自動で移動します"
+                    title="動かせるコマが1つだけのときに自動で移動します"
                   >
                     1択自動: {autoMoveSingle ? 'ON' : 'OFF'}
                   </button>
@@ -2569,7 +2585,7 @@ export default function App() {
                 {/* Base Dice Count Selector (1..4 max!) */}
                 <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 5 }}>
                   <Dices size={14} color="#B96114" />
-                  <span>ダイス数:</span>
+                  <span>サイコロ数:</span>
                   {DICE_COUNT_OPTIONS.map((cnt) => (
                     <button
                       key={cnt}
@@ -2618,7 +2634,7 @@ export default function App() {
                 {/* Turn acceleration selector (+1 die up to max 4) */}
                 <div style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: 11, fontWeight: 800, color: '#63462C' }}>
                   <Flame size={14} color="#D96B16" />
-                  <span>ダイス加速(+1個):</span>
+                  <span>サイコロ加速(+1個):</span>
                   {[12, 20, 30, 0].map((th) => (
                     <button
                       key={th}
@@ -2660,9 +2676,9 @@ export default function App() {
                   }
                   className={`pill-btn ${optionalRules.noStackOwnPins ? 'active' : ''}`}
                   style={{ padding: '4px 10px', borderRadius: 9, fontSize: 11, fontWeight: 800 }}
-                  title="自分のピン同士が同じマスに重なる移動・出撃を禁止します"
+                  title="自分のコマ同士が同じマスに重なる移動・出撃を禁止します"
                 >
-                  🚫 1マスに複数ピン不可: {optionalRules.noStackOwnPins ? 'ON' : 'OFF'}
+                  🚫 1マスに複数コマ不可: {optionalRules.noStackOwnPins ? 'ON' : 'OFF'}
                 </button>
                 <button
                   onClick={() =>
@@ -2687,9 +2703,9 @@ export default function App() {
                   }
                   className={`pill-btn ${optionalRules.stackCountDice ? 'active' : ''}`}
                   style={{ padding: '4px 10px', borderRadius: 9, fontSize: 11, fontWeight: 800 }}
-                  title="同じマスに重なっている自分のピンの数（最大4個）だけダイスを同時に振れます"
+                  title="同じマスに重なっている自分のコマの数（最大4個）だけサイコロを同時に振れます"
                 >
-                  🎲 1マスのピン数だけダイス同時振り: {optionalRules.stackCountDice ? 'ON' : 'OFF'}
+                  🎲 1マスのコマ数だけサイコロ同時振り: {optionalRules.stackCountDice ? 'ON' : 'OFF'}
                 </button>
                 <button
                   onClick={() =>
@@ -2701,7 +2717,7 @@ export default function App() {
                   }
                   className={`pill-btn ${optionalRules.groupMoveMode ? 'active' : ''}`}
                   style={{ padding: '4px 10px', borderRadius: 9, fontSize: 11, fontWeight: 800 }}
-                  title="同じマスの複数ピンが先頭に続いて一列移動！グループのコマ数分ダイス同時振り＆敵に当たると全員待機へ！"
+                  title="同じマスの複数コマが先頭に続いて一列移動！グループのコマ数分サイコロ同時振り＆敵に当たると全員待機へ！"
                 >
                   🚃 グループ移動モード: {optionalRules.groupMoveMode ? 'ON' : 'OFF'}
                 </button>
@@ -3434,7 +3450,7 @@ export default function App() {
               className="kusudama-banner"
               style={{ borderColor: kusudamaEvent.teamHex }}
             >
-              <div className="kusudama-banner-top">🎊 祝・全ピンゴール！ 🎊</div>
+              <div className="kusudama-banner-top">🎊 祝・全コマゴール！ 🎊</div>
               <div className="kusudama-banner-name" style={{ color: kusudamaEvent.teamHex }}>
                 {portraits.right[kusudamaEvent.charId] && (
                   <img
@@ -3938,6 +3954,16 @@ export default function App() {
           </div>
         );
       })()}
+
+      {/* ================================================================= */}
+      {/* INTERACTIVE ANIMATED TUTORIAL DEMO MODAL                          */}
+      {/* ================================================================= */}
+      {showTutorial && (
+        <TutorialModal
+          portraits={portraits.right}
+          onClose={() => setShowTutorial(false)}
+        />
+      )}
 
       {/* ================================================================= */}
       {/* FIRST-PLAYER PICKER & WOODEN ROULETTE MODAL                       */}

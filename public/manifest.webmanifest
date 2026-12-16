@@ -1,7 +1,7 @@
 {
   "name": "あにまるどう(Animaludo)",
   "short_name": "あにまるどう",
-  "description": "かわいい3Dキャラピンと木製ボードで遊べるブラウザ3Dルドー（Ludo）",
+  "description": "かわいい3Dキャラコマと木製ボードで遊べるブラウザ3Dルドー（Ludo）",
   "lang": "ja",
   "start_url": "./",
   "scope": "./",
