@@ -331,8 +331,10 @@ export class LudoScene3D {
   private dieHoldPrevTargetZ = 0;
   private dieMagnetNeedsSpark: boolean[] = Array.from({ length: MAX_DICE }, () => false);
   private dieDragSamples: { x: number; y: number; wx: number; wz: number; t: number }[] = [];
-  private dieReadyRingMeshes: THREE.Mesh[] = [];
+  private dieReadyRingMeshes: THREE.Group[] = [];
   private dieReadyRingMat: THREE.MeshBasicMaterial;
+  private dieReadyWhiteMat: THREE.MeshBasicMaterial;
+  private dieReadyColorHex = '#D62828';
   private dieSwipeGuideGroup: THREE.Group;
   private dieSwipeArrowShaft: THREE.Mesh;
   private dieSwipeArrowHead: THREE.Mesh;
@@ -409,32 +411,56 @@ export class LudoScene3D {
     this.buildTabletop();
     this.scene.add(this.groupLinksGroup);
 
-    // Inviting warm pulsing ring shown directly under EACH visible waiting die when it's a human player's turn to swipe-roll
-    const dieReadyRingGeo = new THREE.RingGeometry(0.74, 1.04, 36);
+    // Inviting team-colored pulsing ring (with crisp white contrast inner rim) shown directly under EACH visible waiting die
+    const dieReadyRingGeo = new THREE.RingGeometry(0.68, 0.98, 36);
+    const dieReadyWhiteGeo = new THREE.RingGeometry(0.62, 0.69, 36);
     this.dieReadyRingMat = new THREE.MeshBasicMaterial({
-      color: '#FFB703',
+      color: this.dieReadyColorHex,
       transparent: true,
-      opacity: 0.72,
+      opacity: 0.85,
       side: THREE.DoubleSide,
       depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -5,
+      polygonOffsetUnits: -5,
+    });
+    this.dieReadyWhiteMat = new THREE.MeshBasicMaterial({
+      color: '#FFFDF8',
+      transparent: true,
+      opacity: 0.9,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -5,
+      polygonOffsetUnits: -5,
     });
     for (let i = 0; i < MAX_DICE; i++) {
-      const ring = new THREE.Mesh(dieReadyRingGeo, this.dieReadyRingMat);
-      ring.rotation.x = -Math.PI / 2;
-      ring.position.set(0, BOARD_TOP_Y + 0.045, 0);
-      ring.visible = false;
-      this.scene.add(ring);
-      this.dieReadyRingMeshes.push(ring);
+      const grp = new THREE.Group();
+      const outerRing = new THREE.Mesh(dieReadyRingGeo, this.dieReadyRingMat);
+      outerRing.rotation.x = -Math.PI / 2;
+      outerRing.renderOrder = 4;
+      const innerRim = new THREE.Mesh(dieReadyWhiteGeo, this.dieReadyWhiteMat);
+      innerRim.rotation.x = -Math.PI / 2;
+      innerRim.position.y = 0.002;
+      innerRim.renderOrder = 4;
+      grp.add(outerRing, innerRim);
+      grp.position.set(0, BOARD_TOP_Y + 0.052, 0);
+      grp.visible = false;
+      this.scene.add(grp);
+      this.dieReadyRingMeshes.push(grp);
     }
 
     // Live 3D swipe-direction & speed indicator shown while the player holds & drags the die
     this.dieSwipeGuideGroup = new THREE.Group();
     this.dieSwipeGuideMat = new THREE.MeshBasicMaterial({
-      color: '#FF922B',
+      color: this.dieReadyColorHex,
       transparent: true,
       opacity: 0.88,
       side: THREE.DoubleSide,
       depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -5,
+      polygonOffsetUnits: -5,
     });
     const holdRing = new THREE.Mesh(new THREE.RingGeometry(0.68, 0.94, 32), this.dieSwipeGuideMat);
     holdRing.rotation.x = -Math.PI / 2;
@@ -549,14 +575,45 @@ export class LudoScene3D {
     }
   }
 
-  public setDiceClickable(clickable: boolean) {
+  private syncDieReadyRingsNow(pulse = 1) {
+    const show = !this.lobbyOrbit && this.diceClickable && !this.isHoldingDie && !this.isDiceAnimating;
+    if (!show) {
+      this.hideAllDieReadyRings();
+      return;
+    }
+    const ringY = this.boardType === 'square_classic' ? BOARD_TOP_Y + 0.072 : BOARD_TOP_Y + 0.052;
+    for (let i = 0; i < this.dieReadyRingMeshes.length; i++) {
+      const ring = this.dieReadyRingMeshes[i];
+      const die = this.dieObjs[i];
+      if (die && die.visible) {
+        const scaleRatio = Math.max(0.72, die.scale.x / 1.08);
+        ring.visible = true;
+        ring.position.set(die.position.x, ringY, die.position.z);
+        ring.scale.setScalar(scaleRatio * 1.04 * pulse);
+      } else {
+        ring.visible = false;
+      }
+    }
+  }
+
+  public setDiceClickable(clickable: boolean, teamHex?: string) {
     this.diceClickable = clickable;
+    if (teamHex) {
+      this.dieReadyColorHex = teamHex;
+      this.dieReadyRingMat.color.set(teamHex);
+      if (!this.isHoldingDie) {
+        this.dieSwipeGuideMat.color.set(teamHex);
+      }
+    }
     if (!clickable) {
       this.isHoldingDie = false;
       this.dieDragPointerId = null;
       this.dieDragSamples = [];
       this.hideAllDieReadyRings();
       this.dieSwipeGuideGroup.visible = false;
+    } else {
+      this.markActiveMotion(650);
+      this.syncDieReadyRingsNow(1);
     }
   }
 
@@ -607,6 +664,7 @@ export class LudoScene3D {
         reserved.push({ x: die.position.x, z: die.position.z, minDist: DIE_DIE_MIN_DIST + 0.04 });
       }
     }
+    this.syncDieReadyRingsNow(1);
   }
 
   /** Camera distance multiplier so the 3D board fills portrait smartphones & tablets as large as possible without clipping edges! */
@@ -4354,7 +4412,7 @@ export class LudoScene3D {
         } else {
           this.dieSwipeArrowShaft.visible = false;
           this.dieSwipeArrowHead.visible = false;
-          this.dieSwipeGuideMat.color.set('#FFB703');
+          this.dieSwipeGuideMat.color.set(this.dieReadyColorHex);
         }
       }
       this.renderer.domElement.style.cursor = 'grabbing';
@@ -4506,7 +4564,7 @@ export class LudoScene3D {
       this.dieSwipeGuideGroup.position.set(wx, BOARD_TOP_Y + 0.06, wz);
       this.dieSwipeArrowShaft.visible = false;
       this.dieSwipeArrowHead.visible = false;
-      this.dieSwipeGuideMat.color.set('#FFB703');
+      this.dieSwipeGuideMat.color.set(this.dieReadyColorHex);
       this.renderer.domElement.style.cursor = 'grabbing';
       this.onDieGrab?.();
       return;
@@ -5178,21 +5236,13 @@ export class LudoScene3D {
       });
     }
 
-    // Inviting warm pulsing halo directly under EACH visible waiting die (never averaged in empty space between separated dice!)
+    // Inviting team-colored pulsing halo directly under EACH visible waiting die!
     if (!this.lobbyOrbit && this.diceClickable && !this.isHoldingDie && !this.isDiceAnimating) {
-      const pulse = 1 + Math.sin(this.elapsed * 5.2) * 0.12;
-      this.dieReadyRingMat.opacity = 0.45 + Math.sin(this.elapsed * 5.2) * 0.25;
-      for (let i = 0; i < this.dieReadyRingMeshes.length; i++) {
-        const ring = this.dieReadyRingMeshes[i];
-        const die = this.dieObjs[i];
-        if (die && die.visible) {
-          ring.visible = true;
-          ring.position.set(die.position.x, BOARD_TOP_Y + 0.045, die.position.z);
-          ring.scale.setScalar(1.04 * pulse);
-        } else {
-          ring.visible = false;
-        }
-      }
+      const pulse = 1 + Math.sin(this.elapsed * 5.2) * 0.10;
+      const wave = 0.58 + Math.sin(this.elapsed * 5.2) * 0.24;
+      this.dieReadyRingMat.opacity = wave;
+      this.dieReadyWhiteMat.opacity = Math.min(0.95, wave + 0.14);
+      this.syncDieReadyRingsNow(pulse);
     } else {
       this.hideAllDieReadyRings();
     }

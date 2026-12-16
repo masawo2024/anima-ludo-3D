@@ -564,12 +564,13 @@ export default function App() {
     }
   }, [players, boardType, colorShift, assetsLoaded, screen, hasActiveGame, activeGameBoardType]);
 
-  // Keep 3D dice clickability synced with human waiting_roll state
+  // Keep 3D dice clickability & player team-colored ready markers synced with human waiting_roll state
   useEffect(() => {
     const canClickDie =
       screen === 'playing' && phase === 'waiting_roll' && currentPlayer?.type === 'human';
-    sceneRef.current?.setDiceClickable(canClickDie);
-  }, [screen, phase, currentPlayer]);
+    const activeTeamHex = currentPlayer ? teamColors[currentPlayer.seatIndex]?.hex : undefined;
+    sceneRef.current?.setDiceClickable(canClickDie, activeTeamHex);
+  }, [screen, phase, currentPlayer, teamColors]);
 
   // Keep visible 3D dice count (1..4) synced before each roll (supports base dice, acceleration & stack-count bonus!)
   useEffect(() => {
