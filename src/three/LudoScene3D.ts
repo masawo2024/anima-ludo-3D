@@ -756,8 +756,8 @@ export class LudoScene3D {
     sun.shadow.camera.right = d;
     sun.shadow.camera.top = d;
     sun.shadow.camera.bottom = -d;
-    sun.shadow.bias = -0.0012;
-    sun.shadow.normalBias = 0.025;
+    sun.shadow.bias = -0.0024;
+    sun.shadow.normalBias = 0.045;
     this.scene.add(sun);
 
     const fill = new THREE.DirectionalLight('#FFF3E0', 0.82);
@@ -1049,8 +1049,8 @@ export class LudoScene3D {
 
     const boxBase = new THREE.Mesh(new THREE.BoxGeometry(outerSize, 0.62, outerSize), frameMat);
     boxBase.position.y = -0.04;
-    boxBase.castShadow = true;
-    boxBase.receiveShadow = true;
+    boxBase.castShadow = false;
+    boxBase.receiveShadow = false;
     boardGroup.add(boxBase);
 
     const railH = 0.44;
@@ -1149,10 +1149,11 @@ export class LudoScene3D {
     const walnutMat = new THREE.MeshStandardMaterial({ map: walnutTex, roughness: 0.48, metalness: 0.05 });
 
     const boardGroup = new THREE.Group();
-    const frameBase = new THREE.Mesh(new THREE.BoxGeometry(16.5, 0.56, 16.5), walnutMat);
-    frameBase.position.y = -0.02;
-    frameBase.castShadow = true;
-    frameBase.receiveShadow = true;
+    // Drop frameBase well below innerSlab & disable shadow casting/receiving so Android 16-bit depth/shadow buffers NEVER flicker!
+    const frameBase = new THREE.Mesh(new THREE.BoxGeometry(16.5, 0.50, 16.5), walnutMat);
+    frameBase.position.y = -0.06;
+    frameBase.castShadow = false;
+    frameBase.receiveShadow = false;
     boardGroup.add(frameBase);
 
     const railH = 0.24;
@@ -1166,8 +1167,8 @@ export class LudoScene3D {
     for (const [rx, rz, rw, rd] of railPositions) {
       const rail = new THREE.Mesh(new THREE.BoxGeometry(rw, railH, rd), walnutMat);
       rail.position.set(rx, 0.30, rz);
-      rail.castShadow = true;
-      rail.receiveShadow = true;
+      rail.castShadow = false;
+      rail.receiveShadow = false;
       boardGroup.add(rail);
     }
 
@@ -1181,28 +1182,56 @@ export class LudoScene3D {
     }
 
     const mapleTex = createWoodTexture('#F0DBB8', '#D8BC8F', { repeatX: 2, repeatY: 2, stainStrength: 0.18 });
-    const mapleMat = new THREE.MeshStandardMaterial({ map: mapleTex, roughness: 0.52, metalness: 0.02 });
-    const innerSlab = new THREE.Mesh(new THREE.BoxGeometry(15.24, 0.12, 15.24), mapleMat);
-    innerSlab.position.y = 0.22;
-    innerSlab.receiveShadow = true;
+    const mapleMat = new THREE.MeshStandardMaterial({
+      map: mapleTex,
+      roughness: 0.52,
+      metalness: 0.02,
+      polygonOffset: true,
+      polygonOffsetFactor: 2,
+      polygonOffsetUnits: 2,
+    });
+    const innerSlab = new THREE.Mesh(new THREE.BoxGeometry(15.24, 0.08, 15.24), mapleMat);
+    innerSlab.position.y = 0.21;
+    innerSlab.castShadow = false;
+    innerSlab.receiveShadow = false;
     boardGroup.add(innerSlab);
 
     const teamWoodMats = colors.map((tc) => {
       const tex = createWoodTexture(tc.woodStainHex, tc.deepHex, { stainStrength: 0.22 });
-      return new THREE.MeshStandardMaterial({ map: tex, roughness: 0.42, metalness: 0.03 });
+      return new THREE.MeshStandardMaterial({
+        map: tex,
+        roughness: 0.42,
+        metalness: 0.03,
+        polygonOffset: true,
+        polygonOffsetFactor: -1,
+        polygonOffsetUnits: -1,
+      });
     });
     const teamSoftWoodMats = colors.map((tc) => {
       const tex = createWoodTexture(tc.softHex, tc.woodStainHex, { stainStrength: 0.16 });
-      return new THREE.MeshStandardMaterial({ map: tex, roughness: 0.46, metalness: 0.02 });
+      return new THREE.MeshStandardMaterial({
+        map: tex,
+        roughness: 0.46,
+        metalness: 0.02,
+        polygonOffset: true,
+        polygonOffsetFactor: -3,
+        polygonOffsetUnits: -3,
+      });
     });
 
     const tileLightMat = new THREE.MeshStandardMaterial({
       map: createWoodTexture('#FAF0DC', '#DFC7A0', { stainStrength: 0.14 }),
       roughness: 0.48,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+      polygonOffsetUnits: -1,
     });
     const tileAltMat = new THREE.MeshStandardMaterial({
       map: createWoodTexture('#F3E3C4', '#D7BA8F', { stainStrength: 0.16 }),
       roughness: 0.48,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+      polygonOffsetUnits: -1,
     });
     const startArrows: Record<number, number> = { 0: 0, 13: Math.PI / 2, 26: Math.PI, 39: -Math.PI / 2 };
 
@@ -1215,10 +1244,14 @@ export class LudoScene3D {
         mat = new THREE.MeshStandardMaterial({
           map: createArrowWoodTexture(colors[seat].woodStainHex, startArrows[idx]),
           roughness: 0.42,
+          polygonOffset: true,
+          polygonOffsetFactor: -1,
+          polygonOffsetUnits: -1,
         });
       }
       const tile = new THREE.Mesh(tileGeo, mat);
       tile.position.set(x, BOARD_TOP_Y - 0.015, z);
+      tile.castShadow = false;
       tile.receiveShadow = true;
       boardGroup.add(tile);
     });
@@ -1230,15 +1263,16 @@ export class LudoScene3D {
         const [x, z] = this.rcToXZ(r, c, 'square_classic');
         const tile = new THREE.Mesh(tileGeo, teamWoodMats[seat]);
         tile.position.set(x, BOARD_TOP_Y - 0.015, z);
+        tile.castShadow = false;
         tile.receiveShadow = true;
         boardGroup.add(tile);
         if (idx >= 1) {
           const well = new THREE.Mesh(goalWellGeo, teamSoftWoodMats[seat]);
-          well.position.set(x, BOARD_TOP_Y + 0.014, z);
+          well.position.set(x, BOARD_TOP_Y + 0.026, z);
           boardGroup.add(well);
           const rim = new THREE.Mesh(goalRingGeo, idx === 4 ? brassMat : teamSoftWoodMats[seat]);
           rim.rotation.x = Math.PI / 2;
-          rim.position.set(x, BOARD_TOP_Y + 0.025, z);
+          rim.position.set(x, BOARD_TOP_Y + 0.036, z);
           boardGroup.add(rim);
         }
       });
@@ -1247,27 +1281,33 @@ export class LudoScene3D {
     const creamWoodMat = new THREE.MeshStandardMaterial({
       map: createWoodTexture('#FDF6E7', '#E6D4B5', { stainStrength: 0.14 }),
       roughness: 0.48,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+      polygonOffsetUnits: -2,
     });
     spec.homeFocusRC.forEach(([hr, hc], seat) => {
       const [hx, hz] = this.rcToXZ(hr, hc, 'square_classic');
-      const basePlate = new THREE.Mesh(new THREE.BoxGeometry(5.84, 0.07, 5.84), teamWoodMats[seat]);
-      basePlate.position.set(hx, BOARD_TOP_Y - 0.01, hz);
-      basePlate.receiveShadow = true;
+      // Generous 0.040 vertical separation between colored outer plate (top 0.295) and white innerYard (top 0.335)!
+      const basePlate = new THREE.Mesh(new THREE.BoxGeometry(5.84, 0.04, 5.84), teamWoodMats[seat]);
+      basePlate.position.set(hx, BOARD_TOP_Y - 0.025, hz);
+      basePlate.castShadow = false;
+      basePlate.receiveShadow = false;
       boardGroup.add(basePlate);
 
-      const innerYard = new THREE.Mesh(new THREE.BoxGeometry(4.3, 0.085, 4.3), creamWoodMat);
-      innerYard.position.set(hx, BOARD_TOP_Y - 0.005, hz);
+      const innerYard = new THREE.Mesh(new THREE.BoxGeometry(4.3, 0.06, 4.3), creamWoodMat);
+      innerYard.position.set(hx, BOARD_TOP_Y + 0.005, hz);
+      innerYard.castShadow = false;
       innerYard.receiveShadow = true;
       boardGroup.add(innerYard);
 
       for (const [sr, sc] of spec.homeBaseSpotsRC[seat]) {
         const [sx, sz] = this.rcToXZ(sr, sc, 'square_classic');
         const well = new THREE.Mesh(new THREE.CylinderGeometry(0.54, 0.56, 0.03, 28), teamSoftWoodMats[seat]);
-        well.position.set(sx, BOARD_TOP_Y + 0.03, sz);
+        well.position.set(sx, BOARD_TOP_Y + 0.048, sz);
         boardGroup.add(well);
         const rim = new THREE.Mesh(new THREE.TorusGeometry(0.54, 0.045, 10, 28), teamWoodMats[seat]);
         rim.rotation.x = Math.PI / 2;
-        rim.position.set(sx, BOARD_TOP_Y + 0.045, sz);
+        rim.position.set(sx, BOARD_TOP_Y + 0.058, sz);
         boardGroup.add(rim);
       }
     });
@@ -1279,6 +1319,10 @@ export class LudoScene3D {
         side: THREE.DoubleSide,
         transparent: true,
         opacity: 0.85,
+        depthWrite: false,
+        polygonOffset: true,
+        polygonOffsetFactor: -4,
+        polygonOffsetUnits: -4,
       });
       this.seatHighlightMesh = new THREE.Mesh(seatRingGeo, seatRingMat);
       this.seatHighlightMesh.rotation.x = -Math.PI / 2;
@@ -1315,10 +1359,17 @@ export class LudoScene3D {
     emblem.position.set(0, BOARD_TOP_Y + 0.04, 0);
     boardGroup.add(emblem);
     const starPlate = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.32, 0.32, 0.095, 6),
-      new THREE.MeshStandardMaterial({ color: '#FFF7D6', roughness: 0.32, metalness: 0.25 })
+      new THREE.CylinderGeometry(0.32, 0.32, 0.06, 6),
+      new THREE.MeshStandardMaterial({
+        color: '#FFF7D6',
+        roughness: 0.32,
+        metalness: 0.25,
+        polygonOffset: true,
+        polygonOffsetFactor: -3,
+        polygonOffsetUnits: -3,
+      })
     );
-    starPlate.position.set(0, BOARD_TOP_Y + 0.045, 0);
+    starPlate.position.set(0, BOARD_TOP_Y + 0.062, 0);
     boardGroup.add(starPlate);
 
     return boardGroup;
@@ -1559,7 +1610,8 @@ export class LudoScene3D {
     const spec = getBoardSpec(this.boardType);
     const [hr, hc] = spec.homeFocusRC[seatIndex];
     const [hx, hz] = this.rcToXZ(hr, hc);
-    this.seatHighlightMesh.position.set(hx, BOARD_TOP_Y + 0.03, hz);
+    const ringY = this.boardType === 'square_classic' ? BOARD_TOP_Y + 0.055 : BOARD_TOP_Y + 0.03;
+    this.seatHighlightMesh.position.set(hx, ringY, hz);
     (this.seatHighlightMesh.material as THREE.MeshBasicMaterial).color.set(this.getTeamColors()[seatIndex].softHex);
     this.seatHighlightMesh.visible = true;
   }
@@ -1738,7 +1790,11 @@ export class LudoScene3D {
         const [bx, bz] = this.rcToXZ(r, c);
         const [ox, oz] = offsets[i % offsets.length];
         const baseY =
-          this.boardType === 'round_wood' ? BOARD_TOP_Y - 0.125 : BOARD_TOP_Y + 0.045;
+          this.boardType === 'round_wood'
+            ? BOARD_TOP_Y - 0.125
+            : this.boardType === 'square_classic'
+            ? BOARD_TOP_Y + 0.062
+            : BOARD_TOP_Y + 0.045;
         const yOff = tok.progress === -1 ? baseY : BOARD_TOP_Y + 0.025;
         const finalScale = tok.finished ? 0.94 : sc;
 
@@ -2857,7 +2913,7 @@ export class LudoScene3D {
                 ev.fired = true;
                 callbacks?.onBounce?.(bIdx, ev.intensity);
                 if (ev.intensity >= 0.48) {
-                  this.spawnShockwave(new THREE.Vector3(st.currPos.x, BOARD_TOP_Y + 0.05, st.currPos.z), '#F2C97D');
+                  this.spawnShockwave(new THREE.Vector3(st.currPos.x, BOARD_TOP_Y + 0.08, st.currPos.z), '#F2C97D');
                 }
                 if (bIdx === 0 && ev.intensity >= 0.65) {
                   this.spawnBurst(new THREE.Vector3(st.currPos.x, BOARD_TOP_Y + 0.25, st.currPos.z), '#FFE066', 7);
@@ -3993,7 +4049,11 @@ export class LudoScene3D {
         const [hr, hc] = spec.homeBaseSpotsRC[tv.seatIndex][tv.tokenIndex];
         const [hx, hz] = this.rcToXZ(hr, hc);
         const homeY =
-          this.boardType === 'round_wood' ? BOARD_TOP_Y - 0.125 : BOARD_TOP_Y + 0.045;
+          this.boardType === 'round_wood'
+            ? BOARD_TOP_Y - 0.125
+            : this.boardType === 'square_classic'
+            ? BOARD_TOP_Y + 0.062
+            : BOARD_TOP_Y + 0.045;
         const homePos = new THREE.Vector3(hx, homeY, hz);
 
         // Spawn impact shockwave & colorful sparkles at collision point!
@@ -4096,10 +4156,15 @@ export class LudoScene3D {
       side: THREE.DoubleSide,
       transparent: true,
       opacity: 0.9,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -4,
+      polygonOffsetUnits: -4,
     });
     const mesh = new THREE.Mesh(geo, mat);
     mesh.rotation.x = -Math.PI / 2;
     mesh.position.copy(pos);
+    mesh.renderOrder = 3;
     this.scene.add(mesh);
 
     let t = 0;
