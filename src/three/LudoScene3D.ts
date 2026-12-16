@@ -266,37 +266,41 @@ export class LudoScene3D {
   private dieRimHops: {
     active: boolean;
     delay: number;
-    elapsed: number;
-    dur: number;
-    startX: number;
-    startZ: number;
+    launched: boolean;
+    launchVelY: number;
+    yOffset: number;
+    velY: number;
+    posX: number;
+    posZ: number;
     endX: number;
     endZ: number;
+    velX: number;
+    velZ: number;
     baseY: number;
-    peakH: number;
     baseQuat: THREE.Quaternion;
     tiltAxis: THREE.Vector3;
-    maxTilt: number;
-    yawJitter: number;
+    tiltAngle: number;
+    tiltVel: number;
     strength: number;
-    firstBounceClacked: boolean;
   }[] = Array.from({ length: MAX_DICE }, () => ({
     active: false,
     delay: 0,
-    elapsed: 0,
-    dur: 0.36,
-    startX: 0,
-    startZ: 0,
+    launched: false,
+    launchVelY: 0,
+    yOffset: 0,
+    velY: 0,
+    posX: 0,
+    posZ: 0,
     endX: 0,
     endZ: 0,
+    velX: 0,
+    velZ: 0,
     baseY: BOARD_TOP_Y + 0.58,
-    peakH: 0.9,
     baseQuat: new THREE.Quaternion(),
     tiltAxis: new THREE.Vector3(1, 0, 0),
-    maxTilt: 0.42,
-    yawJitter: 0,
+    tiltAngle: 0,
+    tiltVel: 0,
     strength: 0.7,
-    firstBounceClacked: false,
   }));
 
   // Tactile human die grab & swipe-velocity throw state
@@ -2590,13 +2594,18 @@ export class LudoScene3D {
     const qY = new THREE.Quaternion();
     const qDeflect = new THREE.Quaternion();
 
-    // Allow board rim-tap vibrations mid-roll to physically jolt, spin, and alter the rolling dice results!
+    // Allow board rim-tap vibrations mid-roll to physically jolt, spin, and alter rolling dice
+    // ONLY for dice currently in contact with (near) the vibrating board surface — never boosting airborne dice!
     let rimShakeCount = 0;
     this.onRollingDiceRimShake = (tapX: number, tapZ: number) => {
       if (rimShakeCount >= 5) return;
-      rimShakeCount += 1;
+      const DIE_BOARD_CONTACT_Y = BOARD_TOP_Y + 0.58 + 0.28;
+      let hitAny = false;
       for (const st of states) {
         if (st.elapsed < -0.15) continue;
+        // Real Newtonian contact rule: a table knock cannot accelerate a die that is currently flying in mid-air!
+        if (st.currPos.y > DIE_BOARD_CONTACT_Y || st.deflectVel.y > 0.8) continue;
+        hitAny = true;
         const dx = st.currPos.x - tapX;
         const dz = st.currPos.z - tapZ;
         const dist = Math.hypot(dx, dz);
@@ -2606,9 +2615,9 @@ export class LudoScene3D {
         const nz = dist > 0.05 ? dz * inv : Math.sin(st.dIdx * 1.9 + rimShakeCount);
 
         // Real physical bounce + sideways knock + extra spin from the table vibration!
-        st.deflectVel.y = Math.max(st.deflectVel.y, 4.2 + prox * 3.8 + Math.random() * 1.1);
-        st.deflectVel.x += nx * (2.4 + prox * 2.8) + (Math.random() - 0.5) * 1.2;
-        st.deflectVel.z += nz * (2.4 + prox * 2.8) + (Math.random() - 0.5) * 1.2;
+        st.deflectVel.y = 4.0 + prox * 3.4 + Math.random() * 0.9;
+        st.deflectVel.x += nx * (2.2 + prox * 2.5) + (Math.random() - 0.5) * 1.1;
+        st.deflectVel.z += nz * (2.2 + prox * 2.5) + (Math.random() - 0.5) * 1.1;
         st.deflectSpinAxis.set(-nz + (Math.random() - 0.5) * 0.4, 0.45, nx + (Math.random() - 0.5) * 0.4).normalize();
         st.deflectSpinTotal += Math.PI * 2 * (1.1 + prox * 1.15);
 
@@ -2630,6 +2639,7 @@ export class LudoScene3D {
         this.spawnBurst(new THREE.Vector3(st.currPos.x, st.currPos.y + 0.2, st.currPos.z), '#FFF2B2', 6);
         callbacks?.onBounce?.(0, 0.85 * prox);
       }
+      if (hitAny) rimShakeCount += 1;
     };
 
     return new Promise<number[]>((resolve) => {
@@ -4454,9 +4464,17 @@ export class LudoScene3D {
     this.boardShakeDur = 0.44;
     this.boardShakeTime = this.boardShakeDur;
 
-    // 3. Wave-propagated rattle-hop & cute wobble across every stationary 3D pin!
+    // 3. Wave-propagated rattle-hop & cute wobble across grounded stationary 3D pins!
+    //    Replace any un-fired stale impulse for the same pin so rapid taps never stack impulses,
+    //    and enforce true board-contact gating on delivery (airborne pins NEVER double-jump in mid-air!).
     for (const tv of this.tokenVisuals.values()) {
       if (tv.isAnimating || tv.isThrowingPose) continue;
+      // Remove any queued un-fired impulse for this pin before scheduling the fresh wave
+      for (let pi = this.pendingRimPinImpulses.length - 1; pi >= 0; pi--) {
+        if (this.pendingRimPinImpulses[pi].tv === tv) {
+          this.pendingRimPinImpulses.splice(pi, 1);
+        }
+      }
       const dx = tv.basePos.x - tapX;
       const dz = tv.basePos.z - tapZ;
       const dist = Math.hypot(dx, dz);
@@ -4483,17 +4501,23 @@ export class LudoScene3D {
       });
     }
 
-    // 4. Vibrate dice: if dice are currently rolling, the table shake physically jolts & alters their outcome!
+    // 4. Vibrate dice: if dice are currently rolling, the table shake physically jolts grounded dice & alters their outcome!
     if (this.isDiceAnimating && this.onRollingDiceRimShake) {
       this.onRollingDiceRimShake(tapX, tapZ);
     } else if (!this.isHoldingDie && !this.isDiceAnimating) {
+      const DIE_CONTACT_EPS = 0.045;
       this.dieObjs.forEach((die, idx) => {
         if (!die.visible || this.dieKickAnimating[idx]) return;
         const hop = this.dieRimHops[idx];
-        // Snap any in-progress hop cleanly to its base before re-hopping on rapid drumming!
+        // Real tabletop physics: a die currently flying in mid-air is NOT touching the board,
+        // so tapping the rim again MUST NOT re-launch or levitate it! Let gravity bring it back down first.
+        if (hop.active && (hop.yOffset > DIE_CONTACT_EPS || hop.velY > 0.6)) {
+          return;
+        }
         if (hop.active) {
           die.quaternion.copy(hop.baseQuat);
         }
+
         const dx = die.position.x - tapX;
         const dz = die.position.z - tapZ;
         const dist = Math.hypot(dx, dz);
@@ -4502,11 +4526,11 @@ export class LudoScene3D {
         const nx = dist > 0.05 ? dx * inv : 0;
         const nz = dist > 0.05 ? dz * inv : 1;
 
-        const scootDist = 0.14 + prox * 0.32;
+        const scootDist = 0.14 + prox * 0.30;
         let endX = THREE.MathUtils.clamp(die.position.x + nx * scootDist + (Math.random() - 0.5) * 0.10, -4.35, 4.35);
         let endZ = THREE.MathUtils.clamp(die.position.z + nz * scootDist + (Math.random() - 0.5) * 0.10, -4.35, 4.35);
 
-        // Keep resting die safely clear of stationary pins and the sibling die
+        // Keep resting die safely clear of stationary pins and sibling dice
         for (const tv of this.tokenVisuals.values()) {
           const pdx = endX - tv.basePos.x;
           const pdz = endZ - tv.basePos.z;
@@ -4534,23 +4558,28 @@ export class LudoScene3D {
         endX = THREE.MathUtils.clamp(endX, -4.35, 4.35);
         endZ = THREE.MathUtils.clamp(endZ, -4.35, 4.35);
 
-        const yawJitter = (Math.random() - 0.5) * 0.44 * prox;
+        const yawJitter = (Math.random() - 0.5) * 0.42 * prox;
         const yawQ = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), yawJitter);
         hop.baseQuat.copy(yawQ.multiply(die.quaternion.clone()));
         hop.tiltAxis.set(-nz + (Math.random() - 0.5) * 0.4, 0, nx + (Math.random() - 0.5) * 0.4).normalize();
-        hop.startX = die.position.x;
-        hop.startZ = die.position.z;
+        hop.posX = die.position.x;
+        hop.posZ = die.position.z;
         hop.endX = endX;
         hop.endZ = endZ;
         hop.baseY = BOARD_TOP_Y + 0.58;
-        hop.peakH = 0.62 + prox * 0.96 + Math.random() * 0.16;
-        hop.maxTilt = (0.30 + prox * 0.34) * (Math.random() > 0.5 ? 1 : -1);
-        hop.yawJitter = yawJitter;
+        // Calibrated for Newtonian gravity g=38.0 -> peak height ~0.35..1.05 units with natural acceleration!
+        const launchVelY = 4.9 + prox * 3.8 + Math.random() * 0.8;
+        const flightTime = (2 * launchVelY) / 38.0;
+        hop.launchVelY = launchVelY;
+        hop.velX = (endX - hop.posX) / Math.max(0.18, flightTime);
+        hop.velZ = (endZ - hop.posZ) / Math.max(0.18, flightTime);
+        hop.yOffset = 0;
+        hop.velY = 0;
+        hop.tiltAngle = 0;
+        hop.tiltVel = (4.8 + prox * 3.6) * (Math.random() > 0.5 ? 1 : -1);
         hop.delay = dist * 0.015;
-        hop.elapsed = 0;
-        hop.dur = 0.36 + prox * 0.12;
+        hop.launched = false;
         hop.strength = prox;
-        hop.firstBounceClacked = false;
         hop.active = true;
       });
     }
@@ -4671,13 +4700,22 @@ export class LudoScene3D {
       }
     }
 
+    const PIN_CONTACT_EPS = 0.045;
     for (let i = this.pendingRimPinImpulses.length - 1; i >= 0; i--) {
       const imp = this.pendingRimPinImpulses[i];
       imp.delay -= dt;
       if (imp.delay <= 0) {
         this.pendingRimPinImpulses.splice(i, 1);
-        if (!imp.tv.isAnimating && !imp.tv.isThrowingPose) {
-          imp.tv.dodgeJumpVel = Math.max(imp.tv.dodgeJumpVel, imp.jumpVel);
+        // Real tabletop contact rule: ONLY pins physically resting on the wooden board receive the impulse!
+        // Pins already flying in mid-air NEVER double-jump or rise higher on rapid taps.
+        if (
+          !imp.tv.isAnimating &&
+          !imp.tv.isThrowingPose &&
+          imp.tv.dodgeJumpY <= PIN_CONTACT_EPS &&
+          imp.tv.dodgeJumpVel <= 0.6
+        ) {
+          imp.tv.dodgeJumpY = 0;
+          imp.tv.dodgeJumpVel = imp.jumpVel;
           imp.tv.hitWobble = Math.max(imp.tv.hitWobble, imp.wobble);
           imp.tv.hitDirX = imp.dirX;
           imp.tv.hitDirZ = imp.dirZ;
@@ -4687,53 +4725,74 @@ export class LudoScene3D {
       }
     }
 
+    const DIE_GRAVITY = 38.0;
     for (let idx = 0; idx < this.dieRimHops.length; idx++) {
       const hop = this.dieRimHops[idx];
       if (!hop.active) continue;
       const die = this.dieObjs[idx];
       if (!die || !die.visible || this.isHoldingDie || this.isDiceAnimating || this.dieKickAnimating[idx]) {
         hop.active = false;
+        hop.yOffset = 0;
+        hop.velY = 0;
         continue;
       }
-      if (hop.delay > 0) {
+      if (!hop.launched) {
         hop.delay -= dt;
-        continue;
+        if (hop.delay > 0) continue;
+        hop.launched = true;
+        hop.yOffset = 0;
+        hop.velY = hop.launchVelY;
       }
-      hop.elapsed += dt;
-      const u = Math.min(1, hop.elapsed / hop.dur);
-      const easeX = 1 - Math.pow(1 - u, 2.2);
 
-      // Lively 2-bounce wooden rattle arc: big main hop (0..0.72) + cute mini rebound (0.72..1.0)!
-      let yOffset = 0;
-      let tiltAngle = 0;
-      if (u < 0.72) {
-        const s = u / 0.72;
-        yOffset = 4 * hop.peakH * s * (1 - s);
-        tiltAngle = Math.sin(s * Math.PI * 1.5) * hop.maxTilt;
-      } else {
-        if (!hop.firstBounceClacked) {
-          hop.firstBounceClacked = true;
-          this.onRimDieClack?.(hop.strength);
+      // True Newtonian gravity & horizontal motion while airborne!
+      hop.yOffset += hop.velY * dt - 0.5 * DIE_GRAVITY * dt * dt;
+      hop.velY -= DIE_GRAVITY * dt;
+      hop.posX = THREE.MathUtils.clamp(hop.posX + hop.velX * dt, -4.35, 4.35);
+      hop.posZ = THREE.MathUtils.clamp(hop.posZ + hop.velZ * dt, -4.35, 4.35);
+
+      // Gentle damped angular wobble around tiltAxis while airborne (bounded so face stays unmistakable!)
+      hop.tiltAngle += hop.tiltVel * dt;
+      const maxTiltRad = 0.56;
+      if (Math.abs(hop.tiltAngle) > maxTiltRad) {
+        hop.tiltAngle = Math.sign(hop.tiltAngle) * maxTiltRad;
+        hop.tiltVel *= -0.55;
+      }
+      hop.tiltVel -= hop.tiltAngle * 14.0 * dt;
+
+      if (hop.yOffset <= 0) {
+        const impactSpeed = Math.abs(hop.velY);
+        hop.yOffset = 0;
+
+        if (impactSpeed > 1.35) {
+          this.onRimDieClack?.(THREE.MathUtils.clamp(impactSpeed / 9.5, 0.25, 1.0));
         }
-        const s = (u - 0.72) / 0.28;
-        yOffset = 4 * (hop.peakH * 0.24) * s * (1 - s);
-        tiltAngle = -Math.sin(s * Math.PI) * hop.maxTilt * 0.35;
+
+        // Wood-on-wood restitution rebound (0.28) + tabletop friction damping horizontal drift
+        const reboundVel = impactSpeed * 0.28;
+        hop.velX *= 0.32;
+        hop.velZ *= 0.32;
+        hop.tiltAngle *= 0.35;
+        hop.tiltVel *= -0.35;
+
+        if (reboundVel > 1.45) {
+          hop.velY = reboundVel;
+        } else {
+          // Fully settled back onto the wooden board surface!
+          hop.velY = 0;
+          hop.velX = 0;
+          hop.velZ = 0;
+          hop.tiltAngle = 0;
+          hop.tiltVel = 0;
+          hop.active = false;
+          die.position.set(hop.posX, hop.baseY, hop.posZ);
+          die.quaternion.copy(hop.baseQuat);
+          continue;
+        }
       }
 
-      die.position.set(
-        THREE.MathUtils.lerp(hop.startX, hop.endX, easeX),
-        hop.baseY + yOffset,
-        THREE.MathUtils.lerp(hop.startZ, hop.endZ, easeX)
-      );
-      const qTilt = new THREE.Quaternion().setFromAxisAngle(hop.tiltAxis, tiltAngle);
+      die.position.set(hop.posX, hop.baseY + hop.yOffset, hop.posZ);
+      const qTilt = new THREE.Quaternion().setFromAxisAngle(hop.tiltAxis, hop.tiltAngle);
       die.quaternion.copy(qTilt.multiply(hop.baseQuat.clone()));
-
-      if (u >= 1) {
-        hop.active = false;
-        die.position.set(hop.endX, hop.baseY, hop.endZ);
-        die.quaternion.copy(hop.baseQuat);
-        this.onRimDieClack?.(hop.strength * 0.55);
-      }
     }
 
     // Update active tween animations
