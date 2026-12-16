@@ -1924,7 +1924,7 @@ export default function App() {
               <div style={{ fontSize: 11, fontWeight: 800, color: '#63462C', marginBottom: 6 }}>
                 🪵 盤面デザインをえらぶ（背景の3Dボードがすぐ切り替わります）
               </div>
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: 8 }}>
+              <div className="board-selector-grid">
                 {BOARD_LIST.map((b) => {
                   const selected = boardType === b.id;
                   const bColors = getBoardTeamColors(b.id, colorShift);

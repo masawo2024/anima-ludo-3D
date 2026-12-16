@@ -1,6 +1,6 @@
 import type { CharacterId, TeamColorDef } from '../data/characters';
 
-export type BoardType = 'octagon' | 'classic_box' | 'square_classic';
+export type BoardType = 'octagon' | 'round_wood' | 'classic_box' | 'square_classic';
 export type PlayerType = 'human' | 'cpu' | 'smart_cpu' | 'none';
 /** Which edge of the screen/tablet the player is sitting at: 0=Bottom, 90=Left, 180=Top, 270=Right */
 export type SeatOrientation = 0 | 90 | 180 | 270;
@@ -148,7 +148,57 @@ export const BOARD_SPECS: Record<BoardType, BoardSpec> = {
     ],
   },
 
-  // 2. Classic Wooden Box Ludo (11x11 cross, 40-cell outer loop + 4 recessed goal holes + 4 circular corner homes)
+  // 2. Round Warm-Oak Wood Ludo Board (octagon 32-cell layout, near-circular perimeter, 4 recessed octagonal waiting pockets!)
+  round_wood: {
+    id: 'round_wood',
+    label: 'ラウンドウッド',
+    shortDesc: '32マス・円形＆八角待機所',
+    gridCenter: 5,
+    cellSize: 1.24,
+    mainTrackLen: 32,
+    lastTrackProgress: 31,
+    homeStretchFirst: 32,
+    goalZoneMin: 32,
+    goalZoneMax: 35,
+    seatStartOffset: [0, 8, 16, 24],
+    outerTrackRC: [
+      [4, 1], [4, 2], [4, 3], [4, 4],
+      [3, 4], [2, 4], [1, 4], [0.50, 5],
+      [1, 6], [2, 6], [3, 6], [4, 6],
+      [4, 7], [4, 8], [4, 9], [5, 9.50],
+      [6, 9], [6, 8], [6, 7], [6, 6],
+      [7, 6], [8, 6], [9, 6], [9.50, 5],
+      [9, 4], [8, 4], [7, 4], [6, 4],
+      [6, 3], [6, 2], [6, 1], [5, 0.50],
+    ],
+    homeStretchRC: {
+      0: [[5, 1.45], [5, 2.40], [5, 3.35], [5, 4.30]],
+      1: [[1.45, 5], [2.40, 5], [3.35, 5], [4.30, 5]],
+      2: [[5, 8.55], [5, 7.60], [5, 6.65], [5, 5.70]],
+      3: [[8.55, 5], [7.60, 5], [6.65, 5], [5.70, 5]],
+    },
+    // 4 pins arranged cleanly inside each corner's recessed regular octagon (centered at [2.22/7.78])!
+    homeBaseSpotsRC: {
+      0: [[1.74, 1.74], [1.74, 2.70], [2.70, 1.74], [2.70, 2.70]],
+      1: [[1.74, 7.30], [1.74, 8.26], [2.70, 7.30], [2.70, 8.26]],
+      2: [[7.30, 7.30], [7.30, 8.26], [8.26, 7.30], [8.26, 8.26]],
+      3: [[7.30, 1.74], [7.30, 2.70], [8.26, 1.74], [8.26, 2.70]],
+    },
+    homeFocusRC: [
+      [2.22, 2.22],
+      [2.22, 7.78],
+      [7.78, 7.78],
+      [7.78, 2.22],
+    ],
+    teamColors: [
+      { id: 0, name: 'あか', hex: '#D62828', softHex: '#FDE4E4', woodStainHex: '#C92424', deepHex: '#941616' },
+      { id: 1, name: 'きいろ', hex: '#F2B705', softHex: '#FEF5D4', woodStainHex: '#E5A808', deepHex: '#A67500' },
+      { id: 2, name: 'みどり', hex: '#2B7A3B', softHex: '#DFF3E3', woodStainHex: '#256E34', deepHex: '#184F23' },
+      { id: 3, name: 'あお', hex: '#5D9CEC', softHex: '#E4F0FD', woodStainHex: '#639CE3', deepHex: '#2E62A8' },
+    ],
+  },
+
+  // 3. Classic Wooden Box Ludo (11x11 cross, 40-cell outer loop + 4 recessed goal holes + 4 circular corner homes)
   classic_box: {
     id: 'classic_box',
     label: '木箱クラシック',
@@ -254,6 +304,7 @@ export const BOARD_SPECS: Record<BoardType, BoardSpec> = {
 
 export const BOARD_LIST: BoardSpec[] = [
   BOARD_SPECS.octagon,
+  BOARD_SPECS.round_wood,
   BOARD_SPECS.classic_box,
   BOARD_SPECS.square_classic,
 ];

@@ -15,9 +15,12 @@ import {
 import {
   CLASSIC_BOARD_INNER_SIZE,
   OCTAGON_BOARD_SIZE,
+  ROUND_WOOD_BOARD_SIZE,
   createArrowWoodTexture,
   createClassicLudoBoardTexture,
   createOctagonLudoBoardTexture,
+  createRecessedOctagonFloorTexture,
+  createRoundWoodBoardTexture,
   createWoodTexture,
 } from './woodTextures';
 
@@ -152,6 +155,40 @@ function createOctagonShape(h: number, cut: number): THREE.Shape {
   s.lineTo(-h, h - cut);
   s.closePath();
   return s;
+}
+
+/** Helper: build a counter-clockwise regular N-gon THREE.Shape centered at (0,0) */
+function createRegularPolygonShape(radius: number, sides: number, phaseOffset = 0): THREE.Shape {
+  const s = new THREE.Shape();
+  for (let i = 0; i < sides; i++) {
+    const a = phaseOffset + (i / sides) * Math.PI * 2;
+    const x = Math.cos(a) * radius;
+    const y = Math.sin(a) * radius;
+    if (i === 0) s.moveTo(x, y);
+    else s.lineTo(x, y);
+  }
+  s.closePath();
+  return s;
+}
+
+/** Helper: build a clockwise regular N-gon THREE.Path hole centered at (cx, cy) for recessed 3D pockets */
+function createRegularPolygonHolePath(
+  cx: number,
+  cy: number,
+  radius: number,
+  sides: number,
+  phaseOffset = 0
+): THREE.Path {
+  const p = new THREE.Path();
+  for (let i = 0; i < sides; i++) {
+    const a = phaseOffset - (i / sides) * Math.PI * 2;
+    const x = cx + Math.cos(a) * radius;
+    const y = cy + Math.sin(a) * radius;
+    if (i === 0) p.moveTo(x, y);
+    else p.lineTo(x, y);
+  }
+  p.closePath();
+  return p;
 }
 
 /** Exact Euler rotation so die.glb shows `value` (1..6) on its +Y top face */
@@ -619,7 +656,8 @@ export class LudoScene3D {
     const sinT = Math.sin(tiltRad);
     const cosT = Math.cos(tiltRad);
 
-    const boardScale = this.boardType === 'octagon' ? 1 / 1.2 : 1.0;
+    const isCompact32 = this.boardType === 'octagon' || this.boardType === 'round_wood';
+    const boardScale = isCompact32 ? 1 / 1.2 : 1.0;
     const aspectScale = this.getAspectDistScale();
     const isSideSeat = leanFacingDeg === 90 || leanFacingDeg === 270;
     // Smooth breathing scale on left/right seats proportional to tilt so near corners stay unclipped
@@ -639,7 +677,7 @@ export class LudoScene3D {
     const dirZ = Math.cos(dirAngle);
     // Exact geometric perspective-centering shift so near & far board edges stay identically centered
     // at EVERY aspect ratio (desktop, tablet, portrait phone) and 0° vs 180° face-to-face views match 1:1!
-    const boardHalfSpan = this.boardType === 'octagon' ? 5.8 : 6.0;
+    const boardHalfSpan = isCompact32 ? 5.8 : 6.0;
     const centerShift =
       sinT > 0.001
         ? (-radius + Math.sqrt(radius * radius + 4 * boardHalfSpan * boardHalfSpan * sinT * sinT)) / (2 * sinT)
@@ -782,6 +820,8 @@ export class LudoScene3D {
 
     if (type === 'octagon') {
       this.boardGroup = this.buildOctagonBoard();
+    } else if (type === 'round_wood') {
+      this.boardGroup = this.buildRoundWoodBoard();
     } else if (type === 'classic_box') {
       this.boardGroup = this.buildClassicBoxBoard();
     } else {
@@ -864,6 +904,156 @@ export class LudoScene3D {
       this.seatHighlightMesh = new THREE.Mesh(seatRingGeo, seatRingMat);
       this.seatHighlightMesh.rotation.x = -Math.PI / 2;
       const [initHx, initHz] = this.rcToXZ(spec.homeFocusRC[0][0], spec.homeFocusRC[0][1], 'octagon');
+      this.seatHighlightMesh.position.set(initHx, BOARD_TOP_Y + 0.028, initHz);
+      this.seatHighlightMesh.visible = false;
+      boardGroup.add(this.seatHighlightMesh);
+    }
+
+    return boardGroup;
+  }
+
+  /**
+   * 1B. ROUND WARM-OAK WOOD BOARD: Octagon-based 32-cell Ludo board with:
+   * - Near-circular 24-sided beveled outer wood perimeter
+   * - Slightly darker warm honey-oak wood grain than the original octagon board
+   * - 4 genuinely carved 3D recessed regular-octagon waiting areas!
+   */
+  private buildRoundWoodBoard(isThumbnail = false): THREE.Group {
+    const spec = getBoardSpec('round_wood');
+    const colors = this.getTeamColors('round_wood');
+    const boardGroup = new THREE.Group();
+    const outerR = 6.66;
+    const outerSides = 24;
+    const outerPhase = Math.PI / outerSides;
+    const pocketR = 1.44;
+    const pocketPhase = Math.PI / 8;
+    const recessDepth = 0.145;
+
+    // 1. Lower solid warm-oak wood base supporting the recessed octagonal pocket floors
+    const lowerShape = createRegularPolygonShape(outerR - 0.08, outerSides, outerPhase);
+    const lowerGeo = new THREE.ExtrudeGeometry(lowerShape, {
+      depth: 0.42,
+      bevelEnabled: true,
+      bevelThickness: 0.08,
+      bevelSize: 0.08,
+      bevelSegments: 4,
+    });
+    const sideWoodTex = createWoodTexture('#B98B59', '#8E6234', { repeatX: 2, repeatY: 2, stainStrength: 0.24 });
+    const sideWoodMat = new THREE.MeshStandardMaterial({
+      map: sideWoodTex,
+      roughness: 0.48,
+      metalness: 0.02,
+    });
+    const lowerSlab = new THREE.Mesh(lowerGeo, sideWoodMat);
+    lowerSlab.rotation.x = -Math.PI / 2;
+    lowerSlab.position.y = BOARD_TOP_Y - recessDepth - 0.42 - 0.08;
+    lowerSlab.castShadow = true;
+    lowerSlab.receiveShadow = false;
+    boardGroup.add(lowerSlab);
+
+    // 2. Upper carved warm-oak deck with 4 octagonal holes punched through to form genuine 3D recessed walls!
+    const upperShape = createRegularPolygonShape(outerR - 0.05, outerSides, outerPhase);
+    const pocketCentersXZ: [number, number][] = spec.homeFocusRC.map(([r, c]) =>
+      this.rcToXZ(r, c, 'round_wood')
+    );
+    for (const [wx, wz] of pocketCentersXZ) {
+      // ShapeGeometry/ExtrudeGeometry with rotation.x = -PI/2 maps (sx, sy) -> (wx, -wz)
+      upperShape.holes.push(createRegularPolygonHolePath(wx, -wz, pocketR, 8, pocketPhase));
+    }
+    const upperGeo = new THREE.ExtrudeGeometry(upperShape, {
+      depth: recessDepth,
+      bevelEnabled: true,
+      bevelThickness: 0.016,
+      bevelSize: 0.020,
+      bevelSegments: 2,
+    });
+    const carvedWallTex = createWoodTexture('#9C6E3F', '#754D26', { repeatX: 2, repeatY: 2, stainStrength: 0.26 });
+    const carvedWallMat = new THREE.MeshStandardMaterial({
+      map: carvedWallTex,
+      roughness: 0.52,
+      metalness: 0.02,
+    });
+    const upperDeck = new THREE.Mesh(upperGeo, carvedWallMat);
+    upperDeck.rotation.x = -Math.PI / 2;
+    upperDeck.position.y = BOARD_TOP_Y - recessDepth - 0.016;
+    upperDeck.castShadow = true;
+    upperDeck.receiveShadow = false;
+    boardGroup.add(upperDeck);
+
+    // 3. Printed slightly-darker honey-oak top wood face (with matching 4 octagonal cut-outs!)
+    const topShape = createRegularPolygonShape(outerR - 0.03, outerSides, outerPhase);
+    for (const [wx, wz] of pocketCentersXZ) {
+      topShape.holes.push(createRegularPolygonHolePath(wx, -wz, pocketR, 8, pocketPhase));
+    }
+    const topGeo = new THREE.ShapeGeometry(topShape);
+    const pos = topGeo.attributes.position;
+    const uv = topGeo.attributes.uv;
+    for (let i = 0; i < pos.count; i++) {
+      const x = pos.getX(i);
+      const y = pos.getY(i);
+      uv.setXY(i, x / ROUND_WOOD_BOARD_SIZE + 0.5, y / ROUND_WOOD_BOARD_SIZE + 0.5);
+    }
+    uv.needsUpdate = true;
+
+    const topTex = createRoundWoodBoardTexture(colors);
+    const topMat = new THREE.MeshStandardMaterial({
+      map: topTex,
+      roughness: 0.46,
+      metalness: 0.02,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+      polygonOffsetUnits: -2,
+    });
+    const topMesh = new THREE.Mesh(topGeo, topMat);
+    topMesh.rotation.x = -Math.PI / 2;
+    topMesh.position.y = BOARD_TOP_Y + 0.008;
+    topMesh.receiveShadow = true;
+    boardGroup.add(topMesh);
+
+    // 4. 4 Recessed Painted Octagonal Pocket Floors nestled down at y = BOARD_TOP_Y - recessDepth + 0.014!
+    const floorShape = createRegularPolygonShape(pocketR + 0.04, 8, pocketPhase);
+    pocketCentersXZ.forEach(([wx, wz], seat) => {
+      const fGeo = new THREE.ShapeGeometry(floorShape);
+      const fPos = fGeo.attributes.position;
+      const fUv = fGeo.attributes.uv;
+      const span = (pocketR + 0.04) * 2;
+      for (let i = 0; i < fPos.count; i++) {
+        fUv.setXY(i, fPos.getX(i) / span + 0.5, fPos.getY(i) / span + 0.5);
+      }
+      fUv.needsUpdate = true;
+
+      const floorMat = new THREE.MeshStandardMaterial({
+        map: createRecessedOctagonFloorTexture(colors[seat]),
+        roughness: 0.52,
+        metalness: 0.02,
+        polygonOffset: true,
+        polygonOffsetFactor: -1,
+        polygonOffsetUnits: -1,
+      });
+      const floorMesh = new THREE.Mesh(fGeo, floorMat);
+      floorMesh.rotation.x = -Math.PI / 2;
+      floorMesh.position.set(wx, BOARD_TOP_Y - recessDepth + 0.014, wz);
+      floorMesh.receiveShadow = true;
+      boardGroup.add(floorMesh);
+    });
+
+    if (!isThumbnail) {
+      // Active turn octagonal glow frame hugging the carved octagonal waiting pocket!
+      const seatRingGeo = new THREE.RingGeometry(pocketR + 0.02, pocketR + 0.21, 8);
+      const seatRingMat = new THREE.MeshBasicMaterial({
+        color: '#FFF4B8',
+        side: THREE.DoubleSide,
+        transparent: true,
+        opacity: 0.88,
+        depthWrite: false,
+        polygonOffset: true,
+        polygonOffsetFactor: -4,
+        polygonOffsetUnits: -4,
+      });
+      this.seatHighlightMesh = new THREE.Mesh(seatRingGeo, seatRingMat);
+      this.seatHighlightMesh.rotation.x = -Math.PI / 2;
+      this.seatHighlightMesh.rotation.z = pocketPhase;
+      const [initHx, initHz] = pocketCentersXZ[0];
       this.seatHighlightMesh.position.set(initHx, BOARD_TOP_Y + 0.028, initHz);
       this.seatHighlightMesh.visible = false;
       boardGroup.add(this.seatHighlightMesh);
@@ -1287,6 +1477,7 @@ export class LudoScene3D {
 
     const types: { id: BoardType; dist: number; build: () => THREE.Group }[] = [
       { id: 'octagon', dist: 21.5, build: () => this.buildOctagonBoard(true) },
+      { id: 'round_wood', dist: 22.0, build: () => this.buildRoundWoodBoard(true) },
       { id: 'classic_box', dist: 25.8, build: () => this.buildClassicBoxBoard(true) },
       { id: 'square_classic', dist: 27.6, build: () => this.buildSquareClassicBoard(true) },
     ];
@@ -1577,7 +1768,9 @@ export class LudoScene3D {
         const [r, c] = getTokenBoardRC(this.boardType, tok.seatIndex, tok.tokenIndex, tok.progress);
         const [bx, bz] = this.rcToXZ(r, c);
         const [ox, oz] = offsets[i % offsets.length];
-        const yOff = tok.progress === -1 ? BOARD_TOP_Y + 0.045 : BOARD_TOP_Y + 0.025;
+        const baseY =
+          this.boardType === 'round_wood' ? BOARD_TOP_Y - 0.125 : BOARD_TOP_Y + 0.045;
+        const yOff = tok.progress === -1 ? baseY : BOARD_TOP_Y + 0.025;
         const finalScale = tok.finished ? 0.94 : sc;
 
         const prevPos = tv.root.position.clone();
@@ -3833,7 +4026,9 @@ export class LudoScene3D {
         const startPos = tv.root.position.clone();
         const [hr, hc] = spec.homeBaseSpotsRC[tv.seatIndex][tv.tokenIndex];
         const [hx, hz] = this.rcToXZ(hr, hc);
-        const homePos = new THREE.Vector3(hx, BOARD_TOP_Y + 0.045, hz);
+        const homeY =
+          this.boardType === 'round_wood' ? BOARD_TOP_Y - 0.125 : BOARD_TOP_Y + 0.045;
+        const homePos = new THREE.Vector3(hx, homeY, hz);
 
         // Spawn impact shockwave & colorful sparkles at collision point!
         this.spawnBurst(startPos.clone().add(new THREE.Vector3(0, 0.5, 0)), this.getTeamColors()[tv.seatIndex].hex, 18);
@@ -4154,7 +4349,8 @@ export class LudoScene3D {
               // Smartphone / Tablet: 1-finger swipe PANS the board smoothly 1:1 with your finger!
               const dxPx = nextPos.x - prev.x;
               const dyPx = nextPos.y - prev.y;
-              const boardScale = this.boardType === 'octagon' ? 1 / 1.2 : 1.0;
+              const boardScale =
+                this.boardType === 'octagon' || this.boardType === 'round_wood' ? 1 / 1.2 : 1.0;
               const s = boardScale * this.getAspectDistScale() * this.userZoomScale;
               const worldPerPx = (17.0 * s) / Math.max(300, rect.height);
               this.userPanUp = THREE.MathUtils.clamp(this.userPanUp + dyPx * worldPerPx, -5.8, 5.8);
@@ -4425,6 +4621,9 @@ export class LudoScene3D {
       const octNorm = Math.max(cheb / 6.45, (ax + az) / 9.16);
       return octNorm > 1.01;
     }
+    if (this.boardType === 'round_wood') {
+      return Math.hypot(x, z) > 6.72;
+    }
     if (this.boardType === 'classic_box') {
       return cheb > 7.20;
     }
@@ -4439,6 +4638,10 @@ export class LudoScene3D {
     if (this.boardType === 'octagon') {
       const octNorm = Math.max(cheb / 6.45, (ax + az) / 9.16);
       return octNorm >= 0.72 && octNorm <= 1.24;
+    }
+    if (this.boardType === 'round_wood') {
+      const r = Math.hypot(x, z);
+      return r >= 5.15 && r <= 7.85;
     }
     if (this.boardType === 'classic_box') {
       return cheb >= 6.45 && cheb <= 8.45;
@@ -4642,7 +4845,9 @@ export class LudoScene3D {
 
     if (this.lobbyOrbit) {
       const angle = this.elapsed * 0.22;
-      const distScale = (this.boardType === 'octagon' ? 1 / 1.2 : 1.0) * this.getAspectDistScale();
+      const distScale =
+        (this.boardType === 'octagon' || this.boardType === 'round_wood' ? 1 / 1.2 : 1.0) *
+        this.getAspectDistScale();
       this.camera.up.set(0, 1, 0);
       this.camera.position.set(
         Math.sin(angle) * 16.5 * distScale,
@@ -4876,8 +5081,9 @@ export class LudoScene3D {
         }
       }
 
-      // Keep drop-shadow & slim team-color base marker pinned cleanly on the board surface beneath pins
-      const heightAboveBoard = Math.max(0, tv.root.position.y - BOARD_TOP_Y);
+      // Keep drop-shadow & slim team-color base marker pinned cleanly on the board (or recessed pocket) surface beneath pins
+      const surfaceY = tv.isInBase ? tv.basePos.y : BOARD_TOP_Y;
+      const heightAboveBoard = Math.max(0, tv.root.position.y - surfaceY);
       tv.shadowMesh.position.y = -heightAboveBoard + 0.02;
       const shScale = Math.max(0.45, 1.0 - heightAboveBoard * 0.12) * tv.targetScale;
       tv.shadowMesh.scale.setScalar(shScale);
