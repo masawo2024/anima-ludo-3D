@@ -148,11 +148,11 @@ export const BOARD_SPECS: Record<BoardType, BoardSpec> = {
     ],
   },
 
-  // 2. Round Warm-Oak Wood Ludo Board (octagon 32-cell layout, near-circular perimeter, 4 recessed octagonal waiting pockets!)
+  // 2. Round Warm-Oak Wood Ludo Board (octagon 32-cell layout, true circular perimeter, 4 recessed circular waiting pockets!)
   round_wood: {
     id: 'round_wood',
     label: 'ラウンドウッド',
-    shortDesc: '32マス・円形＆八角待機所',
+    shortDesc: '32マス・丸型＆丸待機所',
     gridCenter: 5,
     cellSize: 1.24,
     mainTrackLen: 32,

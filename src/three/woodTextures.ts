@@ -340,20 +340,13 @@ export function createRoundWoodBoardTexture(teamColors?: TeamColorDef[]): THREE.
   ctx.restore();
   ctx.globalAlpha = 1;
 
-  // Subtle decorative burnt-wood rim highlight around each carved octagonal waiting pocket opening
+  // Subtle decorative burnt-wood rim highlight around each carved circular waiting pocket opening
   spec.homeFocusRC.forEach(([r, c]) => {
     const [cx, cy] = rcToPx(r, c);
-    const octR = unitToPx(1.46);
+    const circR = unitToPx(1.46);
     ctx.save();
     ctx.beginPath();
-    for (let k = 0; k < 8; k++) {
-      const a = Math.PI / 8 + (k * Math.PI) / 4;
-      const px = cx + octR * Math.cos(a);
-      const py = cy + octR * Math.sin(a);
-      if (k === 0) ctx.moveTo(px, py);
-      else ctx.lineTo(px, py);
-    }
-    ctx.closePath();
+    ctx.arc(cx, cy, circR, 0, Math.PI * 2);
     ctx.lineWidth = 10;
     ctx.strokeStyle = 'rgba(72, 42, 16, 0.34)';
     ctx.stroke();
