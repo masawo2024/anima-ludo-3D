@@ -3128,24 +3128,49 @@ export default function App() {
                 </div>
               );
             })}
-            {/* Compact Series Round Pill */}
+            {/* Compact Series Round & Turn Pill (with Acceleration icon when active!) */}
             <div
               className="wood-panel round-badge-pill"
               style={{
                 pointerEvents: 'none',
                 display: 'flex',
+                flexDirection: 'column',
                 alignItems: 'center',
-                gap: 4,
+                justifyContent: 'center',
+                gap: 2,
                 padding: '5px 10px',
-                borderRadius: 999,
+                borderRadius: 16,
                 fontSize: 11,
                 fontWeight: 900,
                 color: '#6B421B',
-                background: 'rgba(255, 250, 238, 0.90)',
+                background: isAccelDiceActive
+                  ? 'linear-gradient(180deg, rgba(255, 246, 224, 0.96) 0%, rgba(255, 232, 198, 0.96) 100%)'
+                  : 'rgba(255, 250, 238, 0.90)',
+                borderColor: isAccelDiceActive ? '#E87A1E' : undefined,
                 whiteSpace: 'nowrap',
+                lineHeight: 1.15,
               }}
             >
-              🏆 {currentRound}/{totalRounds}回戦
+              <div>🏆 {currentRound}/{totalRounds}回戦</div>
+              <div
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: 3,
+                  fontSize: 10.5,
+                  fontWeight: 900,
+                  color: isAccelDiceActive ? '#FFFDF8' : '#855A30',
+                  background: isAccelDiceActive
+                    ? 'linear-gradient(180deg, #FF922B 0%, #E8590C 100%)'
+                    : 'transparent',
+                  borderRadius: 999,
+                  padding: isAccelDiceActive ? '1px 6px' : '0',
+                  lineHeight: 1.25,
+                }}
+              >
+                <span>{turnCount}ターン</span>
+                {isAccelDiceActive && <Flame size={11} color="#FFF4B8" fill="#FFE066" aria-label="サイコロ加速中" />}
+              </div>
             </div>
           </div>
 
@@ -3164,7 +3189,7 @@ export default function App() {
               <Flame size={13} />
               {isAccelDiceActive
                 ? `🎲×${turnDiceInfo.count}加速! T${turnCount}`
-                : accelTurnThreshold > 0 && baseDiceCount < 4
+                : accelTurnThreshold > 0
                 ? `🎲×${turnDiceInfo.count} T${turnCount}/${accelTurnThreshold}`
                 : `🎲×${turnDiceInfo.count} T${turnCount}`}
             </div>
