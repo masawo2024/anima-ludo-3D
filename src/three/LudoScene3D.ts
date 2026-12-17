@@ -112,6 +112,7 @@ interface Particle {
 
 interface ActiveAnim {
   update: (dt: number) => boolean; // returns true when finished
+  cleanup?: () => void; // invoked if the animation is cancelled early (e.g. round reset / settings)
 }
 
 interface TokenVisual {
@@ -1786,10 +1787,18 @@ export class LudoScene3D {
     this.seatHighlightMesh.visible = true;
   }
 
+  /** Cancel all active animations while running each entry's cleanup (e.g. removing temporary shockwave rings) */
+  private clearActiveAnims() {
+    for (const anim of this.anims) {
+      anim.cleanup?.();
+    }
+    this.anims = [];
+  }
+
   /** Rebuild 3D character pins for the current player configuration and token states */
   public syncTokens(players: PlayerConfig[], tokens: TokenState[]) {
-    // Clear any stale animations / burst particles left over from a previous round or interrupted turn
-    this.anims = [];
+    // Clear any stale animations / shockwave rings / burst particles left over from a previous round or interrupted turn
+    this.clearActiveAnims();
     for (const p of this.particles) {
       this.scene.remove(p.mesh);
     }
@@ -4381,6 +4390,15 @@ export class LudoScene3D {
     mesh.renderOrder = 3;
     this.scene.add(mesh);
 
+    let cleaned = false;
+    const cleanup = () => {
+      if (cleaned) return;
+      cleaned = true;
+      this.scene.remove(mesh);
+      geo.dispose();
+      mat.dispose();
+    };
+
     let t = 0;
     this.anims.push({
       update: (dt) => {
@@ -4389,13 +4407,12 @@ export class LudoScene3D {
         mesh.scale.setScalar(s);
         mat.opacity = Math.max(0, 0.9 * (1 - t));
         if (t >= 1) {
-          this.scene.remove(mesh);
-          geo.dispose();
-          mat.dispose();
+          cleanup();
           return true;
         }
         return false;
       },
+      cleanup,
     });
   }
 
@@ -5461,6 +5478,7 @@ export class LudoScene3D {
   public dispose() {
     this.disposed = true;
     cancelAnimationFrame(this.rafId);
+    this.clearActiveAnims();
     window.removeEventListener('resize', this.handleResize);
     document.removeEventListener('visibilitychange', this.handleVisibilityChange);
     const el = this.renderer.domElement;
