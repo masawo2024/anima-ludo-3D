@@ -253,6 +253,9 @@ export const VictoryPodium3D: React.FC<{
     const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: false, powerPreference: 'low-power' });
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.35));
     renderer.setSize(w, h);
+    renderer.domElement.style.width = '100%';
+    renderer.domElement.style.height = '100%';
+    renderer.domElement.style.display = 'block';
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 1.1;
     host.innerHTML = '';
@@ -272,86 +275,123 @@ export const VictoryPodium3D: React.FC<{
     const disposableRoot = new THREE.Group();
     scene.add(disposableRoot);
 
-    // Warm polished wooden stage floor + back gold arch halo
+    // Group entries by competition rank (supports tied 1st, 2nd, 3rd sharing the same podium block!)
+    const byRank: Record<number, PodiumEntry[]> = { 1: [], 2: [], 3: [], 4: [] };
+    entries.slice(0, 4).forEach((ent, idx) => {
+      const r = Math.min(4, Math.max(1, ent.rank || idx + 1));
+      byRank[r].push(ent);
+    });
+
+    const stepMeta: Record<
+      1 | 2 | 3,
+      { h: number; topColor: string; plaqueBg: string; plaqueBorder: string; plaqueTxt: string }
+    > = {
+      1: { h: 1.48, topColor: '#FFD43B', plaqueBg: '#FFF8D6', plaqueBorder: '#D97706', plaqueTxt: '#6B3400' },
+      2: { h: 1.04, topColor: '#DCE5F0', plaqueBg: '#FFFFFF', plaqueBorder: '#64748B', plaqueTxt: '#1E293B' },
+      3: { h: 0.74, topColor: '#F2A96B', plaqueBg: '#FFF3E4', plaqueBorder: '#B45309', plaqueTxt: '#5C2606' },
+    };
+
+    const blockWidthFor = (count: number) =>
+      count >= 4 ? 3.68 : count === 3 ? 2.94 : count === 2 ? 2.16 : 1.38;
+
+    // Place occupied podium steps left-to-right in classic [2nd, 1st, 3rd] layout
+    const activeRanks = ([2, 1, 3] as const).filter((r) => byRank[r].length > 0);
+    const blockGap = 0.1;
+    let cursorX = 0;
+    const rawBlocks: { rank: 1 | 2 | 3; x: number; w: number; h: number }[] = [];
+    for (const r of activeRanks) {
+      const bw = blockWidthFor(byRank[r].length);
+      rawBlocks.push({ rank: r, x: cursorX + bw * 0.5, w: bw, h: stepMeta[r].h });
+      cursorX += bw + blockGap;
+    }
+    const podiumSpanEnd = Math.max(0, cursorX - blockGap);
+
+    const cryingList = byRank[4];
+    const cryingXStart = podiumSpanEnd + 0.96;
+    const totalMaxX =
+      cryingList.length > 0 ? cryingXStart + (cryingList.length - 1) * 0.9 + 0.65 : podiumSpanEnd;
+    const stageCenterX = totalMaxX * 0.5;
+    const totalSpan = Math.max(3.2, totalMaxX);
+
+    // Warm polished wooden stage floor + red carpet centered under the podium
     const floorMat = new THREE.MeshStandardMaterial({ color: '#DFC092', roughness: 0.56, metalness: 0.04 });
-    const floor = new THREE.Mesh(new THREE.CylinderGeometry(6.8, 7.0, 0.35, 48), floorMat);
+    const floor = new THREE.Mesh(
+      new THREE.CylinderGeometry(Math.max(6.8, totalSpan * 1.15), Math.max(7.0, totalSpan * 1.18), 0.35, 48),
+      floorMat
+    );
     floor.position.y = -0.175;
     disposableRoot.add(floor);
 
     const carpetMat = new THREE.MeshStandardMaterial({ color: '#C93A3A', roughness: 0.72 });
-    const carpet = new THREE.Mesh(new THREE.BoxGeometry(6.8, 0.04, 2.5), carpetMat);
-    carpet.position.set(0.35, 0.02, 0.2);
+    const carpet = new THREE.Mesh(new THREE.BoxGeometry(Math.max(5.2, totalSpan + 0.9), 0.04, 2.5), carpetMat);
+    carpet.position.set(0, 0.02, 0.2);
     disposableRoot.add(carpet);
 
-    // Handcrafted 3-tier Wooden Podium (Center=1st, Left=2nd, Right=3rd)
+    // Handcrafted Wooden Podium blocks (dynamically sized for tied winners!)
     const podiumWoodMat = new THREE.MeshStandardMaterial({ color: '#B87E43', roughness: 0.45, metalness: 0.05 });
-    const podiumConfigs = [
-      { rank: 1, x: -0.45, h: 1.48, w: 1.42, topColor: '#FFD43B', plaqueBg: '#FFF8D6', plaqueBorder: '#D97706', plaqueTxt: '#6B3400' },
-      { rank: 2, x: -1.92, h: 1.04, w: 1.36, topColor: '#DCE5F0', plaqueBg: '#FFFFFF', plaqueBorder: '#64748B', plaqueTxt: '#1E293B' },
-      { rank: 3, x: 1.02, h: 0.74, w: 1.36, topColor: '#F2A96B', plaqueBg: '#FFF3E4', plaqueBorder: '#B45309', plaqueTxt: '#5C2606' },
-    ];
+    const celebratingChars: { grp: THREE.Group; baseY: number; phase: number; amp: number }[] = [];
+    const crownGroups: { grp: THREE.Group; baseY: number; phase: number }[] = [];
+    const cryingItems: { grp: THREE.Group; headAnchor: THREE.Vector3; phase: number }[] = [];
 
-    for (const pc of podiumConfigs) {
-      if (entries.length < pc.rank) continue;
-      const block = new THREE.Mesh(new THREE.BoxGeometry(pc.w, pc.h, 1.32), podiumWoodMat);
-      block.position.set(pc.x, pc.h * 0.5, 0);
+    let charIdxCounter = 0;
+    for (const blk of rawBlocks) {
+      const cx = blk.x - stageCenterX;
+      const meta = stepMeta[blk.rank];
+
+      const block = new THREE.Mesh(new THREE.BoxGeometry(blk.w, blk.h, 1.32), podiumWoodMat);
+      block.position.set(cx, blk.h * 0.5, 0);
       disposableRoot.add(block);
 
       const trim = new THREE.Mesh(
-        new THREE.BoxGeometry(pc.w + 0.08, 0.11, 1.38),
-        new THREE.MeshStandardMaterial({ color: pc.topColor, roughness: 0.28, metalness: 0.38 })
+        new THREE.BoxGeometry(blk.w + 0.08, 0.11, 1.38),
+        new THREE.MeshStandardMaterial({ color: meta.topColor, roughness: 0.28, metalness: 0.38 })
       );
-      trim.position.set(pc.x, pc.h - 0.03, 0);
+      trim.position.set(cx, blk.h - 0.03, 0);
       disposableRoot.add(trim);
 
-      const plaqueTex = createPlaqueTexture(pc.rank, pc.plaqueBg, pc.plaqueBorder, pc.plaqueTxt);
+      const plaqueTex = createPlaqueTexture(blk.rank, meta.plaqueBg, meta.plaqueBorder, meta.plaqueTxt);
       const plaque = new THREE.Mesh(
         new THREE.PlaneGeometry(0.56, 0.56),
         new THREE.MeshBasicMaterial({ map: plaqueTex })
       );
-      plaque.position.set(pc.x, pc.h * 0.5, 0.67);
+      plaque.position.set(cx, blk.h * 0.5, 0.67);
       disposableRoot.add(plaque);
-    }
 
-    // Place 1st, 2nd, 3rd on their podium steps and 4th crying beside the podium!
-    const celebratingChars: { grp: THREE.Group; baseY: number; phase: number; amp: number }[] = [];
-    let crownGroup: THREE.Group | null = null;
-    let cryingGroup: THREE.Group | null = null;
-    let cryingHeadAnchor = new THREE.Vector3(2.65, 1.05, 0.38);
+      // Place all characters sharing this rank side-by-side on the block
+      const members = byRank[blk.rank];
+      const count = members.length;
+      const charScale = count >= 4 ? 0.72 : count === 3 ? 0.78 : count === 2 ? 0.84 : 0.88;
+      const spacing = count >= 4 ? 0.82 : count === 3 ? 0.86 : 0.96;
 
-    const charScale = 0.88;
-    const rankSlots: { x: number; y: number; z: number }[] = [
-      { x: -0.45, y: 1.50, z: 0 },     // 1st (tallest center)
-      { x: -1.92, y: 1.06, z: 0 },     // 2nd (left)
-      { x: 1.02, y: 0.76, z: 0 },      // 3rd (right)
-      { x: 2.68, y: 0.04, z: 0.36 },   // 4th (standing on the floor crying!)
-    ];
+      members.forEach((ent, mi) => {
+        const model = mainScene.cloneCharacterModel(ent.characterId, ent.teamHex);
+        if (!model) return;
+        model.scale.setScalar(charScale);
+        const box = new THREE.Box3().setFromObject(model);
+        const center = new THREE.Vector3();
+        box.getCenter(center);
+        model.position.set(-center.x, -box.min.y, -center.z);
 
-    entries.slice(0, 4).forEach((ent, idx) => {
-      const model = mainScene.cloneCharacterModel(ent.characterId, ent.teamHex);
-      if (!model) return;
-      model.scale.setScalar(charScale);
-      const box = new THREE.Box3().setFromObject(model);
-      const center = new THREE.Vector3();
-      box.getCenter(center);
-      model.position.set(-center.x, -box.min.y, -center.z);
+        const offsetX = (mi - (count - 1) / 2) * spacing;
+        const slotX = cx + offsetX;
+        const slotY = blk.h + 0.02;
 
-      const grp = new THREE.Group();
-      grp.add(model);
-      const slot = rankSlots[idx];
-      grp.position.set(slot.x, slot.y, slot.z);
-      disposableRoot.add(grp);
+        const grp = new THREE.Group();
+        grp.add(model);
+        grp.position.set(slotX, slotY, 0);
+        disposableRoot.add(grp);
 
-      if (idx < 3) {
+        const phase = charIdxCounter * 1.35;
+        charIdxCounter++;
         celebratingChars.push({
           grp,
-          baseY: slot.y,
-          phase: idx * 1.4,
-          amp: idx === 0 ? 0.24 : 0.14,
+          baseY: slotY,
+          phase,
+          amp: blk.rank === 1 ? 0.24 : 0.14,
         });
 
-        // Floating golden crown above 1st place!
-        if (idx === 0) {
+        // Floating golden crown above EVERY 1st-place winner (supports co-champions!)
+        if (blk.rank === 1) {
           const crown = new THREE.Group();
           const goldMat = new THREE.MeshStandardMaterial({
             color: '#FFD43B',
@@ -360,6 +400,7 @@ export const VictoryPodium3D: React.FC<{
             emissive: '#B87200',
             emissiveIntensity: 0.18,
           });
+          const crownScale = count >= 3 ? 0.86 : 1.0;
           const band = new THREE.Mesh(new THREE.CylinderGeometry(0.27, 0.23, 0.16, 16), goldMat);
           crown.add(band);
           for (let k = 0; k < 5; k++) {
@@ -368,54 +409,75 @@ export const VictoryPodium3D: React.FC<{
             spike.position.set(Math.cos(a) * 0.22, 0.17, Math.sin(a) * 0.22);
             crown.add(spike);
           }
-          const topH = Math.max(1.2, box.max.y - box.min.y);
-          crown.position.set(slot.x, slot.y + topH + 0.34, slot.z);
+          crown.scale.setScalar(crownScale);
+          const topH = Math.max(1.1, box.max.y - box.min.y);
+          const crownY = slotY + topH + 0.34;
+          crown.position.set(slotX, crownY, 0);
           disposableRoot.add(crown);
-          crownGroup = crown;
+          crownGroups.push({ grp: crown, baseY: crownY, phase });
         }
-      } else {
-        // 4th place: sad crying pose! Slight angle inward + drooped forward + blue tear puddle at feet!
-        grp.rotation.y = -0.32;
-        cryingGroup = grp;
-        const charH = Math.max(1.1, box.max.y - box.min.y);
-        cryingHeadAnchor = new THREE.Vector3(slot.x - 0.05, slot.y + charH * 0.62, slot.z + 0.32);
+      });
+    }
 
-        // Translucent cyan tear puddle around 4th place's feet!
-        const puddle = new THREE.Mesh(
-          new THREE.CircleGeometry(0.72, 28),
-          new THREE.MeshBasicMaterial({
-            color: '#74C0FC',
-            transparent: true,
-            opacity: 0.58,
-            depthWrite: false,
-          })
-        );
-        puddle.rotation.x = -Math.PI / 2;
-        puddle.position.set(slot.x, 0.048, slot.z + 0.14);
-        disposableRoot.add(puddle);
+    // 4th place character(s) standing beside the podium visibly crying!
+    cryingList.forEach((ent, ci) => {
+      const model = mainScene.cloneCharacterModel(ent.characterId, ent.teamHex);
+      if (!model) return;
+      model.scale.setScalar(0.88);
+      const box = new THREE.Box3().setFromObject(model);
+      const center = new THREE.Vector3();
+      box.getCenter(center);
+      model.position.set(-center.x, -box.min.y, -center.z);
 
-        // Cute gloomy mini raincloud hovering over 4th place's head
-        const cloudGrp = new THREE.Group();
-        const cloudMat = new THREE.MeshStandardMaterial({ color: '#7D95B0', roughness: 0.72 });
-        const puffCoords: [number, number, number, number][] = [
-          [0, 0, 0, 0.24],
-          [-0.20, -0.04, 0.04, 0.18],
-          [0.21, -0.03, 0.02, 0.19],
-          [0.06, 0.10, -0.04, 0.17],
-        ];
-        for (const [cx, cy, cz, cr] of puffCoords) {
-          const puff = new THREE.Mesh(new THREE.SphereGeometry(cr, 12, 10), cloudMat);
-          puff.position.set(cx, cy, cz);
-          cloudGrp.add(puff);
-        }
-        cloudGrp.position.set(slot.x, slot.y + charH + 0.44, slot.z);
-        disposableRoot.add(cloudGrp);
+      const slotX = cryingXStart + ci * 0.9 - stageCenterX;
+      const slotY = 0.04;
+      const slotZ = 0.36;
+
+      const grp = new THREE.Group();
+      grp.add(model);
+      grp.position.set(slotX, slotY, slotZ);
+      grp.rotation.y = -0.32;
+      disposableRoot.add(grp);
+
+      const charH = Math.max(1.1, box.max.y - box.min.y);
+      const headAnchor = new THREE.Vector3(slotX - 0.05, slotY + charH * 0.62, slotZ + 0.32);
+      cryingItems.push({ grp, headAnchor, phase: ci * 1.1 });
+
+      // Translucent cyan tear puddle around 4th place's feet!
+      const puddle = new THREE.Mesh(
+        new THREE.CircleGeometry(0.72, 28),
+        new THREE.MeshBasicMaterial({
+          color: '#74C0FC',
+          transparent: true,
+          opacity: 0.58,
+          depthWrite: false,
+        })
+      );
+      puddle.rotation.x = -Math.PI / 2;
+      puddle.position.set(slotX, 0.048, slotZ + 0.14);
+      disposableRoot.add(puddle);
+
+      // Cute gloomy mini raincloud hovering over 4th place's head
+      const cloudGrp = new THREE.Group();
+      const cloudMat = new THREE.MeshStandardMaterial({ color: '#7D95B0', roughness: 0.72 });
+      const puffCoords: [number, number, number, number][] = [
+        [0, 0, 0, 0.24],
+        [-0.2, -0.04, 0.04, 0.18],
+        [0.21, -0.03, 0.02, 0.19],
+        [0.06, 0.1, -0.04, 0.17],
+      ];
+      for (const [px, py, pz, cr] of puffCoords) {
+        const puff = new THREE.Mesh(new THREE.SphereGeometry(cr, 12, 10), cloudMat);
+        puff.position.set(px, py, pz);
+        cloudGrp.add(puff);
       }
+      cloudGrp.position.set(slotX, slotY + charH + 0.44, slotZ);
+      disposableRoot.add(cloudGrp);
     });
 
-    // Animated 3D cyan teardrop droplets arcing & splashing from BOTH eyes of the 4th-place character!
-    const teardrops: { mesh: THREE.Mesh; side: number; phase: number; speed: number }[] = [];
-    if (cryingGroup) {
+    // Animated 3D cyan teardrop droplets arcing & splashing from BOTH eyes of each 4th-place character!
+    const teardrops: { mesh: THREE.Mesh; anchor: THREE.Vector3; side: number; phase: number; speed: number }[] = [];
+    if (cryingItems.length > 0) {
       const tearGeo = new THREE.SphereGeometry(0.068, 10, 8);
       tearGeo.scale(0.85, 1.35, 0.85);
       const tearMat = new THREE.MeshBasicMaterial({
@@ -423,15 +485,18 @@ export const VictoryPodium3D: React.FC<{
         transparent: true,
         opacity: 0.92,
       });
-      for (let i = 0; i < 10; i++) {
-        const mesh = new THREE.Mesh(tearGeo, tearMat);
-        disposableRoot.add(mesh);
-        teardrops.push({
-          mesh,
-          side: i % 2 === 0 ? -1 : 1,
-          phase: (i / 10),
-          speed: 1.25 + (i % 3) * 0.16,
-        });
+      for (const item of cryingItems) {
+        for (let i = 0; i < 10; i++) {
+          const mesh = new THREE.Mesh(tearGeo, tearMat);
+          disposableRoot.add(mesh);
+          teardrops.push({
+            mesh,
+            anchor: item.headAnchor,
+            side: i % 2 === 0 ? -1 : 1,
+            phase: i / 10,
+            speed: 1.25 + (i % 3) * 0.16,
+          });
+        }
       }
     }
 
@@ -439,13 +504,14 @@ export const VictoryPodium3D: React.FC<{
     const confettiColors = ['#FFD43B', '#FF6B6B', '#51CF66', '#4DABF7', '#FF85C0', '#FFA94D'];
     const confGeo = new THREE.PlaneGeometry(0.14, 0.14);
     const confettiPieces: { mesh: THREE.Mesh; baseX: number; speedY: number; phase: number; z: number }[] = [];
+    const confSpan = Math.max(4.4, totalSpan);
     for (let i = 0; i < 28; i++) {
       const mat = new THREE.MeshBasicMaterial({
         color: confettiColors[i % confettiColors.length],
         side: THREE.DoubleSide,
       });
       const m = new THREE.Mesh(confGeo, mat);
-      const bx = -2.8 + (i / 27) * 5.0;
+      const bx = -confSpan * 0.5 + (i / 27) * confSpan;
       const bz = -0.6 + ((i * 37) % 10) * 0.15;
       m.position.set(bx, 0.4 + ((i * 23) % 34) * 0.1, bz);
       disposableRoot.add(m);
@@ -458,10 +524,29 @@ export const VictoryPodium3D: React.FC<{
       });
     }
 
-    const cam = new THREE.PerspectiveCamera(34, w / h, 0.2, 40);
-    const hasFourth = entries.length >= 4;
-    cam.position.set(hasFourth ? 0.32 : -0.45, 2.55, hasFourth ? 7.35 : 6.45);
-    cam.lookAt(hasFourth ? 0.28 : -0.45, 1.38, 0);
+    const fovDeg = 34;
+    const cam = new THREE.PerspectiveCamera(fovDeg, w / h, 0.2, 40);
+    const syncCameraFraming = (cw: number, ch: number) => {
+      const aspect = Math.max(0.8, cw / Math.max(1, ch));
+      cam.aspect = aspect;
+      const halfHFovTan = Math.tan(THREE.MathUtils.degToRad(fovDeg) * 0.5) * aspect;
+      const camZ = Math.max(6.2, (totalSpan * 0.63) / halfHFovTan + 0.55);
+      cam.position.set(0, 2.55, camZ);
+      cam.lookAt(0, 1.38, 0);
+      cam.updateProjectionMatrix();
+    };
+    syncCameraFraming(w, h);
+
+    const resizeObserver =
+      typeof ResizeObserver !== 'undefined'
+        ? new ResizeObserver(() => {
+            const nw = Math.max(240, host.clientWidth || w);
+            const nh = Math.max(180, host.clientHeight || h);
+            renderer.setSize(nw, nh, false);
+            syncCameraFraming(nw, nh);
+          })
+        : null;
+    resizeObserver?.observe(host);
 
     let rafId = 0;
     let lastMs = 0;
@@ -482,19 +567,19 @@ export const VictoryPodium3D: React.FC<{
         ch.grp.rotation.z = Math.sin(elapsed * 4.4 + ch.phase) * 0.08;
       }
 
-      if (crownGroup) {
-        crownGroup.rotation.y += dt * 2.1;
-        crownGroup.position.y += Math.sin(elapsed * 4.4) * 0.004;
+      for (const cg of crownGroups) {
+        cg.grp.rotation.y += dt * 2.1;
+        cg.grp.position.y = cg.baseY + Math.sin(elapsed * 4.4 + cg.phase) * 0.07;
       }
 
       // Sad sobbing tremble & head droop for 4th place + streaming cyan teardrops!
-      if (cryingGroup) {
-        cryingGroup.rotation.x = 0.28 + Math.sin(elapsed * 8.5) * 0.07;
-        cryingGroup.rotation.z = Math.sin(elapsed * 14.0) * 0.055;
-        cryingGroup.scale.set(
-          1 + Math.sin(elapsed * 8.5) * 0.02,
-          1 - Math.sin(elapsed * 8.5) * 0.025,
-          1 + Math.sin(elapsed * 8.5) * 0.02
+      for (const ci of cryingItems) {
+        ci.grp.rotation.x = 0.28 + Math.sin(elapsed * 8.5 + ci.phase) * 0.07;
+        ci.grp.rotation.z = Math.sin(elapsed * 14.0 + ci.phase) * 0.055;
+        ci.grp.scale.set(
+          1 + Math.sin(elapsed * 8.5 + ci.phase) * 0.02,
+          1 - Math.sin(elapsed * 8.5 + ci.phase) * 0.025,
+          1 + Math.sin(elapsed * 8.5 + ci.phase) * 0.02
         );
       }
       for (const td of teardrops) {
@@ -502,9 +587,9 @@ export const VictoryPodium3D: React.FC<{
         const vx = td.side * (0.28 + u * 0.42);
         const arcY = u * 0.24 - u * u * 1.15;
         td.mesh.position.set(
-          cryingHeadAnchor.x + td.side * 0.14 + vx * u,
-          Math.max(0.06, cryingHeadAnchor.y + arcY),
-          cryingHeadAnchor.z + u * 0.22
+          td.anchor.x + td.side * 0.14 + vx * u,
+          Math.max(0.06, td.anchor.y + arcY),
+          td.anchor.z + u * 0.22
         );
         const s = u > 0.88 ? Math.max(0.15, (1 - u) / 0.12) : 0.85 + Math.sin(u * Math.PI) * 0.25;
         td.mesh.scale.setScalar(s);
@@ -525,6 +610,7 @@ export const VictoryPodium3D: React.FC<{
 
     return () => {
       cancelAnimationFrame(rafId);
+      resizeObserver?.disconnect();
       disposeObjectTree(disposableRoot);
       renderer.dispose();
       if (renderer.domElement.parentNode === host) {

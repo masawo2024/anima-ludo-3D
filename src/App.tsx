@@ -3615,7 +3615,17 @@ export default function App() {
           if (diff !== 0) return diff;
           return rankings.indexOf(a.seatIndex) - rankings.indexOf(b.seatIndex);
         });
-        const topSeriesStars = seriesSorted[0] ? (seatStars[seriesSorted[0].seatIndex] ?? 0) : 0;
+        // Competition ranking (同率順位): tied star totals share the exact same rank (e.g. 1,1,3,4 / 1,2,2,4 / 1,2,3,3)
+        const seriesRanks: number[] = [];
+        seriesSorted.forEach((p, idx) => {
+          if (idx === 0) {
+            seriesRanks.push(1);
+          } else {
+            const s = seatStars[p.seatIndex] ?? 0;
+            const prevS = seatStars[seriesSorted[idx - 1].seatIndex] ?? 0;
+            seriesRanks.push(s === prevS ? seriesRanks[idx - 1] : idx + 1);
+          }
+        });
 
         return (
           <div
@@ -3663,7 +3673,7 @@ export default function App() {
                   characterId: p.characterId,
                   name: p.name,
                   teamHex: teamColors[p.seatIndex]?.hex ?? '#D62828',
-                  rank: idx + 1,
+                  rank: totalRounds > 1 ? (seriesRanks[idx] ?? idx + 1) : idx + 1,
                 }));
                 return <VictoryPodium3D sceneRef={sceneRef} entries={podiumEntries} />;
               })()}
@@ -3677,12 +3687,13 @@ export default function App() {
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginBottom: 16 }}>
                     {seriesSorted.map((p, idx) => {
                       const s = seatStars[p.seatIndex] ?? 0;
+                      const rank = seriesRanks[idx] ?? idx + 1;
                       const bigS = Math.floor(s / 5);
                       const smallS = s % 5;
-                      const isChamp = s === topSeriesStars && s > 0;
+                      const isChamp = rank === 1;
                       const stc = teamColors[p.seatIndex];
                       const sch = getCharacter(p.characterId);
-                      const medal = isChamp ? '👑' : idx === 0 ? '🥇' : idx === 1 ? '🥈' : idx === 2 ? '🥉' : '😢';
+                      const medal = rank === 1 ? '👑' : rank === 2 ? '🥈' : rank === 3 ? '🥉' : '😢';
                       return (
                         <div
                           key={p.seatIndex}
@@ -3694,10 +3705,10 @@ export default function App() {
                             borderRadius: 16,
                             background: isChamp
                               ? 'linear-gradient(135deg, #FFF3B0 0%, #FFFCE8 100%)'
-                              : idx === 1
+                              : rank === 2
                               ? '#FAF7F0'
                               : '#FFFDF8',
-                            border: `${isChamp ? 3 : 2}px solid ${isChamp ? '#E6A817' : idx === 1 ? '#C7B89E' : '#E5D6BE'}`,
+                            border: `${isChamp ? 3 : 2}px solid ${isChamp ? '#E6A817' : rank === 2 ? '#C7B89E' : '#E5D6BE'}`,
                             boxShadow: isChamp ? '0 5px 14px rgba(212, 136, 6, 0.24)' : 'none',
                           }}
                         >
@@ -3773,7 +3784,7 @@ export default function App() {
                                 color: stc.deepHex,
                               }}
                             >
-                              {idx + 1}位
+                              {rank}位
                             </span>
                           </div>
                         </div>
@@ -3948,6 +3959,7 @@ export default function App() {
                       <div style={{ display: 'flex', flexDirection: 'column', gap: 5, marginBottom: 18 }}>
                         {seriesSorted.map((p, idx) => {
                           const s = seatStars[p.seatIndex] ?? 0;
+                          const rank = seriesRanks[idx] ?? idx + 1;
                           const bigS = Math.floor(s / 5);
                           const smallS = s % 5;
                           const stc = teamColors[p.seatIndex];
@@ -3966,7 +3978,7 @@ export default function App() {
                               }}
                             >
                               <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13, fontWeight: 900 }}>
-                                <span style={{ minWidth: 26, textAlign: 'center', color: '#7A5634' }}>{idx + 1}位</span>
+                                <span style={{ minWidth: 26, textAlign: 'center', color: '#7A5634' }}>{rank}位</span>
                                 <div
                                   style={{
                                     width: 32,
