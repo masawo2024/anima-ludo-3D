@@ -50,6 +50,7 @@ import {
 import { DiceSwipeThrowInput, LudoScene3D } from './three/LudoScene3D';
 import { TutorialModal } from './components/TutorialModal';
 import { MiniBoardSpin3D, MiniCharSpin3D, PodiumEntry, VictoryPodium3D } from './components/Mini3DWidgets';
+import { StartupSplash } from './components/StartupSplash';
 
 type ScreenMode = 'lobby' | 'playing' | 'finished';
 type TurnPhase = 'waiting_roll' | 'rolling' | 'choosing_move' | 'animating';
@@ -241,6 +242,11 @@ export default function App() {
   }, []);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [cameraTiltDeg, setCameraTiltDeg] = useState<number>(() => loadSavedTiltDeg());
+  const [edgeTiltHud, setEdgeTiltHud] = useState<{ deg: number; side: 'left' | 'right'; active: boolean } | null>(null);
+  const edgeTiltHideTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [splashMinDone, setSplashMinDone] = useState(false);
+  const [splashFading, setSplashFading] = useState(false);
+  const [splashDismissed, setSplashDismissed] = useState(false);
   const [showAnglePopover, setShowAnglePopover] = useState(false);
   const [showHudMenu, setShowHudMenu] = useState<boolean>(() =>
     typeof window !== 'undefined' ? window.innerWidth > 1020 : true
@@ -549,6 +555,20 @@ export default function App() {
     sceneRef.current = sc;
     sc.setPowerSaveMode(true);
     sc.setOnBoardRotateChange((deg) => setBoardRotationDeg(deg));
+    sc.setOnCameraTiltChange((deg, active, side) => {
+      setCameraTiltDeg(deg);
+      if (edgeTiltHideTimerRef.current) {
+        clearTimeout(edgeTiltHideTimerRef.current);
+        edgeTiltHideTimerRef.current = null;
+      }
+      setEdgeTiltHud({ deg, side: side ?? 'right', active });
+      if (!active) {
+        edgeTiltHideTimerRef.current = setTimeout(() => {
+          edgeTiltHideTimerRef.current = null;
+          setEdgeTiltHud(null);
+        }, 750);
+      }
+    });
 
     sc.preloadAssets()
       .then(() => {
@@ -565,10 +585,33 @@ export default function App() {
       });
 
     return () => {
+      if (edgeTiltHideTimerRef.current) {
+        clearTimeout(edgeTiltHideTimerRef.current);
+        edgeTiltHideTimerRef.current = null;
+      }
       sc.dispose();
       sceneRef.current = null;
     };
   }, []);
+
+  // Show the colorful splash + 4 random frolicking characters briefly even when assets are cached (tap to skip once loaded!)
+  useEffect(() => {
+    const t = setTimeout(() => setSplashMinDone(true), 2100);
+    return () => clearTimeout(t);
+  }, []);
+
+  useEffect(() => {
+    if (!assetsLoaded || !splashMinDone || splashDismissed || loadError) return;
+    setSplashFading(true);
+    const t = setTimeout(() => setSplashDismissed(true), 320);
+    return () => clearTimeout(t);
+  }, [assetsLoaded, splashMinDone, splashDismissed, loadError]);
+
+  const handleSkipSplash = useCallback(() => {
+    if (!assetsLoaded || loadError || splashDismissed) return;
+    setSplashFading(true);
+    setTimeout(() => setSplashDismissed(true), 180);
+  }, [assetsLoaded, loadError, splashDismissed]);
 
   // Update 3D board & preview whenever boardType, colorShift, or player setup changes in lobby!
   useEffect(() => {
@@ -1815,31 +1858,20 @@ export default function App() {
       {/* Fullscreen 3D Wooden Ludo Canvas (touchAction: none for crisp 1-finger orbit & 2-finger pinch zoom) */}
       <div ref={mountRef} style={{ width: '100%', height: '100%', touchAction: 'none' }} />
 
-      {/* Minimal Startup Splash */}
-      {!assetsLoaded && (
-        <div
-          style={{
-            position: 'absolute',
-            inset: 0,
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            background: 'rgba(239, 227, 208, 0.94)',
-            zIndex: 50,
-          }}
-        >
-          <div className="wood-panel" style={{ padding: '20px 34px', borderRadius: 24, textAlign: 'center' }}>
-            <div style={{ fontWeight: 900, fontSize: 19, color: '#4E3420', letterSpacing: '0.04em' }}>
-              {loadError ?? 'ちょっとまってね'}
-            </div>
-          </div>
-        </div>
+      {/* Big Colorful Startup Splash + 4 Random Frolicking Animaludo Characters */}
+      {!splashDismissed && (
+        <StartupSplash
+          loadError={loadError}
+          readyToDismiss={assetsLoaded && !loadError}
+          fadingOut={splashFading}
+          onSkip={handleSkipSplash}
+        />
       )}
 
       {/* ================================================================= */}
       {/* LOBBY / SETTINGS OVERLAY (Supports both Resume & New Game!)       */}
       {/* ================================================================= */}
-      {assetsLoaded && screen === 'lobby' && (
+      {assetsLoaded && splashDismissed && screen === 'lobby' && (
         <div className="lobby-backdrop">
           <div className="wood-panel lobby-modal animate-pop-in">
             <div className="lobby-scroll">
@@ -3302,7 +3334,77 @@ export default function App() {
                 盤面の位置・ズームをリセット
               </button>
               <div style={{ fontSize: 10, color: '#7D6046', textAlign: 'center', marginTop: 5, fontWeight: 700 }}>
-                💡 スマホ/タブレット: 1本指で盤面移動 / 2本指で回転＆ズーム
+                💡 盤面の左右辺スワイプで見下ろし角度微調整 / 1本指移動・2本指回転＆ズーム
+              </div>
+            </div>
+          )}
+
+          {/* Live Floating Overhead-Tilt Feedback Pill while Swiping Left/Right Board Edge */}
+          {edgeTiltHud && (
+            <div
+              style={{
+                position: 'absolute',
+                top: '50%',
+                ...(edgeTiltHud.side === 'left' ? { left: 14 } : { right: 14 }),
+                transform: 'translateY(-50%)',
+                zIndex: 28,
+                pointerEvents: 'none',
+                opacity: edgeTiltHud.active ? 1 : 0.72,
+                transition: 'opacity 220ms ease-out',
+              }}
+            >
+              <div
+                className="wood-panel"
+                style={{
+                  padding: '10px 9px',
+                  borderRadius: 18,
+                  display: 'flex',
+                  flexDirection: 'column',
+                  alignItems: 'center',
+                  gap: 5,
+                  minWidth: 52,
+                  boxShadow: '0 8px 22px rgba(72, 42, 12, 0.24)',
+                }}
+              >
+                <span style={{ fontSize: 9.5, fontWeight: 900, color: '#8A5A2B' }}>ななめ</span>
+                <div
+                  style={{
+                    position: 'relative',
+                    width: 8,
+                    height: 86,
+                    borderRadius: 999,
+                    background: '#E8D8BE',
+                    overflow: 'hidden',
+                    border: '1px solid #CFAF82',
+                  }}
+                >
+                  <div
+                    style={{
+                      position: 'absolute',
+                      left: 0,
+                      right: 0,
+                      bottom: 0,
+                      height: `${Math.round((edgeTiltHud.deg / 55) * 100)}%`,
+                      background: 'linear-gradient(180deg, #F08A24 0%, #D96B14 100%)',
+                      borderRadius: 999,
+                    }}
+                  />
+                </div>
+                <span style={{ fontSize: 9.5, fontWeight: 900, color: '#8A5A2B' }}>真上</span>
+                <div
+                  style={{
+                    fontSize: 12.5,
+                    fontWeight: 900,
+                    color: '#B96114',
+                    background: '#FFF4DC',
+                    border: '1.5px solid #E3BA78',
+                    borderRadius: 999,
+                    padding: '2px 7px',
+                    lineHeight: 1.2,
+                  }}
+                >
+                  {edgeTiltHud.deg}°
+                </div>
               </div>
             </div>
           )}

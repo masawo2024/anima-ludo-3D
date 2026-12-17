@@ -1,5 +1,5 @@
 // あにまるどう(Animaludo) — Offline-Ready Service Worker
-const CACHE_NAME = 'animaludo-cache-v48';
+const CACHE_NAME = 'animaludo-cache-v49';
 
 const PRECACHE_URLS = [
   './',

@@ -282,6 +282,7 @@ export class LudoScene3D {
   private onBoardEdgeOrOutsideTap: (() => void) | null = null;
   private lastRimPinClackMs = 0;
   private onBoardRotateChange: ((deg: number) => void) | null = null;
+  private onCameraTiltChange: ((deg: number, active: boolean, side: 'left' | 'right' | null) => void) | null = null;
   private diceClickable = false;
   private isDiceAnimating = false;
 
@@ -391,6 +392,9 @@ export class LudoScene3D {
   private dragStartX = 0;
   private dragStartY = 0;
   private isDraggingBoard = false;
+  private sideEdgeTiltCandidate: 'left' | 'right' | null = null;
+  private isAdjustingTilt = false;
+  private tiltDragStartDeg = 34;
   private suppressDragUntilRelease = false;
   private lastPinchDist = 0;
   private lastPinchAngle = 0;
@@ -593,6 +597,10 @@ export class LudoScene3D {
     this.onBoardRotateChange = cb;
   }
 
+  public setOnCameraTiltChange(cb: (deg: number, active: boolean, side: 'left' | 'right' | null) => void) {
+    this.onCameraTiltChange = cb;
+  }
+
   private hideAllDieReadyRings() {
     for (const ring of this.dieReadyRingMeshes) {
       ring.visible = false;
@@ -784,6 +792,8 @@ export class LudoScene3D {
       this.dieDragPointerId = null;
       this.dieDragSamples = [];
       this.dieSwipeGuideGroup.visible = false;
+      this.isAdjustingTilt = false;
+      this.sideEdgeTiltCandidate = null;
       this.isDiceAnimating = false;
       this.dieKickAnimating.fill(false);
       this.boardShakeTime = 0;
@@ -4636,8 +4646,39 @@ export class LudoScene3D {
           !this.suppressDragUntilRelease &&
           (ev.pointerType !== 'mouse' || (ev.buttons & 1) !== 0)
         ) {
-          const moved = Math.hypot(ev.clientX - this.dragStartX, ev.clientY - this.dragStartY);
-          if (moved > 8) this.isDraggingBoard = true;
+          const totalDx = ev.clientX - this.dragStartX;
+          const totalDy = ev.clientY - this.dragStartY;
+          const moved = Math.hypot(totalDx, totalDy);
+
+          // Lock gesture mode once movement passes threshold:
+          // Vertical swipe along LEFT or RIGHT edge of the board fine-tunes overhead camera tilt (0°..55°)!
+          if (!this.isDraggingBoard && !this.isAdjustingTilt && moved > 8) {
+            if (this.sideEdgeTiltCandidate !== null && Math.abs(totalDy) >= Math.abs(totalDx) * 1.1) {
+              this.isAdjustingTilt = true;
+              this.tiltDragStartDeg = this.cameraTiltDeg;
+              try {
+                this.renderer.domElement.setPointerCapture(ev.pointerId);
+              } catch {
+                // ignore
+              }
+            } else {
+              this.isDraggingBoard = true;
+            }
+          }
+
+          if (this.isAdjustingTilt) {
+            const rect = this.renderer.domElement.getBoundingClientRect();
+            // Smooth fine-grained vertical drag: swipe UP -> steeper angle (toward 55°), swipe DOWN -> flatter top-down (toward 0°)
+            const degPerPx = 55 / Math.max(220, Math.min(340, rect.height * 0.42));
+            const nextDeg = THREE.MathUtils.clamp(this.tiltDragStartDeg - totalDy * degPerPx, 0, 55);
+            this.cameraTiltDeg = nextDeg;
+            this.markActiveMotion(600);
+            this.onCameraTiltChange?.(Math.round(nextDeg), true, this.sideEdgeTiltCandidate);
+            this.activePointers.set(ev.pointerId, nextPos);
+            this.renderer.domElement.style.cursor = 'ns-resize';
+            return;
+          }
+
           if (this.isDraggingBoard) {
             const rect = this.renderer.domElement.getBoundingClientRect();
             const isMobileOrTouch = ev.pointerType === 'touch' || window.innerWidth <= 1020;
@@ -4783,9 +4824,17 @@ export class LudoScene3D {
       this.dragStartY = ev.clientY;
       this.pointerDownTimeMs = performance.now();
       this.isDraggingBoard = false;
+      this.isAdjustingTilt = false;
+      this.tiltDragStartDeg = this.cameraTiltDeg;
+      this.sideEdgeTiltCandidate = !this.lobbyOrbit ? this.detectBoardSideEdge(ev) : null;
       this.suppressDragUntilRelease = false;
     } else if (this.activePointers.size === 2) {
+      if (this.isAdjustingTilt) {
+        this.onCameraTiltChange?.(Math.round(this.cameraTiltDeg), false, this.sideEdgeTiltCandidate);
+      }
       this.isDraggingBoard = false;
+      this.isAdjustingTilt = false;
+      this.sideEdgeTiltCandidate = null;
       this.suppressDragUntilRelease = true;
       const pts = Array.from(this.activePointers.values());
       this.lastPinchDist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
@@ -4874,16 +4923,32 @@ export class LudoScene3D {
       return;
     }
 
+    const wasAdjustingTilt = this.isAdjustingTilt;
+    const tiltSide = this.sideEdgeTiltCandidate;
+
     const wasCleanTap =
       ev.type === 'pointerup' &&
       !this.lobbyOrbit &&
       !this.isDraggingBoard &&
+      !this.isAdjustingTilt &&
       !this.suppressDragUntilRelease &&
       this.activePointers.size === 1 &&
       Math.hypot(ev.clientX - this.dragStartX, ev.clientY - this.dragStartY) < 12 &&
       performance.now() - this.pointerDownTimeMs < 380;
 
     this.activePointers.delete(ev.pointerId);
+    if (wasAdjustingTilt) {
+      try {
+        if (this.renderer.domElement.hasPointerCapture(ev.pointerId)) {
+          this.renderer.domElement.releasePointerCapture(ev.pointerId);
+        }
+      } catch {
+        // ignore
+      }
+      this.isAdjustingTilt = false;
+      this.sideEdgeTiltCandidate = null;
+      this.onCameraTiltChange?.(Math.round(this.cameraTiltDeg), false, tiltSide);
+    }
     if (this.activePointers.size < 2) {
       this.lastPinchDist = 0;
       this.lastPinchAngle = 0;
@@ -4891,6 +4956,8 @@ export class LudoScene3D {
     }
     if (this.activePointers.size === 0) {
       this.isDraggingBoard = false;
+      this.isAdjustingTilt = false;
+      this.sideEdgeTiltCandidate = null;
       this.suppressDragUntilRelease = false;
       this.renderer.domElement.style.cursor = 'grab';
     }
@@ -4908,6 +4975,73 @@ export class LudoScene3D {
       }
     }
   };
+
+  /**
+   * Detect whether a pointer-down starts along the LEFT or RIGHT edge of the 3D wooden board
+   * so vertical swiping there smoothly fine-tunes the overhead camera tilt angle (0°..55°).
+   */
+  private detectBoardSideEdge(ev: PointerEvent): 'left' | 'right' | null {
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    if (rect.width < 10 || rect.height < 10) return null;
+
+    const r =
+      this.boardType === 'octagon'
+        ? 6.45
+        : this.boardType === 'round_wood'
+        ? 6.72
+        : this.boardType === 'classic_box'
+        ? 7.2
+        : 7.62;
+    const d = r * 0.72;
+    const samples: [number, number][] = [
+      [-r, 0],
+      [r, 0],
+      [0, -r],
+      [0, r],
+      [-d, -d],
+      [d, -d],
+      [-d, d],
+      [d, d],
+    ];
+
+    let minX = Infinity;
+    let maxX = -Infinity;
+    let minY = Infinity;
+    let maxY = -Infinity;
+    const tmp = new THREE.Vector3();
+    for (const [wx, wz] of samples) {
+      tmp.set(wx, BOARD_TOP_Y, wz).project(this.camera);
+      const sx = rect.left + (tmp.x * 0.5 + 0.5) * rect.width;
+      const sy = rect.top + (-tmp.y * 0.5 + 0.5) * rect.height;
+      if (sx < minX) minX = sx;
+      if (sx > maxX) maxX = sx;
+      if (sy < minY) minY = sy;
+      if (sy > maxY) maxY = sy;
+    }
+
+    const vertMargin = Math.max(44, rect.height * 0.08);
+    if (ev.clientY < minY - vertMargin || ev.clientY > maxY + vertMargin) {
+      return null;
+    }
+
+    const boardPxW = Math.max(160, maxX - minX);
+    const innerBand = Math.max(42, Math.min(84, boardPxW * 0.16));
+    const outerBand = Math.max(54, Math.min(96, rect.width * 0.12));
+
+    const leftMin = minX <= rect.left + outerBand ? rect.left : minX - outerBand;
+    const leftMax = Math.max(rect.left + Math.min(54, rect.width * 0.11), minX + innerBand);
+    if (ev.clientX >= leftMin && ev.clientX <= leftMax) {
+      return 'left';
+    }
+
+    const rightMin = Math.min(rect.right - Math.min(54, rect.width * 0.11), maxX - innerBand);
+    const rightMax = maxX >= rect.right - outerBand ? rect.right : maxX + outerBand;
+    if (ev.clientX >= rightMin && ev.clientX <= rightMax) {
+      return 'right';
+    }
+
+    return null;
+  }
 
   /** Check whether a tapped point on the board plane lies outside the wooden playing area */
   private isPointOutsideBoard(x: number, z: number): boolean {
