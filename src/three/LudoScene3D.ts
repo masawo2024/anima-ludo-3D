@@ -365,6 +365,7 @@ export class LudoScene3D {
   private elapsed = 0;
   private lobbyOrbit = true;
   private disposed = false;
+  private contextLost = false;
   private lastThrowStyle = '';
   private powerSaveMode = true;
   private activeMotionUntilMs = 0;
@@ -767,23 +768,54 @@ export class LudoScene3D {
 
   public setLobbyMode(enabled: boolean) {
     const wasLobby = this.lobbyOrbit;
+    const wasHidden = this.renderer.domElement.style.visibility !== 'visible';
     this.lobbyOrbit = enabled;
     // Hide the main background 3D board during Lobby (selected board spins inside its own mini 3D preview card!)
     this.renderer.domElement.style.visibility = enabled ? 'hidden' : 'visible';
+    if (!enabled && !wasLobby && !wasHidden && this.rafId !== 0) {
+      return;
+    }
     this.shadowDirty = true;
     this.markActiveMotion(900);
-    if (!enabled && wasLobby) {
-      // Start cleanly from directly above the board with board-locked `up`, then glide smoothly into active player's perspective!
-      const { pos, up } = this.computeTargetCameraPose(
-        this.cameraTiltDeg,
-        this.boardAzRad,
-        this.viewLeanFacingDeg
-      );
-      this.camLookCurr.copy(this.camLookTarget);
-      this.camPosCurr.set(this.camLookTarget.x, pos.y + 1.8, this.camLookTarget.z);
-      this.camera.up.copy(up);
-      this.camera.position.copy(this.camPosCurr);
-      this.camera.lookAt(this.camLookCurr);
+    if (!enabled) {
+      // Clear any stale interactive/animation flags left behind if Settings was opened mid-turn
+      this.isHoldingDie = false;
+      this.dieDragPointerId = null;
+      this.dieDragSamples = [];
+      this.dieSwipeGuideGroup.visible = false;
+      this.isDiceAnimating = false;
+      this.dieKickAnimating.fill(false);
+      this.boardShakeTime = 0;
+      this.pendingRimPinImpulses = [];
+      if (this.boardGroup) {
+        this.boardGroup.position.set(0, 0, 0);
+        this.boardGroup.rotation.set(0, 0, 0);
+      }
+
+      if (wasLobby) {
+        // Start cleanly from directly above the board with board-locked `up`, then glide smoothly into active player's perspective!
+        const { pos, up } = this.computeTargetCameraPose(
+          this.cameraTiltDeg,
+          this.boardAzRad,
+          this.viewLeanFacingDeg
+        );
+        this.camLookCurr.copy(this.camLookTarget);
+        this.camPosCurr.set(this.camLookTarget.x, pos.y + 1.8, this.camLookTarget.z);
+        this.camera.up.copy(up);
+        this.camera.position.copy(this.camPosCurr);
+        this.camera.lookAt(this.camLookCurr);
+      }
+
+      if (!this.disposed && !this.contextLost) {
+        this.handleResize();
+        this.renderer.shadowMap.needsUpdate = true;
+        this.shadowDirty = false;
+        this.renderer.render(this.scene, this.camera);
+        if (!document.hidden && this.rafId === 0) {
+          this.lastFrameMs = 0;
+          this.rafId = requestAnimationFrame(this.animate);
+        }
+      }
     }
   }
 
@@ -915,10 +947,15 @@ export class LudoScene3D {
         if ((obj as THREE.Mesh).isMesh) {
           const m = obj as THREE.Mesh;
           m.geometry?.dispose();
-          if (Array.isArray(m.material)) {
-            m.material.forEach((mat) => mat.dispose());
-          } else {
-            m.material?.dispose();
+          const mats = Array.isArray(m.material) ? m.material : [m.material];
+          for (const mat of mats) {
+            if (!mat) continue;
+            const std = mat as THREE.MeshStandardMaterial;
+            std.map?.dispose();
+            std.roughnessMap?.dispose();
+            std.bumpMap?.dispose();
+            std.normalMap?.dispose();
+            mat.dispose();
           }
         }
       });
@@ -1644,10 +1681,15 @@ export class LudoScene3D {
         if ((obj as THREE.Mesh).isMesh) {
           const m = obj as THREE.Mesh;
           m.geometry?.dispose();
-          if (Array.isArray(m.material)) {
-            m.material.forEach((mat) => mat.dispose());
-          } else {
-            m.material?.dispose();
+          const mats = Array.isArray(m.material) ? m.material : [m.material];
+          for (const mat of mats) {
+            if (!mat) continue;
+            const std = mat as THREE.MeshStandardMaterial;
+            std.map?.dispose();
+            std.roughnessMap?.dispose();
+            std.bumpMap?.dispose();
+            std.normalMap?.dispose();
+            mat.dispose();
           }
         }
       });
@@ -1746,8 +1788,51 @@ export class LudoScene3D {
 
   /** Rebuild 3D character pins for the current player configuration and token states */
   public syncTokens(players: PlayerConfig[], tokens: TokenState[]) {
-    // Remove old tokens
+    // Clear any stale animations / burst particles left over from a previous round or interrupted turn
+    this.anims = [];
+    for (const p of this.particles) {
+      this.scene.remove(p.mesh);
+    }
+    this.particles = [];
+
+    // Remove & properly dispose old token visual GPU resources (WITHOUT disposing shared GLB templates or softShadowMat!)
     for (const tv of this.tokenVisuals.values()) {
+      if (tv.rankFlagGroup) {
+        this.disposeFlagGroup(tv.rankFlagGroup);
+        tv.rankFlagGroup = undefined;
+      }
+      tv.ringMesh.geometry?.dispose();
+      (tv.ringMesh.material as THREE.Material | undefined)?.dispose();
+      tv.teamRingMesh.geometry?.dispose();
+      (tv.teamRingMesh.material as THREE.Material | undefined)?.dispose();
+      tv.shadowMesh.geometry?.dispose();
+      // Dispose the invisible hit-cylinder mesh attached directly to tv.root
+      for (const child of tv.root.children) {
+        if (
+          child !== tv.model &&
+          child !== tv.ringMesh &&
+          child !== tv.teamRingMesh &&
+          child !== tv.shadowMesh &&
+          (child as THREE.Mesh).isMesh
+        ) {
+          const cm = child as THREE.Mesh;
+          cm.geometry?.dispose();
+          if (Array.isArray(cm.material)) cm.material.forEach((mat) => mat.dispose());
+          else cm.material?.dispose();
+        }
+      }
+      // Dispose ONLY the per-token cloned PlayerColorRing material (never shared GLB geometries/materials!)
+      tv.model.traverse((obj) => {
+        if ((obj as THREE.Mesh).isMesh) {
+          const m = obj as THREE.Mesh;
+          const mats = Array.isArray(m.material) ? m.material : [m.material];
+          for (const mat of mats) {
+            if (mat && mat.name.includes('PlayerColorRing')) {
+              mat.dispose();
+            }
+          }
+        }
+      });
       this.scene.remove(tv.root);
     }
     this.tokenVisuals.clear();
@@ -4344,10 +4429,45 @@ export class LudoScene3D {
     el.addEventListener('pointerup', this.handlePointerUp);
     el.addEventListener('pointercancel', this.handlePointerUp);
     el.addEventListener('wheel', this.handleWheel, { passive: false });
+    el.addEventListener('webglcontextlost', this.handleContextLost, false);
+    el.addEventListener('webglcontextrestored', this.handleContextRestored, false);
   }
 
-  private handleVisibilityChange = () => {
+  private handleContextLost = (ev: Event) => {
+    ev.preventDefault();
+    this.contextLost = true;
+    cancelAnimationFrame(this.rafId);
+    this.rafId = 0;
+    this.lastFrameMs = 0;
+  };
+
+  private handleContextRestored = () => {
     if (this.disposed) return;
+    this.contextLost = false;
+    this.shadowDirty = true;
+    this.markActiveMotion(1000);
+    // Flag every live texture & material for clean re-upload to the restored WebGL context
+    this.scene.traverse((obj) => {
+      if ((obj as THREE.Mesh).isMesh) {
+        const m = obj as THREE.Mesh;
+        const mats = Array.isArray(m.material) ? m.material : [m.material];
+        for (const mat of mats) {
+          if (!mat) continue;
+          mat.needsUpdate = true;
+          const std = mat as THREE.MeshStandardMaterial;
+          if (std.map) std.map.needsUpdate = true;
+        }
+      }
+    });
+    this.handleResize();
+    if (!document.hidden && this.rafId === 0) {
+      this.lastFrameMs = 0;
+      this.rafId = requestAnimationFrame(this.animate);
+    }
+  };
+
+  private handleVisibilityChange = () => {
+    if (this.disposed || this.contextLost) return;
     if (document.hidden) {
       cancelAnimationFrame(this.rafId);
       this.rafId = 0;
@@ -4960,7 +5080,10 @@ export class LudoScene3D {
   };
 
   private animate = (nowMs = performance.now()) => {
-    if (this.disposed) return;
+    if (this.disposed || this.contextLost) {
+      this.rafId = 0;
+      return;
+    }
     if (document.hidden) {
       this.rafId = 0;
       return;
@@ -5346,7 +5469,10 @@ export class LudoScene3D {
     el.removeEventListener('pointerup', this.handlePointerUp);
     el.removeEventListener('pointercancel', this.handlePointerUp);
     el.removeEventListener('wheel', this.handleWheel);
+    el.removeEventListener('webglcontextlost', this.handleContextLost, false);
+    el.removeEventListener('webglcontextrestored', this.handleContextRestored, false);
     this.renderer.dispose();
+    this.renderer.forceContextLoss();
     if (el.parentElement === this.container) {
       this.container.removeChild(el);
     }

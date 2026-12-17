@@ -586,6 +586,12 @@ export default function App() {
     }
   }, [players, boardType, colorShift, tokensPerPlayer, assetsLoaded, screen, hasActiveGame, activeGameBoardType]);
 
+  // Defensive guard: whenever we are not in the lobby menu, ensure the main 3D canvas is visible and rendering
+  useEffect(() => {
+    if (!assetsLoaded || screen === 'lobby') return;
+    sceneRef.current?.setLobbyMode(false);
+  }, [assetsLoaded, screen]);
+
   // Keep 3D dice clickability & player team-colored ready markers synced with human waiting_roll state
   useEffect(() => {
     const canClickDie =
@@ -1667,6 +1673,7 @@ export default function App() {
           : getCharacter(resumeP.characterId).lines.roll;
       setSeatSpeeches((prev) => ({ ...prev, [resumeSeat]: resumeLine }));
     }
+    sceneRef.current?.setBoardType(boardType);
     sceneRef.current?.setCameraTilt(cameraTiltDeg, followPlayerView && resumeP ? resumeP.facingDeg : 0);
     sceneRef.current?.setLobbyMode(false);
     sceneRef.current?.setDiceCount(resumeDice, false);

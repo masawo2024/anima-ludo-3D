@@ -4,7 +4,130 @@ import { CharacterId } from '../data/characters';
 import { BoardType } from '../game/ludoRules';
 import { LudoScene3D } from '../three/LudoScene3D';
 
-function disposeObjectTree(root: THREE.Object3D) {
+/**
+ * Single shared offscreen WebGLRenderer for ALL mini 3D previews (board card,
+ * character preview, and 3D victory podium).
+ *
+ * Why this matters critically (especially on mobile/tablet browsers):
+ * Browsers cap simultaneous WebGL contexts at ~8 (sometimes fewer on Android).
+ * Creating a new WebGLRenderer per widget mount/re-render rapidly exhausts the
+ * context pool and causes the browser to EVICT the oldest context — which is the
+ * main 3D game board (`LudoScene3D`), turning the play screen permanently white!
+ *
+ * By rendering all mini 3D widgets through ONE lazily-created offscreen renderer
+ * and blitting each frame onto a lightweight 2D <canvas>, the entire app uses
+ * at most 2 WebGL contexts FOREVER, regardless of how many rounds or menu trips
+ * the player makes.
+ */
+let sharedMiniRenderer: THREE.WebGLRenderer | null = null;
+let sharedMiniContextLost = false;
+let sharedMiniW = 0;
+let sharedMiniH = 0;
+
+function getSharedMiniRenderer(): THREE.WebGLRenderer | null {
+  if (sharedMiniRenderer && !sharedMiniContextLost) {
+    return sharedMiniRenderer;
+  }
+  if (sharedMiniRenderer) {
+    try {
+      sharedMiniRenderer.dispose();
+    } catch {
+      // ignore
+    }
+    sharedMiniRenderer = null;
+  }
+  try {
+    const renderer = new THREE.WebGLRenderer({
+      antialias: true,
+      alpha: true,
+      powerPreference: 'low-power',
+      preserveDrawingBuffer: false,
+    });
+    renderer.setPixelRatio(1); // Backing resolution is explicitly controlled per-blit
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.1;
+
+    const canvas = renderer.domElement;
+    canvas.addEventListener(
+      'webglcontextlost',
+      (ev) => {
+        ev.preventDefault();
+        sharedMiniContextLost = true;
+      },
+      false
+    );
+    canvas.addEventListener(
+      'webglcontextrestored',
+      () => {
+        sharedMiniContextLost = false;
+      },
+      false
+    );
+
+    sharedMiniRenderer = renderer;
+    sharedMiniContextLost = false;
+    sharedMiniW = 0;
+    sharedMiniH = 0;
+    return renderer;
+  } catch (err) {
+    console.warn('Failed to create shared mini 3D renderer:', err);
+    return null;
+  }
+}
+
+/**
+ * Render `scene` with `camera` via the shared offscreen WebGLRenderer and blit
+ * the resulting frame onto a target 2D `<canvas>`.
+ */
+function renderTo2DCanvas(
+  targetCanvas: HTMLCanvasElement,
+  ctx2d: CanvasRenderingContext2D,
+  scene: THREE.Scene,
+  camera: THREE.Camera,
+  cssW: number,
+  cssH: number,
+  dprCap: number,
+  clearHex: number | null,
+  clearAlpha: number,
+  exposure = 1.1
+) {
+  const renderer = getSharedMiniRenderer();
+  if (!renderer || sharedMiniContextLost) return;
+
+  const dpr = Math.min(window.devicePixelRatio || 1, dprCap);
+  const pxW = Math.max(1, Math.round(cssW * dpr));
+  const pxH = Math.max(1, Math.round(cssH * dpr));
+
+  if (targetCanvas.width !== pxW || targetCanvas.height !== pxH) {
+    targetCanvas.width = pxW;
+    targetCanvas.height = pxH;
+  }
+  if (sharedMiniW !== pxW || sharedMiniH !== pxH) {
+    renderer.setSize(pxW, pxH, false);
+    sharedMiniW = pxW;
+    sharedMiniH = pxH;
+  }
+
+  renderer.toneMappingExposure = exposure;
+  if (clearHex !== null) {
+    renderer.setClearColor(clearHex, clearAlpha);
+  } else {
+    renderer.setClearColor(0x000000, 0);
+  }
+
+  renderer.clear();
+  renderer.render(scene, camera);
+
+  ctx2d.clearRect(0, 0, pxW, pxH);
+  ctx2d.drawImage(renderer.domElement, 0, 0, pxW, pxH);
+}
+
+/**
+ * Dispose ONLY geometries, materials, and textures freshly owned by a mini preview
+ * (podium blocks, crowns, plaques, confetti, preview board meshes).
+ * NEVER call this on cloned GLB character models from `LudoScene3D.cloneCharacterModel()`!
+ */
+function disposeOwnedObjectTree(root: THREE.Object3D) {
   root.traverse((obj) => {
     if ((obj as THREE.Mesh).isMesh) {
       const m = obj as THREE.Mesh;
@@ -14,7 +137,30 @@ function disposeObjectTree(root: THREE.Object3D) {
         if (!mat) continue;
         const std = mat as THREE.MeshStandardMaterial;
         std.map?.dispose();
+        std.roughnessMap?.dispose();
+        std.bumpMap?.dispose();
+        std.normalMap?.dispose();
         mat.dispose();
+      }
+    }
+  });
+}
+
+/**
+ * Safely clean up a character model returned by `mainScene.cloneCharacterModel()`.
+ * `Object3D.clone(true)` shares BufferGeometries and non-ring Materials/Textures
+ * directly with `LudoScene3D.modelTemplates` — disposing them would corrupt the
+ * main game board! Only dispose the cloned `PlayerColorRing` material.
+ */
+function disposeClonedCharacterModel(model: THREE.Object3D) {
+  model.traverse((obj) => {
+    if ((obj as THREE.Mesh).isMesh) {
+      const m = obj as THREE.Mesh;
+      const mats = Array.isArray(m.material) ? m.material : [m.material];
+      for (const mat of mats) {
+        if (mat && mat.name.includes('PlayerColorRing')) {
+          mat.dispose();
+        }
       }
     }
   });
@@ -59,14 +205,15 @@ export const MiniBoardSpin3D: React.FC<{
     const w = Math.max(120, host.clientWidth || 160);
     const h = Math.max(72, host.clientHeight || 82);
 
-    const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, powerPreference: 'low-power' });
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.35));
-    renderer.setSize(w, h);
-    renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.08;
-    renderer.setClearColor(0x000000, 0);
+    const canvas = document.createElement('canvas');
+    canvas.style.width = '100%';
+    canvas.style.height = '100%';
+    canvas.style.display = 'block';
+    const ctx2d = canvas.getContext('2d');
+    if (!ctx2d) return;
+
     host.innerHTML = '';
-    host.appendChild(renderer.domElement);
+    host.appendChild(canvas);
 
     const scene = new THREE.Scene();
     const hemi = new THREE.HemisphereLight('#FFF9EE', '#C8A882', 1.2);
@@ -96,20 +243,19 @@ export const MiniBoardSpin3D: React.FC<{
     const loop = (now: number) => {
       rafId = requestAnimationFrame(loop);
       if (document.hidden) return;
-      if (lastMs && now - lastMs < 30) return; // Smooth ~30fps for low battery cost!
+      if (lastMs && now - lastMs < 33) return; // Smooth ~30fps for low battery cost
       const dt = lastMs ? Math.min((now - lastMs) / 1000, 0.08) : 0.032;
       lastMs = now;
       boardGroup.rotation.y += dt * 0.72;
-      renderer.render(scene, cam);
+      renderTo2DCanvas(canvas, ctx2d, scene, cam, w, h, 1.35, null, 0, 1.08);
     };
     rafId = requestAnimationFrame(loop);
 
     return () => {
       cancelAnimationFrame(rafId);
-      disposeObjectTree(boardGroup);
-      renderer.dispose();
-      if (renderer.domElement.parentNode === host) {
-        host.removeChild(renderer.domElement);
+      disposeOwnedObjectTree(boardGroup);
+      if (canvas.parentNode === host) {
+        host.removeChild(canvas);
       }
     };
   }, [sceneRef, boardType, colorShift]);
@@ -149,14 +295,18 @@ export const MiniCharSpin3D: React.FC<{
     const w = Math.max(88, host.clientWidth || 96);
     const h = Math.max(88, host.clientHeight || 96);
 
-    const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, powerPreference: 'low-power' });
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
-    renderer.setSize(w, h);
-    renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.12;
-    renderer.setClearColor(0x000000, 0);
+    const canvas = document.createElement('canvas');
+    canvas.style.width = '100%';
+    canvas.style.height = '100%';
+    canvas.style.display = 'block';
+    const ctx2d = canvas.getContext('2d');
+    if (!ctx2d) {
+      disposeClonedCharacterModel(model);
+      return;
+    }
+
     host.innerHTML = '';
-    host.appendChild(renderer.domElement);
+    host.appendChild(canvas);
 
     const scene = new THREE.Scene();
     const hemi = new THREE.HemisphereLight('#FFFBF2', '#D4B690', 1.25);
@@ -187,22 +337,22 @@ export const MiniCharSpin3D: React.FC<{
     const loop = (now: number) => {
       rafId = requestAnimationFrame(loop);
       if (document.hidden) return;
-      if (lastMs && now - lastMs < 24) return; // Smooth ~40fps
+      if (lastMs && now - lastMs < 26) return; // Smooth ~38fps
       const dt = lastMs ? Math.min((now - lastMs) / 1000, 0.08) : 0.025;
       lastMs = now;
       elapsed += dt;
       pivot.rotation.y += dt * 1.15;
       pivot.position.y = Math.sin(elapsed * 3.2) * 0.04;
-      renderer.render(scene, cam);
+      renderTo2DCanvas(canvas, ctx2d, scene, cam, w, h, 1.4, null, 0, 1.12);
     };
     rafId = requestAnimationFrame(loop);
 
     return () => {
       cancelAnimationFrame(rafId);
-      disposeObjectTree(pivot);
-      renderer.dispose();
-      if (renderer.domElement.parentNode === host) {
-        host.removeChild(renderer.domElement);
+      // ONLY dispose the cloned PlayerColorRing material — NEVER shared GLB geometries/materials!
+      disposeClonedCharacterModel(model);
+      if (canvas.parentNode === host) {
+        host.removeChild(canvas);
       }
     };
   }, [sceneRef, charId, teamHex]);
@@ -231,35 +381,44 @@ export interface PodiumEntry {
 
 /**
  * 3. Grand Series Finale 3D Award Ceremony Stage!
- * - 1st, 2nd, 3rd place characters stand celebrating on a handcrafted wooden 3-tier podium (お立ち台)
- *   with a spinning golden crown above 1st place & dancing confetti sparkles!
- * - 4th place character stands beside the podium visibly CRYING with drooped head, trembling shoulders,
- *   and animated 3D cyan teardrop droplets splashing out from both eyes!
+ * - 1st, 2nd, 3rd place characters (including tied ranks!) stand celebrating on handcrafted
+ *   wooden podium steps (お立ち台) with spinning golden crowns above all 1st-place winners
+ *   and dancing confetti sparkles!
+ * - 4th place character stands beside the podium visibly CRYING with drooped head, trembling
+ *   shoulders, and animated 3D cyan teardrop droplets splashing out from both eyes!
  */
 export const VictoryPodium3D: React.FC<{
   sceneRef: React.RefObject<LudoScene3D | null>;
   entries: PodiumEntry[];
 }> = ({ sceneRef, entries }) => {
   const hostRef = useRef<HTMLDivElement | null>(null);
+  const entriesRef = useRef<PodiumEntry[]>(entries);
+  entriesRef.current = entries;
+
+  // Stable primitive signature so unrelated parent re-renders NEVER tear down / rebuild the 3D podium!
+  const entriesKey = entries
+    .slice(0, 4)
+    .map((e) => `${e.seatIndex}:${e.characterId}:${e.teamHex}:${e.rank}`)
+    .join('|');
 
   useEffect(() => {
     const host = hostRef.current;
     const mainScene = sceneRef.current;
-    if (!host || !mainScene || entries.length === 0) return;
+    const currentEntries = entriesRef.current;
+    if (!host || !mainScene || currentEntries.length === 0) return;
 
-    const w = Math.max(260, host.clientWidth || 400);
-    const h = Math.max(190, host.clientHeight || 215);
+    let cssW = Math.max(260, host.clientWidth || 400);
+    let cssH = Math.max(190, host.clientHeight || 215);
 
-    const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: false, powerPreference: 'low-power' });
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.35));
-    renderer.setSize(w, h);
-    renderer.domElement.style.width = '100%';
-    renderer.domElement.style.height = '100%';
-    renderer.domElement.style.display = 'block';
-    renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.1;
+    const canvas = document.createElement('canvas');
+    canvas.style.width = '100%';
+    canvas.style.height = '100%';
+    canvas.style.display = 'block';
+    const ctx2d = canvas.getContext('2d');
+    if (!ctx2d) return;
+
     host.innerHTML = '';
-    host.appendChild(renderer.domElement);
+    host.appendChild(canvas);
 
     const scene = new THREE.Scene();
     scene.background = new THREE.Color('#F8E9CF');
@@ -272,12 +431,15 @@ export const VictoryPodium3D: React.FC<{
     rim.position.set(-6, 7, -4);
     scene.add(hemi, key, rim);
 
-    const disposableRoot = new THREE.Group();
-    scene.add(disposableRoot);
+    // Separate owned stage geometry/materials from cloned GLB character models so cleanup NEVER corrupts LudoScene3D!
+    const ownedStageRoot = new THREE.Group();
+    const charModelsRoot = new THREE.Group();
+    const clonedCharModels: THREE.Object3D[] = [];
+    scene.add(ownedStageRoot, charModelsRoot);
 
     // Group entries by competition rank (supports tied 1st, 2nd, 3rd sharing the same podium block!)
     const byRank: Record<number, PodiumEntry[]> = { 1: [], 2: [], 3: [], 4: [] };
-    entries.slice(0, 4).forEach((ent, idx) => {
+    currentEntries.slice(0, 4).forEach((ent, idx) => {
       const r = Math.min(4, Math.max(1, ent.rank || idx + 1));
       byRank[r].push(ent);
     });
@@ -320,12 +482,12 @@ export const VictoryPodium3D: React.FC<{
       floorMat
     );
     floor.position.y = -0.175;
-    disposableRoot.add(floor);
+    ownedStageRoot.add(floor);
 
     const carpetMat = new THREE.MeshStandardMaterial({ color: '#C93A3A', roughness: 0.72 });
     const carpet = new THREE.Mesh(new THREE.BoxGeometry(Math.max(5.2, totalSpan + 0.9), 0.04, 2.5), carpetMat);
     carpet.position.set(0, 0.02, 0.2);
-    disposableRoot.add(carpet);
+    ownedStageRoot.add(carpet);
 
     // Handcrafted Wooden Podium blocks (dynamically sized for tied winners!)
     const podiumWoodMat = new THREE.MeshStandardMaterial({ color: '#B87E43', roughness: 0.45, metalness: 0.05 });
@@ -340,14 +502,14 @@ export const VictoryPodium3D: React.FC<{
 
       const block = new THREE.Mesh(new THREE.BoxGeometry(blk.w, blk.h, 1.32), podiumWoodMat);
       block.position.set(cx, blk.h * 0.5, 0);
-      disposableRoot.add(block);
+      ownedStageRoot.add(block);
 
       const trim = new THREE.Mesh(
         new THREE.BoxGeometry(blk.w + 0.08, 0.11, 1.38),
         new THREE.MeshStandardMaterial({ color: meta.topColor, roughness: 0.28, metalness: 0.38 })
       );
       trim.position.set(cx, blk.h - 0.03, 0);
-      disposableRoot.add(trim);
+      ownedStageRoot.add(trim);
 
       const plaqueTex = createPlaqueTexture(blk.rank, meta.plaqueBg, meta.plaqueBorder, meta.plaqueTxt);
       const plaque = new THREE.Mesh(
@@ -355,7 +517,7 @@ export const VictoryPodium3D: React.FC<{
         new THREE.MeshBasicMaterial({ map: plaqueTex })
       );
       plaque.position.set(cx, blk.h * 0.5, 0.67);
-      disposableRoot.add(plaque);
+      ownedStageRoot.add(plaque);
 
       // Place all characters sharing this rank side-by-side on the block
       const members = byRank[blk.rank];
@@ -366,6 +528,8 @@ export const VictoryPodium3D: React.FC<{
       members.forEach((ent, mi) => {
         const model = mainScene.cloneCharacterModel(ent.characterId, ent.teamHex);
         if (!model) return;
+        clonedCharModels.push(model);
+
         model.scale.setScalar(charScale);
         const box = new THREE.Box3().setFromObject(model);
         const center = new THREE.Vector3();
@@ -379,7 +543,7 @@ export const VictoryPodium3D: React.FC<{
         const grp = new THREE.Group();
         grp.add(model);
         grp.position.set(slotX, slotY, 0);
-        disposableRoot.add(grp);
+        charModelsRoot.add(grp);
 
         const phase = charIdxCounter * 1.35;
         charIdxCounter++;
@@ -413,7 +577,7 @@ export const VictoryPodium3D: React.FC<{
           const topH = Math.max(1.1, box.max.y - box.min.y);
           const crownY = slotY + topH + 0.34;
           crown.position.set(slotX, crownY, 0);
-          disposableRoot.add(crown);
+          ownedStageRoot.add(crown);
           crownGroups.push({ grp: crown, baseY: crownY, phase });
         }
       });
@@ -423,6 +587,8 @@ export const VictoryPodium3D: React.FC<{
     cryingList.forEach((ent, ci) => {
       const model = mainScene.cloneCharacterModel(ent.characterId, ent.teamHex);
       if (!model) return;
+      clonedCharModels.push(model);
+
       model.scale.setScalar(0.88);
       const box = new THREE.Box3().setFromObject(model);
       const center = new THREE.Vector3();
@@ -437,7 +603,7 @@ export const VictoryPodium3D: React.FC<{
       grp.add(model);
       grp.position.set(slotX, slotY, slotZ);
       grp.rotation.y = -0.32;
-      disposableRoot.add(grp);
+      charModelsRoot.add(grp);
 
       const charH = Math.max(1.1, box.max.y - box.min.y);
       const headAnchor = new THREE.Vector3(slotX - 0.05, slotY + charH * 0.62, slotZ + 0.32);
@@ -455,7 +621,7 @@ export const VictoryPodium3D: React.FC<{
       );
       puddle.rotation.x = -Math.PI / 2;
       puddle.position.set(slotX, 0.048, slotZ + 0.14);
-      disposableRoot.add(puddle);
+      ownedStageRoot.add(puddle);
 
       // Cute gloomy mini raincloud hovering over 4th place's head
       const cloudGrp = new THREE.Group();
@@ -472,7 +638,7 @@ export const VictoryPodium3D: React.FC<{
         cloudGrp.add(puff);
       }
       cloudGrp.position.set(slotX, slotY + charH + 0.44, slotZ);
-      disposableRoot.add(cloudGrp);
+      ownedStageRoot.add(cloudGrp);
     });
 
     // Animated 3D cyan teardrop droplets arcing & splashing from BOTH eyes of each 4th-place character!
@@ -488,7 +654,7 @@ export const VictoryPodium3D: React.FC<{
       for (const item of cryingItems) {
         for (let i = 0; i < 10; i++) {
           const mesh = new THREE.Mesh(tearGeo, tearMat);
-          disposableRoot.add(mesh);
+          ownedStageRoot.add(mesh);
           teardrops.push({
             mesh,
             anchor: item.headAnchor,
@@ -514,7 +680,7 @@ export const VictoryPodium3D: React.FC<{
       const bx = -confSpan * 0.5 + (i / 27) * confSpan;
       const bz = -0.6 + ((i * 37) % 10) * 0.15;
       m.position.set(bx, 0.4 + ((i * 23) % 34) * 0.1, bz);
-      disposableRoot.add(m);
+      ownedStageRoot.add(m);
       confettiPieces.push({
         mesh: m,
         baseX: bx,
@@ -525,25 +691,24 @@ export const VictoryPodium3D: React.FC<{
     }
 
     const fovDeg = 34;
-    const cam = new THREE.PerspectiveCamera(fovDeg, w / h, 0.2, 40);
+    const cam = new THREE.PerspectiveCamera(fovDeg, cssW / cssH, 0.2, 40);
     const syncCameraFraming = (cw: number, ch: number) => {
-      const aspect = Math.max(0.8, cw / Math.max(1, ch));
+      cssW = Math.max(240, cw);
+      cssH = Math.max(180, ch);
+      const aspect = Math.max(0.8, cssW / Math.max(1, cssH));
       cam.aspect = aspect;
       const halfHFovTan = Math.tan(THREE.MathUtils.degToRad(fovDeg) * 0.5) * aspect;
-      const camZ = Math.max(6.2, (totalSpan * 0.63) / halfHFovTan + 0.55);
-      cam.position.set(0, 2.55, camZ);
-      cam.lookAt(0, 1.38, 0);
+      const camZ = Math.max(6.4, (totalSpan * 0.63) / halfHFovTan + 0.55);
+      cam.position.set(0, 2.58, camZ);
+      cam.lookAt(0, 1.44, 0);
       cam.updateProjectionMatrix();
     };
-    syncCameraFraming(w, h);
+    syncCameraFraming(cssW, cssH);
 
     const resizeObserver =
       typeof ResizeObserver !== 'undefined'
         ? new ResizeObserver(() => {
-            const nw = Math.max(240, host.clientWidth || w);
-            const nh = Math.max(180, host.clientHeight || h);
-            renderer.setSize(nw, nh, false);
-            syncCameraFraming(nw, nh);
+            syncCameraFraming(host.clientWidth || cssW, host.clientHeight || cssH);
           })
         : null;
     resizeObserver?.observe(host);
@@ -554,7 +719,7 @@ export const VictoryPodium3D: React.FC<{
     const loop = (now: number) => {
       rafId = requestAnimationFrame(loop);
       if (document.hidden) return;
-      if (lastMs && now - lastMs < 24) return;
+      if (lastMs && now - lastMs < 26) return;
       const dt = lastMs ? Math.min((now - lastMs) / 1000, 0.08) : 0.025;
       lastMs = now;
       elapsed += dt;
@@ -604,20 +769,23 @@ export const VictoryPodium3D: React.FC<{
         cp.mesh.rotation.y += dt * 2.4;
       }
 
-      renderer.render(scene, cam);
+      renderTo2DCanvas(canvas, ctx2d, scene, cam, cssW, cssH, 1.35, 0xf8e9cf, 1, 1.1);
     };
     rafId = requestAnimationFrame(loop);
 
     return () => {
       cancelAnimationFrame(rafId);
       resizeObserver?.disconnect();
-      disposeObjectTree(disposableRoot);
-      renderer.dispose();
-      if (renderer.domElement.parentNode === host) {
-        host.removeChild(renderer.domElement);
+      // Dispose ONLY owned podium/prop resources; NEVER dispose shared GLB character geometries/materials!
+      disposeOwnedObjectTree(ownedStageRoot);
+      for (const m of clonedCharModels) {
+        disposeClonedCharacterModel(m);
+      }
+      if (canvas.parentNode === host) {
+        host.removeChild(canvas);
       }
     };
-  }, [sceneRef, entries]);
+  }, [sceneRef, entriesKey]);
 
   return (
     <div
