@@ -26,7 +26,7 @@ import {
 
 const BOARD_TOP_Y = 0.30;
 const PIN_SCALE = 0.72;
-const MAX_DICE = 4;
+const MAX_DICE = 6;
 // Accurate physical radii so dice and 3D pins NEVER clip into each other
 const DIE_PIN_MIN_DIST = 1.05;
 const DIE_DIE_MIN_DIST = 1.18;
@@ -37,7 +37,8 @@ function getDieScaleForCount(count: number): number {
   if (count <= 1) return 1.08;
   if (count === 2) return 0.96;
   if (count === 3) return 0.88;
-  return 0.82;
+  if (count === 4) return 0.82;
+  return 0.76;
 }
 
 function getDiceClusterOffsets(count: number, spacing = 0.72): [number, number][] {
@@ -50,11 +51,30 @@ function getDiceClusterOffsets(count: number, spacing = 0.72): [number, number][
       [0, -spacing * 0.82],
     ];
   }
+  if (count === 4) {
+    return [
+      [-spacing * 0.84, -spacing * 0.84],
+      [spacing * 0.84, -spacing * 0.84],
+      [-spacing * 0.84, spacing * 0.84],
+      [spacing * 0.84, spacing * 0.84],
+    ];
+  }
+  if (count === 5) {
+    return [
+      [-spacing * 1.12, -spacing * 0.76],
+      [0, -spacing * 0.98],
+      [spacing * 1.12, -spacing * 0.76],
+      [-spacing * 0.78, spacing * 0.84],
+      [spacing * 0.78, spacing * 0.84],
+    ];
+  }
   return [
-    [-spacing * 0.84, -spacing * 0.84],
-    [spacing * 0.84, -spacing * 0.84],
-    [-spacing * 0.84, spacing * 0.84],
-    [spacing * 0.84, spacing * 0.84],
+    [-spacing * 1.16, -spacing * 0.78],
+    [0, -spacing * 0.78],
+    [spacing * 1.16, -spacing * 0.78],
+    [-spacing * 1.16, spacing * 0.78],
+    [0, spacing * 0.78],
+    [spacing * 1.16, spacing * 0.78],
   ];
 }
 
@@ -405,6 +425,8 @@ export class LudoScene3D {
     this.renderer.shadowMap.type = THREE.PCFShadowMap;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.08;
+    // Start hidden behind the clean wooden lobby menu; becomes visible when entering gameplay!
+    this.renderer.domElement.style.visibility = 'hidden';
     container.appendChild(this.renderer.domElement);
 
     this.setupLights();
@@ -746,6 +768,8 @@ export class LudoScene3D {
   public setLobbyMode(enabled: boolean) {
     const wasLobby = this.lobbyOrbit;
     this.lobbyOrbit = enabled;
+    // Hide the main background 3D board during Lobby (selected board spins inside its own mini 3D preview card!)
+    this.renderer.domElement.style.visibility = enabled ? 'hidden' : 'visible';
     this.shadowDirty = true;
     this.markActiveMotion(900);
     if (!enabled && wasLobby) {
@@ -761,6 +785,52 @@ export class LudoScene3D {
       this.camera.position.copy(this.camPosCurr);
       this.camera.lookAt(this.camLookCurr);
     }
+  }
+
+  /** Build a standalone 3D board Group for live rotating miniature board previews in the Lobby menu */
+  public createBoardPreviewGroup(type: BoardType, colorShift = this.colorShift): THREE.Group {
+    const prevShift = this.colorShift;
+    this.colorShift = ((colorShift % 4) + 4) % 4;
+    let grp: THREE.Group;
+    try {
+      if (type === 'octagon') grp = this.buildOctagonBoard(true);
+      else if (type === 'round_wood') grp = this.buildRoundWoodBoard(true);
+      else if (type === 'classic_box') grp = this.buildClassicBoxBoard(true);
+      else grp = this.buildSquareClassicBoard(true);
+    } finally {
+      this.colorShift = prevShift;
+    }
+    return grp;
+  }
+
+  /** Clone a preloaded 3D character GLB model (optionally tinted to a team color) for live 3D previews & podium! */
+  public cloneCharacterModel(charId: CharacterId, teamHex?: string): THREE.Object3D | null {
+    const tmpl = this.modelTemplates.get(charId);
+    if (!tmpl) return null;
+    const clone = tmpl.clone(true);
+    if (teamHex) {
+      const teamColor = new THREE.Color(teamHex);
+      clone.traverse((child) => {
+        if ((child as THREE.Mesh).isMesh) {
+          const mesh = child as THREE.Mesh;
+          if (Array.isArray(mesh.material)) {
+            mesh.material = mesh.material.map((mat) => {
+              if (mat.name.includes('PlayerColorRing')) {
+                const c = mat.clone() as THREE.MeshStandardMaterial;
+                c.color.copy(teamColor);
+                return c;
+              }
+              return mat;
+            });
+          } else if (mesh.material && mesh.material.name.includes('PlayerColorRing')) {
+            const c = mesh.material.clone() as THREE.MeshStandardMaterial;
+            c.color.copy(teamColor);
+            mesh.material = c;
+          }
+        }
+      });
+    }
+    return clone;
   }
 
   /** Manually rotate the wooden board by `deltaDeg` (e.g. +90 or -90 degrees) */
@@ -2145,8 +2215,9 @@ export class LudoScene3D {
     // Determine which lead tokenId should hold which rank flag (1-based)
     const desiredFlags = new Map<string, { rank: number; teamHex: string }>();
     rankings.forEach((seatIdx, rIdx) => {
-      const seatFinished = tokens.filter((t) => t.seatIndex === seatIdx && t.finished);
-      if (seatFinished.length < 4) return;
+      const seatAll = tokens.filter((t) => t.seatIndex === seatIdx);
+      const seatFinished = seatAll.filter((t) => t.finished);
+      if (seatAll.length === 0 || seatFinished.length < seatAll.length) return;
       // Lead finished pin = deepest goal slot (highest progress, i.e., goalZoneMax)
       seatFinished.sort((a, b) => (b.progress !== a.progress ? b.progress - a.progress : a.tokenIndex - b.tokenIndex));
       const lead = seatFinished[0];
@@ -4933,17 +5004,8 @@ export class LudoScene3D {
     }
 
     if (this.lobbyOrbit) {
-      const angle = this.elapsed * 0.22;
-      const distScale =
-        (this.boardType === 'octagon' || this.boardType === 'round_wood' ? 1 / 1.2 : 1.0) *
-        this.getAspectDistScale();
-      this.camera.up.set(0, 1, 0);
-      this.camera.position.set(
-        Math.sin(angle) * 16.5 * distScale,
-        13.8 * distScale,
-        Math.cos(angle) * 16.5 * distScale
-      );
-      this.camera.lookAt(0, 0.3, 0);
+      // Main background board is hidden in Lobby (selected miniature board spins inside the menu card instead!)
+      return;
     } else {
       // Smoothly damp manual board rotation ONLY (never changed automatically on turn switch!)
       const azAlpha = 1 - Math.exp(-dt * 9.0);

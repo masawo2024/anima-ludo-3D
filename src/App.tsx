@@ -49,6 +49,7 @@ import {
 } from './game/ludoRules';
 import { DiceSwipeThrowInput, LudoScene3D } from './three/LudoScene3D';
 import { TutorialModal } from './components/TutorialModal';
+import { MiniBoardSpin3D, MiniCharSpin3D, PodiumEntry, VictoryPodium3D } from './components/Mini3DWidgets';
 
 type ScreenMode = 'lobby' | 'playing' | 'finished';
 type TurnPhase = 'waiting_roll' | 'rolling' | 'choosing_move' | 'animating';
@@ -58,6 +59,8 @@ const TILT_STORAGE_KEY = 'animaludo_tilt_deg';
 const RANK_STAR_REWARDS = [3, 2, 1, 0] as const;
 const ROUND_PRESETS = [1, 3, 5, 7, 10] as const;
 const DICE_COUNT_OPTIONS = [1, 2, 3, 4] as const;
+const TOKEN_COUNT_OPTIONS = [1, 2, 3, 4] as const;
+const ACCEL_TURN_PRESETS = [0, 10, 20, 30] as const;
 const TILT_PRESETS: { deg: number; label: string }[] = [
   { deg: 0, label: '真上 0°' },
   { deg: 18, label: 'ゆるめ 18°' },
@@ -146,6 +149,18 @@ const COUNT_WORDS = [
   'にじゅうに！',
   'にじゅうさん！',
   'にじゅうよん！',
+  'にじゅうご！',
+  'にじゅうろく！',
+  'にじゅうなな！',
+  'にじゅうはち！',
+  'にじゅうきゅう！',
+  'さんじゅう！',
+  'さんじゅういち！',
+  'さんじゅうに！',
+  'さんじゅうさん！',
+  'さんじゅうし！',
+  'さんじゅうご！',
+  'さんじゅうろく！',
 ];
 
 const DEFAULT_PLAYERS: PlayerConfig[] = [
@@ -173,6 +188,8 @@ export default function App() {
   const [screen, setScreen] = useState<ScreenMode>('lobby');
   const [boardType, setBoardType] = useState<BoardType>('octagon');
   const [activeGameBoardType, setActiveGameBoardType] = useState<BoardType | null>(null);
+  const [tokensPerPlayer, setTokensPerPlayer] = useState<number>(4); // 1..4 configurable (default 4!)
+  const [activeGameTokensPerPlayer, setActiveGameTokensPerPlayer] = useState<number | null>(null);
   const [hasActiveGame, setHasActiveGame] = useState(false);
   const [pausedFromFinished, setPausedFromFinished] = useState(false);
   const [charPreview, setCharPreview] = useState<{
@@ -296,6 +313,8 @@ export default function App() {
   optionalRulesRef.current = optionalRules;
   const boardTypeRef = useRef(boardType);
   boardTypeRef.current = boardType;
+  const tokensPerPlayerRef = useRef(tokensPerPlayer);
+  tokensPerPlayerRef.current = tokensPerPlayer;
   const colorShiftRef = useRef(colorShift);
   colorShiftRef.current = colorShift;
   const totalRoundsRef = useRef(totalRounds);
@@ -325,7 +344,10 @@ export default function App() {
   }, [clearStarterRouletteTimers]);
 
   const teamColors = useMemo(() => getBoardTeamColors(boardType, colorShift), [boardType, colorShift]);
-  const canResume = hasActiveGame && activeGameBoardType === boardType;
+  const canResume =
+    hasActiveGame &&
+    activeGameBoardType === boardType &&
+    (activeGameTokensPerPlayer === null || activeGameTokensPerPlayer === tokensPerPlayer);
 
   const activePlayers = useMemo(() => players.filter((p) => p.type !== 'none'), [players]);
 
@@ -556,13 +578,13 @@ export default function App() {
     sc.setBoardType(boardType);
     sc.setColorShift(colorShift);
     if (!hasActiveGame || activeGameBoardType !== boardType) {
-      const previewTokens = createInitialTokens(players);
+      const previewTokens = createInitialTokens(players, tokensPerPlayer);
       sc.syncTokens(players, previewTokens);
     } else {
       // Keep paused board positions while live-updating character models & team colors!
       sc.syncTokens(players, tokensRef.current);
     }
-  }, [players, boardType, colorShift, assetsLoaded, screen, hasActiveGame, activeGameBoardType]);
+  }, [players, boardType, colorShift, tokensPerPlayer, assetsLoaded, screen, hasActiveGame, activeGameBoardType]);
 
   // Keep 3D dice clickability & player team-colored ready markers synced with human waiting_roll state
   useEffect(() => {
@@ -578,7 +600,20 @@ export default function App() {
     sceneRef.current?.setDiceCount(turnDiceInfo.count, false);
   }, [assetsLoaded, screen, phase, turnDiceInfo.count]);
 
-  // Keep 3D waving rank flags synced on the lead finished pin of any 4-pin completed team!
+  // Play looping Victory Ceremony BGM during the Grand Series Finale podium ceremony!
+  useEffect(() => {
+    const isGrandFinale = screen === 'finished' && currentRound >= totalRounds;
+    if (isGrandFinale && !muted) {
+      voiceEngine.startVictoryBgm(1550);
+    } else {
+      voiceEngine.stopVictoryBgm();
+    }
+    return () => {
+      voiceEngine.stopVictoryBgm();
+    };
+  }, [screen, currentRound, totalRounds, muted]);
+
+  // Keep 3D waving rank flags synced on the lead finished pin of any completed team!
   useEffect(() => {
     if (!assetsLoaded) return;
     sceneRef.current?.syncRankFlags(tokens, rankings);
@@ -1007,11 +1042,12 @@ export default function App() {
         }
         sayLine(mover.seatIndex, `👑 ${moverChar.lines.goal}`);
 
+        const totalForSeat = nextTokens.filter((t) => t.seatIndex === move.seatIndex).length;
         const finishedCount = nextTokens.filter(
           (t) => t.seatIndex === move.seatIndex && t.finished
         ).length;
 
-        if (finishedCount === 4 && !updatedRankings.includes(move.seatIndex)) {
+        if (totalForSeat > 0 && finishedCount === totalForSeat && !updatedRankings.includes(move.seatIndex)) {
           const rankIdx = updatedRankings.length;
           updatedRankings = [...updatedRankings, move.seatIndex];
           setRankings(updatedRankings);
@@ -1138,7 +1174,7 @@ export default function App() {
       seatIndex: seat,
     });
 
-    if (thresh > 0 && nextTurn === thresh && baseDiceCountRef.current < 4) {
+    if (thresh > 0 && nextTurn === thresh) {
       voiceEngine.playAccelFanfare();
       sc.setDiceCount(rollDiceInfo.count, false);
       setAccelNotice(true);
@@ -1345,7 +1381,7 @@ export default function App() {
     clearStarterRouletteTimers();
     setStarterPicker(null);
     sessionIdRef.current += 1;
-    const freshTokens = createInitialTokens(players);
+    const freshTokens = createInitialTokens(players, tokensPerPlayerRef.current);
 
     // Pick starting seat: explicit starter on Round 1 (chosen directly or by roulette),
     // and rotate clockwise fairly from Round 1's starter on subsequent rounds!
@@ -1392,6 +1428,7 @@ export default function App() {
     setPausedFromFinished(false);
     setCharPreview(null);
     setActiveGameBoardType(boardType);
+    setActiveGameTokensPerPlayer(tokensPerPlayerRef.current);
     setKusudamaEvent(null);
     setShowAnglePopover(false);
     setShowHudMenu(window.innerWidth > 1020);
@@ -1553,9 +1590,10 @@ export default function App() {
     // Reconcile tokens if a seat was turned on/off while in settings
     const activeSeatSet = new Set(activePlayers.map((p) => p.seatIndex));
     const reconciled: TokenState[] = tokensRef.current.filter((t) => activeSeatSet.has(t.seatIndex));
+    const seatTokenTarget = activeGameTokensPerPlayer ?? tokensPerPlayerRef.current;
     for (const p of activePlayers) {
       if (!reconciled.some((t) => t.seatIndex === p.seatIndex)) {
-        for (let t = 0; t < 4; t++) {
+        for (let t = 0; t < seatTokenTarget; t++) {
           reconciled.push({
             id: `p${p.seatIndex}-t${t}`,
             seatIndex: p.seatIndex,
@@ -1936,10 +1974,10 @@ export default function App() {
               </div>
             </div>
 
-            {/* 1段目: Board Type Selector with Miniature 3D Board Previews! */}
+            {/* 1段目: Board Type Selector with Live 3D Spinning Preview for Selected Board! */}
             <div style={{ marginBottom: 14 }}>
               <div style={{ fontSize: 11, fontWeight: 800, color: '#63462C', marginBottom: 6 }}>
-                🪵 盤面デザインをえらぶ（背景の3Dボードがすぐ切り替わります）
+                🪵 盤面デザインをえらぶ（選択中の盤面が3Dで回転します）
               </div>
               <div className="board-selector-grid">
                 {BOARD_LIST.map((b) => {
@@ -1978,32 +2016,40 @@ export default function App() {
                       <div style={{ fontSize: 9.5, fontWeight: 700, color: '#7D6046', marginTop: 2 }}>
                         {b.shortDesc}
                       </div>
-                      {thumbUrl && (
+                      {(thumbUrl || selected) && (
                         <div
                           style={{
                             marginTop: 6,
                             width: '100%',
                             height: 82,
                             borderRadius: 10,
-                            background: selected ? 'rgba(255, 252, 245, 0.85)' : 'rgba(244, 232, 212, 0.55)',
+                            background: selected ? 'rgba(255, 252, 245, 0.92)' : 'rgba(244, 232, 212, 0.55)',
                             border: `1px solid ${selected ? '#E4B368' : '#E8D8BC'}`,
                             display: 'flex',
                             alignItems: 'center',
                             justifyContent: 'center',
                             overflow: 'hidden',
-                            padding: 3,
+                            padding: selected ? 0 : 3,
                           }}
                         >
-                          <img
-                            src={thumbUrl}
-                            alt={b.label}
-                            style={{
-                              width: '100%',
-                              height: '100%',
-                              objectFit: 'contain',
-                              filter: 'drop-shadow(0 3px 5px rgba(70, 42, 16, 0.22))',
-                            }}
-                          />
+                          {selected && assetsLoaded ? (
+                            <MiniBoardSpin3D
+                              sceneRef={sceneRef}
+                              boardType={b.id}
+                              colorShift={colorShift}
+                            />
+                          ) : thumbUrl ? (
+                            <img
+                              src={thumbUrl}
+                              alt={b.label}
+                              style={{
+                                width: '100%',
+                                height: '100%',
+                                objectFit: 'contain',
+                                filter: 'drop-shadow(0 3px 5px rgba(70, 42, 16, 0.22))',
+                              }}
+                            />
+                          ) : null}
                         </div>
                       )}
                     </button>
@@ -2208,7 +2254,13 @@ export default function App() {
                                     overflow: 'hidden',
                                   }}
                                 >
-                                  {prevImg ? (
+                                  {assetsLoaded ? (
+                                    <MiniCharSpin3D
+                                      sceneRef={sceneRef}
+                                      charId={charPreview.charId}
+                                      teamHex={tc.hex}
+                                    />
+                                  ) : prevImg ? (
                                     <img
                                       src={prevImg}
                                       alt={prevCh.name}
@@ -2583,6 +2635,21 @@ export default function App() {
                   </div>
                 </div>
 
+                {/* Tokens Per Player Selector (1..4, default 4!) */}
+                <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 5 }}>
+                  <span>🐾 コマ数:</span>
+                  {TOKEN_COUNT_OPTIONS.map((cnt) => (
+                    <button
+                      key={cnt}
+                      onClick={() => setTokensPerPlayer(cnt)}
+                      className={`pill-btn ${tokensPerPlayer === cnt ? 'active' : ''}`}
+                      style={{ padding: '3px 9px', borderRadius: 8, fontSize: 11, fontWeight: 800 }}
+                    >
+                      {cnt}個
+                    </button>
+                  ))}
+                </div>
+
                 {/* Base Dice Count Selector (1..4 max!) */}
                 <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 5 }}>
                   <Dices size={14} color="#B96114" />
@@ -2612,7 +2679,9 @@ export default function App() {
                 <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, fontSize: 11, fontWeight: 700, color: '#63462C' }}>
                   {[
                     '★ 1位+3 / 2位+2 / 3位+1',
-                    '🚀 5か6で出撃（複数時は1個でもOK）',
+                    optionalRules.deployOnSixOnly
+                      ? '🚀 6のみで出撃（複数時は1個でもOK）'
+                      : '🚀 5か6で出撃（複数時は1個でもOK）',
                     '🔥 6でおかわり（複数時は全部同じ数字）',
                     optionalRules.instantGoalOnEntry
                       ? '⚡ ゴールゾーン進入で即ゴール'
@@ -2632,11 +2701,11 @@ export default function App() {
                   ))}
                 </div>
 
-                {/* Turn acceleration selector (+1 die up to max 4) */}
-                <div style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: 11, fontWeight: 800, color: '#63462C' }}>
+                {/* Turn acceleration selector (10-turn arbitrary increments, +1 die on 1..4 dice!) */}
+                <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 5, fontSize: 11, fontWeight: 800, color: '#63462C' }}>
                   <Flame size={14} color="#D96B16" />
                   <span>サイコロ加速(+1個):</span>
-                  {[12, 20, 30, 0].map((th) => (
+                  {ACCEL_TURN_PRESETS.map((th) => (
                     <button
                       key={th}
                       onClick={() => setAccelTurnThreshold(th)}
@@ -2646,6 +2715,27 @@ export default function App() {
                       {th === 0 ? 'なし' : `${th}T〜`}
                     </button>
                   ))}
+                  <div style={{ display: 'inline-flex', alignItems: 'center', gap: 3, marginLeft: 2 }}>
+                    <button
+                      onClick={() => setAccelTurnThreshold((v) => Math.max(0, Math.floor((v - 10) / 10) * 10))}
+                      className="pill-btn"
+                      style={{ padding: '2px 7px', borderRadius: 7, fontSize: 11, fontWeight: 900 }}
+                      aria-label="加速ターンを10減らす"
+                    >
+                      −10
+                    </button>
+                    <span style={{ minWidth: 44, textAlign: 'center', color: '#B96114', fontWeight: 900 }}>
+                      {accelTurnThreshold === 0 ? 'なし' : `${accelTurnThreshold}T〜`}
+                    </span>
+                    <button
+                      onClick={() => setAccelTurnThreshold((v) => Math.min(200, Math.floor(v / 10) * 10 + 10))}
+                      className="pill-btn"
+                      style={{ padding: '2px 7px', borderRadius: 7, fontSize: 11, fontWeight: 900 }}
+                      aria-label="加速ターンを10増やす"
+                    >
+                      ＋10
+                    </button>
+                  </div>
                 </div>
               </div>
 
@@ -2666,6 +2756,19 @@ export default function App() {
                 }}
               >
                 <span>⚙️ オプションルール:</span>
+                <button
+                  onClick={() =>
+                    setOptionalRules((prev) => ({
+                      ...prev,
+                      deployOnSixOnly: !prev.deployOnSixOnly,
+                    }))
+                  }
+                  className={`pill-btn ${optionalRules.deployOnSixOnly ? 'active' : ''}`}
+                  style={{ padding: '4px 10px', borderRadius: 9, fontSize: 11, fontWeight: 800 }}
+                  title="ONにすると6が出たときのみ待機エリアから出撃できます（OFFは5か6）"
+                >
+                  🎯 出撃は6のみ: {optionalRules.deployOnSixOnly ? 'ON' : 'OFF'}
+                </button>
                 <button
                   onClick={() =>
                     setOptionalRules((prev) => ({
@@ -3223,7 +3326,7 @@ export default function App() {
                   whiteSpace: 'nowrap',
                 }}
               >
-                🔥 {accelTurnThreshold}ターン到達！サイコロ{Math.min(4, baseDiceCount + 1)}個に加速！！{'🎲'.repeat(Math.min(4, baseDiceCount + 1))}
+                🔥 {accelTurnThreshold}ターン到達！サイコロ＋1個に加速！！{'🎲'.repeat(Math.min(6, baseDiceCount + 1))}
               </div>
             </div>
           )}
@@ -3547,6 +3650,24 @@ export default function App() {
                   : '1位 ★+3・2位 ★+2・3位 ★+1 ゲット！'}
               </p>
 
+              {/* Grand Series Finale 3D Award Ceremony Podium (1st-3rd on podium + 4th crying!) */}
+              {isSeriesOver && assetsLoaded && (() => {
+                const podiumSource =
+                  totalRounds > 1
+                    ? seriesSorted
+                    : rankings
+                        .map((sIdx) => players.find((pl) => pl.seatIndex === sIdx))
+                        .filter((p): p is PlayerConfig => Boolean(p));
+                const podiumEntries: PodiumEntry[] = podiumSource.map((p, idx) => ({
+                  seatIndex: p.seatIndex,
+                  characterId: p.characterId,
+                  name: p.name,
+                  teamHex: teamColors[p.seatIndex]?.hex ?? '#D62828',
+                  rank: idx + 1,
+                }));
+                return <VictoryPodium3D sceneRef={sceneRef} entries={podiumEntries} />;
+              })()}
+
               {/* When the final specified round finishes: show GRAND OVERALL STANDINGS BIG & ON TOP, with final round below! */}
               {isSeriesOver && totalRounds > 1 ? (
                 <>
@@ -3561,7 +3682,7 @@ export default function App() {
                       const isChamp = s === topSeriesStars && s > 0;
                       const stc = teamColors[p.seatIndex];
                       const sch = getCharacter(p.characterId);
-                      const medal = isChamp ? '👑' : idx === 0 ? '🥇' : idx === 1 ? '🥈' : idx === 2 ? '🥉' : '🍀';
+                      const medal = isChamp ? '👑' : idx === 0 ? '🥇' : idx === 1 ? '🥈' : idx === 2 ? '🥉' : '😢';
                       return (
                         <div
                           key={p.seatIndex}
@@ -3686,7 +3807,7 @@ export default function App() {
                           }}
                         >
                           <div style={{ display: 'flex', alignItems: 'center', gap: 7, fontWeight: 800 }}>
-                            <span style={{ minWidth: 18, textAlign: 'center', color: '#7A5634' }}>{i + 1}位</span>
+                            <span style={{ minWidth: 26, whiteSpace: 'nowrap', textAlign: 'center', color: '#7A5634' }}>{i + 1}位</span>
                             <div
                               style={{
                                 width: 26,
@@ -3735,7 +3856,7 @@ export default function App() {
                       if (!p) return null;
                       const ch = getCharacter(p.characterId);
                       const tc = teamColors[seatIdx];
-                      const medal = i === 0 ? '🥇' : i === 1 ? '🥈' : i === 2 ? '🥉' : '🍀';
+                      const medal = i === 0 ? '🥇' : i === 1 ? '🥈' : i === 2 ? '🥉' : '😢';
                       const gained = RANK_STAR_REWARDS[i] ?? 0;
                       const totalS = seatStars[seatIdx] ?? 0;
                       return (
@@ -3845,7 +3966,7 @@ export default function App() {
                               }}
                             >
                               <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13, fontWeight: 900 }}>
-                                <span style={{ minWidth: 20, textAlign: 'center' }}>{idx + 1}.</span>
+                                <span style={{ minWidth: 26, textAlign: 'center', color: '#7A5634' }}>{idx + 1}位</span>
                                 <div
                                   style={{
                                     width: 32,

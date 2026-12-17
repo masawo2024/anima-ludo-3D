@@ -37,7 +37,8 @@ body,
   justify-content: center;
   padding: max(8px, env(safe-area-inset-top)) max(10px, env(safe-area-inset-right))
     max(8px, env(safe-area-inset-bottom)) max(10px, env(safe-area-inset-left));
-  pointer-events: none;
+  background: radial-gradient(circle at 50% 24%, #F7ECDA 0%, #E7D5B8 100%);
+  pointer-events: auto;
   z-index: 30;
 }
 

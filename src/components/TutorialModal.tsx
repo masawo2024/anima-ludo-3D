@@ -696,7 +696,7 @@ export const TutorialModal: React.FC<TutorialModalProps> = ({ portraits, onClose
                   { rank: '1位', medal: '🥇', img: catImg, emoji: '🐱', color: '#D62828', stars: '★★★', pts: '+3★', active: beat >= 0 },
                   { rank: '2位', medal: '🥈', img: frogImg, emoji: '🐸', color: '#E5A808', stars: '★★', pts: '+2★', active: beat >= 1 },
                   { rank: '3位', medal: '🥉', img: chiImg, emoji: '🐶', color: '#2B7A3B', stars: '★', pts: '+1★', active: beat >= 2 },
-                  { rank: '4位', medal: '4', img: rabImg, emoji: '🐰', color: '#5D9CEC', stars: '☆0', pts: '0★', active: beat >= 3 },
+                  { rank: '4位', medal: '😢', img: rabImg, emoji: '🐰', color: '#5D9CEC', stars: '☆0', pts: '0★', active: beat >= 3 },
                 ].map((row) => (
                   <div
                     key={row.rank}

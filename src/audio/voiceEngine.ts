@@ -31,6 +31,9 @@ class CuteVoiceEngine {
   private masterGain: GainNode | null = null;
   private noiseBuf: AudioBuffer | null = null;
   private idleSuspendTimer: number | null = null;
+  private victoryBgmTimer: number | null = null;
+  private victoryBgmDelayTimer: number | null = null;
+  private victoryBgmStep = 0;
   private powerSaveMode = true;
   public muted = false;
   public volume = 1.0;
@@ -42,6 +45,7 @@ class CuteVoiceEngine {
 
   /** Suspend Web Audio immediately when app goes to background or is muted to save battery */
   public suspendNow() {
+    this.stopVictoryBgm();
     if (this.idleSuspendTimer !== null) {
       window.clearTimeout(this.idleSuspendTimer);
       this.idleSuspendTimer = null;
@@ -846,6 +850,85 @@ class CuteVoiceEngine {
       this.playTone(f, t, dur, 'triangle', idx === notes.length - 1 ? 0.22 : 0.17);
       this.playTone(f * 2, t + 0.004, dur * 0.68, 'sine', idx === notes.length - 1 ? 0.10 : 0.06);
     });
+  }
+
+  /**
+   * Joyful royal wooden-toy Victory Ceremony BGM looped during the Grand Series Finale 3D podium!
+   * Pure Web Audio synthesis (zero external audio files, works 100% offline in PWA).
+   */
+  public startVictoryBgm(initialDelayMs = 1550) {
+    this.stopVictoryBgm();
+    this.victoryBgmStep = 0;
+
+    // 32-step upbeat celebratory C-major victory march (step = 215ms -> ~6.9s seamless loop)
+    const melody = [
+      523.25, 659.25, 783.99, 1046.5, 0, 987.77, 880.0, 783.99,
+      659.25, 783.99, 880.0, 1046.5, 880.0, 0, 783.99, 0,
+      698.46, 880.0, 1046.5, 1174.66, 1318.51, 1174.66, 1046.5, 880.0,
+      783.99, 880.0, 987.77, 1174.66, 1046.5, 0, 1046.5, 0,
+    ];
+    const harmony = [
+      329.63, 0, 392.0, 0, 523.25, 0, 440.0, 0,
+      329.63, 0, 440.0, 0, 440.0, 0, 392.0, 0,
+      349.23, 0, 523.25, 0, 659.25, 0, 523.25, 0,
+      392.0, 0, 493.88, 0, 523.25, 0, 659.25, 0,
+    ];
+    const bass = [
+      130.81, 0, 196.0, 0, 130.81, 0, 196.0, 0,
+      110.0, 0, 164.81, 0, 110.0, 0, 196.0, 0,
+      174.61, 0, 261.63, 0, 130.81, 0, 196.0, 0,
+      196.0, 0, 246.94, 0, 130.81, 0, 196.0, 0,
+    ];
+
+    const playStep = () => {
+      if (this.muted || (typeof document !== 'undefined' && document.hidden)) return;
+      const i = this.victoryBgmStep % melody.length;
+      this.victoryBgmStep += 1;
+
+      const m = melody[i];
+      if (m > 0) {
+        const isHeld = melody[(i + 1) % melody.length] === 0;
+        const dur = isHeld ? 0.34 : 0.18;
+        this.playTone(m, 0, dur, 'triangle', 0.115);
+        this.playTone(m * 2, 0.005, dur * 0.55, 'sine', 0.032);
+      }
+      const h = harmony[i];
+      if (h > 0) {
+        this.playTone(h, 0, 0.19, 'sine', 0.055);
+      }
+      const b = bass[i];
+      if (b > 0) {
+        this.playTone(b, 0, 0.20, 'triangle', 0.075);
+      }
+      if (i % 8 === 0) {
+        this.playWoodTap(0, 0.24, 1.55);
+      } else if (i % 4 === 2) {
+        this.playWoodTap(0, 0.15, 1.85);
+      }
+    };
+
+    const begin = () => {
+      this.victoryBgmDelayTimer = null;
+      playStep();
+      this.victoryBgmTimer = window.setInterval(playStep, 215);
+    };
+
+    if (initialDelayMs > 0) {
+      this.victoryBgmDelayTimer = window.setTimeout(begin, initialDelayMs);
+    } else {
+      begin();
+    }
+  }
+
+  public stopVictoryBgm() {
+    if (this.victoryBgmDelayTimer !== null) {
+      window.clearTimeout(this.victoryBgmDelayTimer);
+      this.victoryBgmDelayTimer = null;
+    }
+    if (this.victoryBgmTimer !== null) {
+      window.clearInterval(this.victoryBgmTimer);
+      this.victoryBgmTimer = null;
+    }
   }
 }
 

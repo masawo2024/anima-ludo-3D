@@ -37,6 +37,8 @@ export interface OptionalRules {
   stackCountDice: boolean;
   /** Group Move Mode: stacked pins form a conga-line group, roll groupSize dice, capture with any member & wipe all if hit */
   groupMoveMode: boolean;
+  /** Require rolling a 6 (instead of 5 or 6) to deploy a token from the waiting area */
+  deployOnSixOnly: boolean;
 }
 
 export const DEFAULT_OPTIONAL_RULES: OptionalRules = {
@@ -44,6 +46,7 @@ export const DEFAULT_OPTIONAL_RULES: OptionalRules = {
   instantGoalOnEntry: false,
   stackCountDice: false,
   groupMoveMode: true,
+  deployOnSixOnly: false,
 };
 
 export interface GroupMemberMove {
@@ -572,7 +575,7 @@ export function getMaxOwnStackOnTrack(
   return maxStack;
 }
 
-/** Compute how many dice (1..4) the active player rolls on this turn */
+/** Compute how many dice (1..6) the active player rolls on this turn */
 export function computeTurnDiceCount(params: {
   baseDiceCount: number;
   turnCount: number;
@@ -590,9 +593,7 @@ export function computeTurnDiceCount(params: {
   accelActive: boolean;
 } {
   const base = Math.max(1, Math.min(4, Math.floor(params.baseDiceCount)));
-  const accelActive =
-    params.accelTurnThreshold > 0 && params.turnCount >= params.accelTurnThreshold && base < 4;
-  let count = accelActive ? Math.min(4, base + 1) : base;
+  let count = base;
 
   const aliveGroupSize = params.optionalRules.groupMoveMode
     ? getMaxAliveGroupSize(params.boardType, params.tokens, params.seatIndex)
@@ -608,6 +609,13 @@ export function computeTurnDiceCount(params: {
   const stackBonusActive = params.optionalRules.stackCountDice && maxStack > count;
   if (stackBonusActive) {
     count = Math.min(4, maxStack);
+  }
+
+  // Turn-based acceleration (+1 die) applies regardless of whether dice count is 1, 2, 3, or 4!
+  const accelActive =
+    params.accelTurnThreshold > 0 && params.turnCount >= params.accelTurnThreshold;
+  if (accelActive) {
+    count = Math.min(6, count + 1);
   }
 
   return { count, stackBonusActive, groupBonusActive, aliveGroupSize, maxStack, accelActive };
@@ -629,7 +637,9 @@ export function getLegalMoves(
   if (nextGoalSlot < spec.goalZoneMin) return [];
 
   const totalSteps = diceValues.reduce((acc, v) => acc + v, 0);
-  const canDeploy = diceValues.some((v) => v === 5 || v === 6);
+  const canDeploy = rules.deployOnSixOnly
+    ? diceValues.some((v) => v === 6)
+    : diceValues.some((v) => v === 5 || v === 6);
   const moves: MoveOption[] = [];
   const handledGroupIds = new Set<string>();
 
@@ -1124,11 +1134,11 @@ export function chooseSmartCpuMove(
     const finishedCount = myTokens.filter((t) => t.finished).length;
 
     // Instant victory -> ALWAYS take it immediately!
-    if (finishedCount === 4) {
+    if (myTokens.length > 0 && finishedCount === myTokens.length) {
       return m;
     }
 
-    // 2. Unified "Expected Turns to Finish ALL 4 Pins" evaluation!
+    // 2. Unified "Expected Turns to Finish ALL Pins" evaluation!
     //    Key insight for Group Move Mode & multi-dice:
     //    A safe living group of size G multiplies your dice count (avg roll = 3.5 * d).
     //    Prematurely putting a SAFE 3-pin group into Goal while a straggler pin is far behind
@@ -1137,7 +1147,7 @@ export function chooseSmartCpuMove(
     //    outweigh the dice loss so Smart CPU immediately evacuates the group into Goal!
     const myNextDice = estimateSeatDice(simTokens, mySeat);
     const avgRoll = 3.5 * myNextDice;
-    const pDeployPerTurn = 1 - Math.pow(4 / 6, myNextDice);
+    const pDeployPerTurn = 1 - Math.pow((rules.deployOnSixOnly ? 5 : 4) / 6, myNextDice);
     const expectedDeployWait = 1 / Math.max(0.25, pDeployPerTurn); // ~3.0 turns @ 1 die, ~1.8 @ 2 dice, ~1.4 @ 3 dice
 
     let expectedTurns = 0;
@@ -1289,11 +1299,15 @@ export function chooseSmartCpuMove(
   return best;
 }
 
-export function createInitialTokens(players: PlayerConfig[]): TokenState[] {
+export function createInitialTokens(
+  players: PlayerConfig[],
+  tokensPerPlayer = 4
+): TokenState[] {
+  const count = Math.max(1, Math.min(4, Math.floor(tokensPerPlayer)));
   const tokens: TokenState[] = [];
   for (const p of players) {
     if (p.type === 'none') continue;
-    for (let t = 0; t < 4; t++) {
+    for (let t = 0; t < count; t++) {
       tokens.push({
         id: `p${p.seatIndex}-t${t}`,
         seatIndex: p.seatIndex,
