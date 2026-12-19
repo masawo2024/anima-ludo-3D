@@ -61,7 +61,7 @@ const RANK_STAR_REWARDS = [3, 2, 1, 0] as const;
 const ROUND_PRESETS = [1, 3, 5, 7, 10] as const;
 const DICE_COUNT_OPTIONS = [1, 2, 3, 4] as const;
 const TOKEN_COUNT_OPTIONS = [1, 2, 3, 4] as const;
-const ACCEL_TURN_PRESETS = [0, 10, 20, 30] as const;
+const ACCEL_TURN_PRESETS = [0, 10, 20, 50, 100] as const;
 const TILT_PRESETS: { deg: number; label: string }[] = [
   { deg: 0, label: '真上 0°' },
   { deg: 18, label: 'ゆるめ 18°' },
@@ -207,9 +207,9 @@ export default function App() {
   const [sixStreak, setSixStreak] = useState<number>(0);
   const [turnCount, setTurnCount] = useState<number>(0);
   const [baseDiceCount, setBaseDiceCount] = useState<number>(1); // 1..4 configurable!
-  const [accelTurnThreshold, setAccelTurnThreshold] = useState<number>(0); // 0 = OFF (default)
+  const [accelTurnThreshold, setAccelTurnThreshold] = useState<number>(100); // Default 100T!
   const [optionalRules, setOptionalRules] = useState<OptionalRules>(DEFAULT_OPTIONAL_RULES);
-  const [totalRounds, setTotalRounds] = useState<number>(5); // Default 5 rounds!
+  const [totalRounds, setTotalRounds] = useState<number>(1); // Default 1 round!
   const [currentRound, setCurrentRound] = useState<number>(1);
   const [accelNotice, setAccelNotice] = useState<boolean>(false);
   const [legalMoves, setLegalMoves] = useState<MoveOption[]>([]);
@@ -228,7 +228,7 @@ export default function App() {
   // Per-seat in-game speech bubbles so one character can NEVER display another character's line!
   const [seatSpeeches, setSeatSpeeches] = useState<Record<number, string>>({});
 
-  const [autoMoveSingle, setAutoMoveSingle] = useState(true);
+  const [autoMoveSingle, setAutoMoveSingle] = useState(false);
   const [speedMode, setSpeedMode] = useState<SpeedMode>('fast');
   const [muted, setMuted] = useState(false);
   const fullscreenSupported = useMemo(() => {
@@ -1774,24 +1774,25 @@ export default function App() {
     });
   };
 
-  const updatePlayer = (seatIndex: number, patch: Partial<PlayerConfig>) => {
+  const updatePlayer = (seatIndex: number, patch: Partial<PlayerConfig>, silent = false) => {
+    const prevPlayer = playersRef.current.find((pl) => pl.seatIndex === seatIndex);
     setPlayers((prev) =>
       prev.map((p) => {
         if (p.seatIndex !== seatIndex) return p;
         const next = { ...p, ...patch };
-        if (patch.characterId && p.name === getCharacter(p.characterId).name) {
+        if (patch.characterId && patch.name === undefined && p.name === getCharacter(p.characterId).name) {
           next.name = getCharacter(patch.characterId).name;
         }
         return next;
       })
     );
-    if (patch.characterId) {
+    if (!silent && patch.characterId && prevPlayer?.characterId !== patch.characterId) {
       const ch = getCharacter(patch.characterId);
       voiceEngine.playVoice(patch.characterId, 'roll');
       setSpeech({
         charId: ch.id,
         emoji: ch.emoji,
-        name: ch.name,
+        name: patch.name?.trim() || ch.name,
         text: `${ch.lines.roll}（${ch.species}）`,
         accent: getBoardTeamColors(boardTypeRef.current, colorShiftRef.current)[seatIndex].hex,
       });
@@ -2327,8 +2328,19 @@ export default function App() {
                                       onChange={(e) => {
                                         const val = e.target.value;
                                         setCharPreview((curr) => (curr ? { ...curr, draftName: val } : null));
-                                        if (isAlreadyCurrent) {
-                                          updatePlayer(p.seatIndex, { name: val });
+                                        // Live-sync the player's top-card name right away as the user types!
+                                        updatePlayer(
+                                          p.seatIndex,
+                                          isAlreadyCurrent
+                                            ? { name: val }
+                                            : { characterId: charPreview.charId, name: val },
+                                          true
+                                        );
+                                      }}
+                                      onKeyDown={(e) => {
+                                        if (e.key === 'Enter') {
+                                          e.preventDefault();
+                                          handleCharacterTap(p.seatIndex, charPreview.charId);
                                         }
                                       }}
                                       style={{

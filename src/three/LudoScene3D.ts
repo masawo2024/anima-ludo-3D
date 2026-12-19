@@ -4585,6 +4585,20 @@ export class LudoScene3D {
     return false;
   }
 
+  /** Clamp held-die fingertip coordinates cleanly inside the active wooden board surface */
+  private clampDieHoldPoint(x: number, z: number): { wx: number; wz: number } {
+    if (this.boardType === 'octagon' || this.boardType === 'round_wood') {
+      const maxR = this.boardType === 'round_wood' ? 5.55 : 5.35;
+      const r = Math.hypot(x, z);
+      return r > maxR ? { wx: (x / r) * maxR, wz: (z / r) * maxR } : { wx: x, wz: z };
+    }
+    const lim = this.boardType === 'square_classic' ? 5.95 : 5.65;
+    return {
+      wx: THREE.MathUtils.clamp(x, -lim, lim),
+      wz: THREE.MathUtils.clamp(z, -lim, lim),
+    };
+  }
+
   private handlePointerMove = (ev: PointerEvent) => {
     // 1. Holding & swiping the 3D wooden die directly with fingertip/mouse!
     if (this.isHoldingDie && ev.pointerId === this.dieDragPointerId) {
@@ -4592,10 +4606,7 @@ export class LudoScene3D {
       const pt = this.raycastBoardPlane(ev, BOARD_TOP_Y + 1.05);
       if (pt) {
         // Clamp held die cleanly inside the wooden board surface
-        const r = Math.hypot(pt.x, pt.z);
-        const maxR = 4.9;
-        const wx = r > maxR ? (pt.x / r) * maxR : pt.x;
-        const wz = r > maxR ? (pt.z / r) * maxR : pt.z;
+        const { wx, wz } = this.clampDieHoldPoint(pt.x, pt.z);
 
         this.dieDragSamples.push({ x: ev.clientX, y: ev.clientY, wx, wz, t: now });
         while (this.dieDragSamples.length > 2 && now - this.dieDragSamples[0].t > 120) {
@@ -4661,7 +4672,8 @@ export class LudoScene3D {
               } catch {
                 // ignore
               }
-            } else {
+            } else if (!this.diceClickable) {
+              // Lock out 1-finger board panning/moving whenever dice are swipe-rollable to prevent accidental drags!
               this.isDraggingBoard = true;
             }
           }
@@ -4764,23 +4776,63 @@ export class LudoScene3D {
     const tid = this.pickToken(ev);
     this.hoveredTokenId = tid;
     const overDie = !tid && this.pickDie(ev);
-    this.renderer.domElement.style.cursor = tid || overDie ? 'pointer' : 'grab';
+    let overRollBoard = false;
+    if (!tid && !overDie && !this.lobbyOrbit && this.diceClickable && !this.isDiceAnimating) {
+      const bpt = this.raycastBoardPlane(ev, BOARD_TOP_Y + 0.12);
+      overRollBoard = Boolean(bpt && !this.isPointOutsideBoard(bpt.x, bpt.z));
+    }
+    this.renderer.domElement.style.cursor = tid || overDie || overRollBoard ? 'pointer' : 'grab';
   };
 
   private handlePointerDown = (ev: PointerEvent) => {
     if (ev.pointerType === 'mouse' && ev.button !== 0) return;
+
+    // If a 2nd finger touches down while holding the die, cleanly cancel die hold and switch to 2-finger zoom/rotate!
+    if (this.isHoldingDie && this.dieDragPointerId !== null && ev.pointerId !== this.dieDragPointerId) {
+      const prevId = this.dieDragPointerId;
+      const lastSample = this.dieDragSamples[this.dieDragSamples.length - 1];
+      try {
+        if (this.renderer.domElement.hasPointerCapture(prevId)) {
+          this.renderer.domElement.releasePointerCapture(prevId);
+        }
+      } catch {
+        // ignore
+      }
+      this.isHoldingDie = false;
+      this.dieDragPointerId = null;
+      this.dieDragSamples = [];
+      this.dieSwipeGuideGroup.visible = false;
+      for (const d of this.dieObjs) {
+        if (d.visible) d.position.y = BOARD_TOP_Y + 0.58;
+      }
+      this.activePointers.set(prevId, {
+        x: lastSample?.x ?? this.dieDragStartX,
+        y: lastSample?.y ?? this.dieDragStartY,
+      });
+    }
+
     const tid = this.pickToken(ev);
     if (tid && this.onTokenClick) {
       this.onTokenClick(tid);
       return;
     }
-    if (!this.isHoldingDie && this.pickDie(ev) && this.onDiceClick) {
-      // Grab the 3D wooden die(s) and track fingertip/mouse swipe velocity until release!
+
+    // Whenever dice are swipe-rollable, touching ANYWHERE on the wooden board grabs & magnetically pulls the dice
+    // right to the touched board coordinates so the player can swipe-roll smoothly without mis-panning the board!
+    const canGrabDice = !this.lobbyOrbit && !this.isHoldingDie && this.diceClickable && !this.isDiceAnimating && Boolean(this.onDiceClick);
+    const hitDie = canGrabDice ? this.pickDie(ev) : false;
+    const boardTouchPt = canGrabDice && !hitDie ? this.raycastBoardPlane(ev, BOARD_TOP_Y + 0.12) : null;
+    const hitBoardForDice = Boolean(boardTouchPt && !this.isPointOutsideBoard(boardTouchPt.x, boardTouchPt.z));
+
+    if (canGrabDice && (hitDie || hitBoardForDice)) {
+      // Grab the 3D wooden die(s) and smoothly magnet-pull them to the touched board coordinates!
       this.isHoldingDie = true;
       this.dieDragPointerId = ev.pointerId;
       this.dieDragStartX = ev.clientX;
       this.dieDragStartY = ev.clientY;
       this.isDraggingBoard = false;
+      this.isAdjustingTilt = false;
+      this.sideEdgeTiltCandidate = null;
       this.suppressDragUntilRelease = true;
       try {
         this.renderer.domElement.setPointerCapture(ev.pointerId);
@@ -4789,9 +4841,10 @@ export class LudoScene3D {
       }
 
       const visibleDice = this.dieObjs.filter((d) => d.visible);
-      const pt = this.raycastBoardPlane(ev, BOARD_TOP_Y + 0.95);
-      const wx = pt ? THREE.MathUtils.clamp(pt.x, -4.85, 4.85) : visibleDice[0]?.position.x ?? 0;
-      const wz = pt ? THREE.MathUtils.clamp(pt.z, -4.85, 4.85) : visibleDice[0]?.position.z ?? 0;
+      const pt = this.raycastBoardPlane(ev, BOARD_TOP_Y + 0.95) ?? boardTouchPt;
+      const rawX = pt ? pt.x : visibleDice[0]?.position.x ?? 0;
+      const rawZ = pt ? pt.z : visibleDice[0]?.position.z ?? 0;
+      const { wx, wz } = this.clampDieHoldPoint(rawX, rawZ);
       this.dieDragSamples = [{ x: ev.clientX, y: ev.clientY, wx, wz, t: performance.now() }];
 
       // Set magnetic pull target without teleporting any die; animate() smoothly glides & arcs all dice into fingertips!
@@ -4802,9 +4855,8 @@ export class LudoScene3D {
       const holdOffsets = getDiceClusterOffsets(visibleDice.length, 0.66);
       this.dieMagnetNeedsSpark = visibleDice.map((die, idx) => {
         const [ox, oz] = holdOffsets[idx] ?? [0, 0];
-        const tx = THREE.MathUtils.clamp(wx + ox, -4.85, 4.85);
-        const tz = THREE.MathUtils.clamp(wz + oz, -4.85, 4.85);
-        return Math.hypot(tx - die.position.x, tz - die.position.z) > 0.85;
+        const clamped = this.clampDieHoldPoint(wx + ox, wz + oz);
+        return Math.hypot(clamped.wx - die.position.x, clamped.wz - die.position.z) > 0.85;
       });
 
       this.hideAllDieReadyRings();
@@ -4862,8 +4914,11 @@ export class LudoScene3D {
       const now = performance.now();
       const pt = this.raycastBoardPlane(ev, BOARD_TOP_Y + 1.05);
       const lastPrev = this.dieDragSamples[this.dieDragSamples.length - 1];
-      const finalWx = pt ? THREE.MathUtils.clamp(pt.x, -4.85, 4.85) : lastPrev?.wx ?? 0;
-      const finalWz = pt ? THREE.MathUtils.clamp(pt.z, -4.85, 4.85) : lastPrev?.wz ?? 0;
+      const clampedFinal = pt
+        ? this.clampDieHoldPoint(pt.x, pt.z)
+        : { wx: lastPrev?.wx ?? 0, wz: lastPrev?.wz ?? 0 };
+      const finalWx = clampedFinal.wx;
+      const finalWz = clampedFinal.wz;
 
       // Pick reference sample from ~85ms ago for crisp release velocity (handles quick flicks accurately!)
       let ref = this.dieDragSamples[0] ?? {
@@ -5541,8 +5596,7 @@ export class LudoScene3D {
       const baseHoldY = BOARD_TOP_Y + 1.18;
       visibleDice.forEach((die, idx) => {
         const [ox, oz] = holdOffsets[idx] ?? [0, 0];
-        const tx = THREE.MathUtils.clamp(this.dieHoldTargetX + ox, -4.85, 4.85);
-        const tz = THREE.MathUtils.clamp(this.dieHoldTargetZ + oz, -4.85, 4.85);
+        const { wx: tx, wz: tz } = this.clampDieHoldPoint(this.dieHoldTargetX + ox, this.dieHoldTargetZ + oz);
         const dx = tx - die.position.x;
         const dz = tz - die.position.z;
         const distXZ = Math.hypot(dx, dz);
