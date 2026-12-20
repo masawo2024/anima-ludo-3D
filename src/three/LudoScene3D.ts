@@ -392,6 +392,7 @@ export class LudoScene3D {
   private dragStartX = 0;
   private dragStartY = 0;
   private isDraggingBoard = false;
+  private dragStartedOutsideBoard = false;
   private sideEdgeTiltCandidate: 'left' | 'right' | null = null;
   private isAdjustingTilt = false;
   private tiltDragStartDeg = 34;
@@ -794,6 +795,7 @@ export class LudoScene3D {
       this.dieSwipeGuideGroup.visible = false;
       this.isAdjustingTilt = false;
       this.sideEdgeTiltCandidate = null;
+      this.dragStartedOutsideBoard = false;
       this.isDiceAnimating = false;
       this.dieKickAnimating.fill(false);
       this.boardShakeTime = 0;
@@ -4672,8 +4674,8 @@ export class LudoScene3D {
               } catch {
                 // ignore
               }
-            } else if (!this.diceClickable) {
-              // Lock out 1-finger board panning/moving whenever dice are swipe-rollable to prevent accidental drags!
+            } else if (this.dragStartedOutsideBoard) {
+              // Only swipes starting OUTSIDE the wooden board can move/pan the board (never on-board swipes!)
               this.isDraggingBoard = true;
             }
           }
@@ -4878,6 +4880,8 @@ export class LudoScene3D {
       this.isDraggingBoard = false;
       this.isAdjustingTilt = false;
       this.tiltDragStartDeg = this.cameraTiltDeg;
+      const downPt = !this.lobbyOrbit ? this.raycastBoardPlane(ev, BOARD_TOP_Y + 0.12) : null;
+      this.dragStartedOutsideBoard = !downPt || this.isPointOutsideBoard(downPt.x, downPt.z);
       this.sideEdgeTiltCandidate = !this.lobbyOrbit ? this.detectBoardSideEdge(ev) : null;
       this.suppressDragUntilRelease = false;
     } else if (this.activePointers.size === 2) {
@@ -4885,6 +4889,7 @@ export class LudoScene3D {
         this.onCameraTiltChange?.(Math.round(this.cameraTiltDeg), false, this.sideEdgeTiltCandidate);
       }
       this.isDraggingBoard = false;
+      this.dragStartedOutsideBoard = false;
       this.isAdjustingTilt = false;
       this.sideEdgeTiltCandidate = null;
       this.suppressDragUntilRelease = true;
@@ -5011,6 +5016,7 @@ export class LudoScene3D {
     }
     if (this.activePointers.size === 0) {
       this.isDraggingBoard = false;
+      this.dragStartedOutsideBoard = false;
       this.isAdjustingTilt = false;
       this.sideEdgeTiltCandidate = null;
       this.suppressDragUntilRelease = false;

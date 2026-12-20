@@ -3371,7 +3371,7 @@ export default function App() {
                 盤面の位置・ズームをリセット
               </button>
               <div style={{ fontSize: 10, color: '#7D6046', textAlign: 'center', marginTop: 5, fontWeight: 700 }}>
-                💡 盤面の左右辺スワイプで見下ろし角度微調整 / 1本指移動・2本指回転＆ズーム
+                💡 盤面外スワイプで盤面移動 / 左右辺スワイプで角度調整 / 2本指で回転＆ズーム
               </div>
             </div>
           )}
