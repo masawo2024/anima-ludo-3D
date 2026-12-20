@@ -241,6 +241,7 @@ export class LudoScene3D {
   private onRollingDiceRimShake: ((tapX: number, tapZ: number) => void) | null = null;
   private tokenVisuals = new Map<string, TokenVisual>();
   private dieObjs: THREE.Object3D[] = [];
+  private dieShadowMeshes: THREE.Mesh[] = [];
   private dieTrailGroups: THREE.Object3D[][] = [];
   private dieKickAnimating: boolean[] = Array.from({ length: MAX_DICE }, () => false);
   private particles: Particle[] = [];
@@ -263,11 +264,25 @@ export class LudoScene3D {
   private knockedBackTokenIds = new Set<string>();
   private groupedTokenIds = new Set<string>();
 
-  // Pre-cached shared geometries/materials so burst effects cause 0ms GC/shader stutter
+  // Pre-cached shared geometries/materials so burst, shockwave, and pin effects cause 0ms GC/shader stutter
   private softShadowMat: THREE.MeshBasicMaterial;
+  private dieShadowGeo = new THREE.PlaneGeometry(1.38, 1.38);
+  private shockwaveGeo = new THREE.RingGeometry(0.18, 0.34, 24);
+  private dieGhostGeo = new THREE.BoxGeometry(0.96, 0.96, 0.96);
+  private dieGhostMats: THREE.MeshBasicMaterial[] = [
+    new THREE.MeshBasicMaterial({ color: '#FFF3D6', transparent: true, opacity: 0.16, depthWrite: false }),
+    new THREE.MeshBasicMaterial({ color: '#FFF3D6', transparent: true, opacity: 0.08, depthWrite: false }),
+  ];
+  private sharedTokenRingGeo = new THREE.RingGeometry(0.36, 0.5, 24);
+  private sharedTokenTeamRingGeo = new THREE.TorusGeometry(0.41, 0.024, 6, 24);
+  private sharedTokenShadowGeo = new THREE.PlaneGeometry(0.95, 0.95);
+  private sharedTokenHitCylGeo = new THREE.CylinderGeometry(0.45, 0.45, 1.35, 10);
+  private sharedTokenHitCylMat = new THREE.MeshBasicMaterial({ visible: false });
   private burstGeoOct = new THREE.OctahedronGeometry(0.11, 0);
   private burstGeoSph = new THREE.SphereGeometry(0.085, 8, 8);
   private burstMats: THREE.MeshBasicMaterial[] = [];
+  private lambertCache = new WeakMap<THREE.Material, THREE.MeshLambertMaterial>();
+  private activeShockwaveCount = 0;
 
   private raycaster = new THREE.Raycaster();
   private pointer = new THREE.Vector2();
@@ -370,8 +385,13 @@ export class LudoScene3D {
   private contextLost = false;
   private lastThrowStyle = '';
   private powerSaveMode = true;
+  private liteMode = false;
   private activeMotionUntilMs = 0;
   private shadowDirty = true;
+  // Reusable scratch vectors for computeTargetCameraPose (zero per-frame allocations!)
+  private _camUp = new THREE.Vector3();
+  private _camRight = new THREE.Vector3();
+  private _camPos = new THREE.Vector3();
 
   // Fixed-board tabletop perspective-lean camera state:
   // `boardAzRad` ONLY changes when the user explicitly rotates the board (buttons or turntable drag).
@@ -426,10 +446,9 @@ export class LudoScene3D {
     this.renderer.setSize(w, h);
     // Always-ON Power Save Mode DPR cap for cool, battery-friendly smooth 3D playback
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.15));
-    this.renderer.shadowMap.enabled = true;
-    this.renderer.shadowMap.autoUpdate = false;
-    this.renderer.shadowMap.needsUpdate = true;
-    this.renderer.shadowMap.type = THREE.PCFShadowMap;
+    // Real-time PCFShadowMap is disabled in favor of ultra-light dynamic contact drop-shadows under pins, dice & board
+    // -> eliminates the entire shadow depth pass & PCF shader lookups for silky-smooth FPS even on low-spec GPUs!
+    this.renderer.shadowMap.enabled = false;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.08;
     // Start hidden behind the clean wooden lobby menu; becomes visible when entering gameplay!
@@ -652,10 +671,98 @@ export class LudoScene3D {
 
   public setPowerSaveMode(enabled: boolean) {
     this.powerSaveMode = enabled;
-    const maxDpr = enabled ? 1.15 : 1.5;
+    const maxDpr = this.liteMode ? 0.85 : enabled ? 1.15 : 1.5;
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, maxDpr));
     this.shadowDirty = true;
     this.markActiveMotion(350);
+  }
+
+  /**
+   * Low-spec device Lightweight Mode:
+   * - Lowers render pixel ratio (DPR <= 0.85) for ~45% lower fillrate cost
+   * - Switches 2048px board textures -> crisp 1024px (4x less VRAM/bandwidth)
+   * - Uses fast vertex-lit MeshLambertMaterial instead of heavy PBR MeshStandardMaterial
+   * - Disables dice ghost trails & trims burst particles for locked smooth motion on entry-level GPUs
+   */
+  public setLiteMode(enabled: boolean) {
+    const changed = this.liteMode !== enabled;
+    this.liteMode = enabled;
+    const maxDpr = enabled ? 0.85 : this.powerSaveMode ? 1.15 : 1.5;
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, maxDpr));
+    if (enabled) {
+      for (const trails of this.dieTrailGroups) {
+        for (const g of trails) g.visible = false;
+      }
+    }
+    if (changed && this.boardGroup) {
+      this.rebuildBoard(this.boardType);
+      this.applyLiteShaderToDice();
+    }
+    this.markActiveMotion(400);
+  }
+
+  /** Convert a MeshStandardMaterial to a cached fast MeshLambertMaterial for Lite Mode (preserves exact colors & maps) */
+  private getLiteMaterial(mat: THREE.Material): THREE.Material {
+    if (!this.liteMode) return mat;
+    if (!(mat as THREE.MeshStandardMaterial).isMeshStandardMaterial) return mat;
+    const cached = this.lambertCache.get(mat);
+    if (cached) return cached;
+    const std = mat as THREE.MeshStandardMaterial;
+    const lamb = new THREE.MeshLambertMaterial({
+      name: std.name,
+      color: std.color.clone(),
+      map: std.map ?? null,
+      emissive: std.emissive ? std.emissive.clone() : new THREE.Color(0x000000),
+      emissiveIntensity: std.emissiveIntensity ?? 1,
+      transparent: std.transparent,
+      opacity: std.opacity,
+      side: std.side,
+      depthWrite: std.depthWrite,
+      polygonOffset: std.polygonOffset,
+      polygonOffsetFactor: std.polygonOffsetFactor,
+      polygonOffsetUnits: std.polygonOffsetUnits,
+      vertexColors: std.vertexColors,
+    });
+    this.lambertCache.set(mat, lamb);
+    return lamb;
+  }
+
+  private applyLiteShaderToObject(root: THREE.Object3D) {
+    if (!this.liteMode) return;
+    root.traverse((obj) => {
+      if ((obj as THREE.Mesh).isMesh) {
+        const m = obj as THREE.Mesh;
+        if (Array.isArray(m.material)) {
+          m.material = m.material.map((mat) => this.getLiteMaterial(mat));
+        } else if (m.material) {
+          m.material = this.getLiteMaterial(m.material);
+        }
+      }
+    });
+  }
+
+  private applyLiteShaderToDice() {
+    const dieTemplate = this.modelTemplates.get('die');
+    if (!dieTemplate) return;
+    // Restore original standard materials from template when exiting liteMode, or swap to cached Lambert in liteMode
+    const tmplMats: (THREE.Material | THREE.Material[])[] = [];
+    dieTemplate.traverse((c) => {
+      if ((c as THREE.Mesh).isMesh) tmplMats.push((c as THREE.Mesh).material);
+    });
+    for (const die of this.dieObjs) {
+      let idx = 0;
+      die.traverse((c) => {
+        if ((c as THREE.Mesh).isMesh) {
+          const orig = tmplMats[idx++];
+          if (!orig) return;
+          if (Array.isArray(orig)) {
+            (c as THREE.Mesh).material = this.liteMode ? orig.map((m) => this.getLiteMaterial(m)) : orig;
+          } else {
+            (c as THREE.Mesh).material = this.liteMode ? this.getLiteMaterial(orig) : orig;
+          }
+        }
+      });
+    }
   }
 
   private markActiveMotion(durationMs = 700) {
@@ -735,8 +842,10 @@ export class LudoScene3D {
     const sideBoost = isSideSeat ? 1.0 + 0.14 * sinT : 1.0;
     const s = boardScale * aspectScale * this.userZoomScale * sideBoost;
 
-    const up = new THREE.Vector3(-Math.sin(boardAz), 0, -Math.cos(boardAz)).normalize();
-    const right = new THREE.Vector3(Math.cos(boardAz), 0, -Math.sin(boardAz)).normalize();
+    this._camUp.set(-Math.sin(boardAz), 0, -Math.cos(boardAz)).normalize();
+    this._camRight.set(Math.cos(boardAz), 0, -Math.sin(boardAz)).normalize();
+    const up = this._camUp;
+    const right = this._camRight;
 
     const radius = 21.0 * s;
     const leanHoriz = Math.max(0.001, radius * sinT);
@@ -763,12 +872,12 @@ export class LudoScene3D {
       BOARD_TOP_Y,
       dirZ * centerShift + up.z * totalUp + right.z * totalRight
     );
-    const pos = new THREE.Vector3(
+    this._camPos.set(
       this.camLookTarget.x + dirX * leanHoriz,
       this.camLookTarget.y + heightY,
       this.camLookTarget.z + dirZ * leanHoriz
     );
-    return { pos, up };
+    return { pos: this._camPos, up };
   }
 
   /** Kept for API compatibility; board stays stably centered instead of auto-shifting away from spotlight cards */
@@ -919,18 +1028,7 @@ export class LudoScene3D {
     // have identical bevel shading, shadow cues, and perceived tilt angle!
     const sun = new THREE.DirectionalLight('#FFF5E0', 1.18);
     sun.position.set(11, 26, 1.5);
-    sun.castShadow = true;
-    // Tight frustum focused on board + lightweight 512px shadow map (used only by wooden die & frame -> locked 60fps!)
-    sun.shadow.mapSize.set(512, 512);
-    sun.shadow.camera.near = 6;
-    sun.shadow.camera.far = 48;
-    const d = 13.0;
-    sun.shadow.camera.left = -d;
-    sun.shadow.camera.right = d;
-    sun.shadow.camera.top = d;
-    sun.shadow.camera.bottom = -d;
-    sun.shadow.bias = -0.0024;
-    sun.shadow.normalBias = 0.045;
+    sun.castShadow = false;
     this.scene.add(sun);
 
     const fill = new THREE.DirectionalLight('#FFF3E0', 0.82);
@@ -940,15 +1038,26 @@ export class LudoScene3D {
 
   private buildTabletop() {
     const tableTex = createWoodTexture('#DFC5A2', '#C5A276', { repeatX: 5, repeatY: 5, stainStrength: 0.18 });
-    const tableMat = new THREE.MeshStandardMaterial({
+    const tableMat = new THREE.MeshLambertMaterial({
       map: tableTex,
-      roughness: 0.72,
-      metalness: 0.02,
     });
-    const table = new THREE.Mesh(new THREE.CylinderGeometry(28, 28, 0.6, 64), tableMat);
+    const table = new THREE.Mesh(new THREE.CylinderGeometry(28, 28, 0.6, 48), tableMat);
     table.position.y = -0.62;
-    table.receiveShadow = true;
     this.scene.add(table);
+
+    // Subtle soft ambient drop-shadow grounding the wooden board on the tabletop (zero shadow-map cost!)
+    const boardShadow = new THREE.Mesh(
+      new THREE.PlaneGeometry(16.8, 16.8),
+      new THREE.MeshBasicMaterial({
+        map: this.softShadowMat.map,
+        transparent: true,
+        opacity: 0.42,
+        depthWrite: false,
+      })
+    );
+    boardShadow.rotation.x = -Math.PI / 2;
+    boardShadow.position.set(0.35, -0.305, -0.1);
+    this.scene.add(boardShadow);
   }
 
   private rebuildBoard(type: BoardType) {
@@ -985,6 +1094,7 @@ export class LudoScene3D {
     } else {
       this.boardGroup = this.buildSquareClassicBoard();
     }
+    this.applyLiteShaderToObject(this.boardGroup);
     this.scene.add(this.boardGroup);
   }
 
@@ -1031,7 +1141,7 @@ export class LudoScene3D {
     }
     uv.needsUpdate = true;
 
-    const topTex = createOctagonLudoBoardTexture(colors);
+    const topTex = createOctagonLudoBoardTexture(colors, isThumbnail || this.liteMode);
     const topMat = new THREE.MeshStandardMaterial({
       map: topTex,
       roughness: 0.46,
@@ -1152,7 +1262,7 @@ export class LudoScene3D {
     }
     uv.needsUpdate = true;
 
-    const topTex = createRoundWoodBoardTexture(colors);
+    const topTex = createRoundWoodBoardTexture(colors, isThumbnail || this.liteMode);
     const topMat = new THREE.MeshStandardMaterial({
       map: topTex,
       roughness: 0.46,
@@ -1259,7 +1369,7 @@ export class LudoScene3D {
       boardGroup.add(notchLip);
     }
 
-    const boardTopTex = createClassicLudoBoardTexture(colors);
+    const boardTopTex = createClassicLudoBoardTexture(colors, isThumbnail || this.liteMode);
     const boardTopMat = new THREE.MeshStandardMaterial({
       map: boardTopTex,
       roughness: 0.54,
@@ -1569,8 +1679,7 @@ export class LudoScene3D {
                 gltf.scene.traverse((child) => {
                   if ((child as THREE.Mesh).isMesh) {
                     const m = child as THREE.Mesh;
-                    // Only the rolling die casts a real-time shadow map; 16 pins use ultra-fast contact shadows!
-                    m.castShadow = key === 'die';
+                    m.castShadow = false;
                     m.receiveShadow = false;
                   }
                 });
@@ -1584,12 +1693,12 @@ export class LudoScene3D {
       )
     );
 
-    // Add up to MAX_DICE (4) 3D wooden dice + translucent spin trails
+    // Add up to MAX_DICE 3D wooden dice + ultra-light dynamic contact shadows + 12-tri motion-blur ghost trails!
     const dieTemplate = this.modelTemplates.get('die');
     if (dieTemplate) {
       this.dieObjs = [];
+      this.dieShadowMeshes = [];
       this.dieTrailGroups = [];
-      const opacities = [0.16, 0.08];
       const initOffsets = getDiceClusterOffsets(MAX_DICE, 0.78);
 
       for (let dIdx = 0; dIdx < MAX_DICE; dIdx++) {
@@ -1607,27 +1716,36 @@ export class LudoScene3D {
         this.scene.add(die);
         this.dieObjs.push(die);
 
-        const trails = opacities.map((op) => {
-          const ghost = dieTemplate.clone(true);
+        // Ultra-light dynamic contact drop-shadow under each die (replaces heavy real-time PCFShadowMap pass!)
+        const dieShadowMat = new THREE.MeshBasicMaterial({
+          map: this.softShadowMat.map,
+          transparent: true,
+          opacity: 0.62,
+          depthWrite: false,
+          polygonOffset: true,
+          polygonOffsetFactor: -2,
+          polygonOffsetUnits: -2,
+        });
+        const dieShadow = new THREE.Mesh(this.dieShadowGeo, dieShadowMat);
+        dieShadow.rotation.x = -Math.PI / 2;
+        dieShadow.position.set(ox, BOARD_TOP_Y + 0.032, oz);
+        dieShadow.visible = dIdx === 0;
+        dieShadow.renderOrder = 1;
+        this.scene.add(dieShadow);
+        this.dieShadowMeshes.push(dieShadow);
+
+        // 12-triangle shared-geometry cube ghost trails (530x fewer triangles than cloning die.glb!)
+        const trails = this.dieGhostMats.map((gMat) => {
+          const ghost = new THREE.Mesh(this.dieGhostGeo, gMat);
           ghost.scale.setScalar(1.04);
           ghost.visible = false;
-          ghost.traverse((child) => {
-            if ((child as THREE.Mesh).isMesh) {
-              const m = child as THREE.Mesh;
-              m.castShadow = false;
-              m.receiveShadow = false;
-              m.material = new THREE.MeshBasicMaterial({
-                color: '#FFF3D6',
-                transparent: true,
-                opacity: op,
-                depthWrite: false,
-              });
-            }
-          });
           this.scene.add(ghost);
           return ghost;
         });
         this.dieTrailGroups.push(trails);
+      }
+      if (this.liteMode) {
+        this.applyLiteShaderToDice();
       }
     }
 
@@ -1816,32 +1934,14 @@ export class LudoScene3D {
     }
     this.particles = [];
 
-    // Remove & properly dispose old token visual GPU resources (WITHOUT disposing shared GLB templates or softShadowMat!)
+    // Remove & properly dispose old per-token materials/flags (shared ring/shadow/hitCyl geometries & GLB templates stay alive!)
     for (const tv of this.tokenVisuals.values()) {
       if (tv.rankFlagGroup) {
         this.disposeFlagGroup(tv.rankFlagGroup);
         tv.rankFlagGroup = undefined;
       }
-      tv.ringMesh.geometry?.dispose();
       (tv.ringMesh.material as THREE.Material | undefined)?.dispose();
-      tv.teamRingMesh.geometry?.dispose();
       (tv.teamRingMesh.material as THREE.Material | undefined)?.dispose();
-      tv.shadowMesh.geometry?.dispose();
-      // Dispose the invisible hit-cylinder mesh attached directly to tv.root
-      for (const child of tv.root.children) {
-        if (
-          child !== tv.model &&
-          child !== tv.ringMesh &&
-          child !== tv.teamRingMesh &&
-          child !== tv.shadowMesh &&
-          (child as THREE.Mesh).isMesh
-        ) {
-          const cm = child as THREE.Mesh;
-          cm.geometry?.dispose();
-          if (Array.isArray(cm.material)) cm.material.forEach((mat) => mat.dispose());
-          else cm.material?.dispose();
-        }
-      }
       // Dispose ONLY the per-token cloned PlayerColorRing material (never shared GLB geometries/materials!)
       tv.model.traverse((obj) => {
         if ((obj as THREE.Mesh).isMesh) {
@@ -1883,22 +1983,27 @@ export class LudoScene3D {
           if (Array.isArray(mesh.material)) {
             mesh.material = mesh.material.map((mat) => {
               if (mat.name.includes('PlayerColorRing')) {
-                const cloned = mat.clone() as THREE.MeshStandardMaterial;
+                const baseMat = this.liteMode ? this.getLiteMaterial(mat) : mat;
+                const cloned = baseMat.clone() as THREE.MeshStandardMaterial;
                 cloned.color.copy(teamColor);
                 return cloned;
               }
-              return mat;
+              return this.liteMode ? this.getLiteMaterial(mat) : mat;
             });
-          } else if (mesh.material && mesh.material.name.includes('PlayerColorRing')) {
-            const cloned = mesh.material.clone() as THREE.MeshStandardMaterial;
-            cloned.color.copy(teamColor);
-            mesh.material = cloned;
+          } else if (mesh.material) {
+            if (mesh.material.name.includes('PlayerColorRing')) {
+              const baseMat = this.liteMode ? this.getLiteMaterial(mesh.material) : mesh.material;
+              const cloned = baseMat.clone() as THREE.MeshStandardMaterial;
+              cloned.color.copy(teamColor);
+              mesh.material = cloned;
+            } else if (this.liteMode) {
+              mesh.material = this.getLiteMaterial(mesh.material);
+            }
           }
         }
       });
 
-      // Clickable highlight pulse ring beneath selectable pins
-      const ringGeo = new THREE.RingGeometry(0.36, 0.5, 28);
+      // Clickable highlight pulse ring beneath selectable pins (reuses shared geometry!)
       const ringMat = new THREE.MeshBasicMaterial({
         color: '#FFE066',
         side: THREE.DoubleSide,
@@ -1906,14 +2011,12 @@ export class LudoScene3D {
         opacity: 0.92,
         depthWrite: false,
       });
-      const ringMesh = new THREE.Mesh(ringGeo, ringMat);
+      const ringMesh = new THREE.Mesh(this.sharedTokenRingGeo, ringMat);
       ringMesh.rotation.x = -Math.PI / 2;
       ringMesh.position.y = 0.04;
       ringMesh.visible = false;
 
       // Slim, crisp team-color circle rim around every non-grouped pin base so team ownership is immediately clear
-      // (deliberately thinner & without white halo so it is unmistakably distinct from bold grouped markers!)
-      const teamRingGeo = new THREE.TorusGeometry(0.41, 0.024, 8, 28);
       const teamRingMat = new THREE.MeshBasicMaterial({
         color: teamColor,
         transparent: true,
@@ -1922,22 +2025,19 @@ export class LudoScene3D {
         polygonOffsetFactor: -3,
         polygonOffsetUnits: -3,
       });
-      const teamRingMesh = new THREE.Mesh(teamRingGeo, teamRingMat);
+      const teamRingMesh = new THREE.Mesh(this.sharedTokenTeamRingGeo, teamRingMat);
       teamRingMesh.rotation.x = Math.PI / 2;
       teamRingMesh.position.y = 0.042;
       teamRingMesh.renderOrder = 2;
       teamRingMesh.visible = tok.progress !== -1;
 
-      // Soft contact drop-shadow staying cleanly grounded on the wooden board
-      const shadowMesh = new THREE.Mesh(new THREE.PlaneGeometry(0.95, 0.95), this.softShadowMat);
+      // Soft contact drop-shadow staying cleanly grounded on the wooden board (shared geometry + material!)
+      const shadowMesh = new THREE.Mesh(this.sharedTokenShadowGeo, this.softShadowMat);
       shadowMesh.rotation.x = -Math.PI / 2;
       shadowMesh.position.y = 0.015;
 
-      // Invisible generous hit-cylinder so clicking pins feels effortless!
-      const hitCyl = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.45, 0.45, 1.35, 12),
-        new THREE.MeshBasicMaterial({ visible: false })
-      );
+      // Invisible generous hit-cylinder so clicking pins feels effortless (shared geometry + material!)
+      const hitCyl = new THREE.Mesh(this.sharedTokenHitCylGeo, this.sharedTokenHitCylMat);
       hitCyl.position.y = 0.65;
       hitCyl.userData.tokenId = tok.id;
 
@@ -3366,12 +3466,14 @@ export class LudoScene3D {
               st.die.quaternion.premultiply(qDeflect);
             }
 
-            // Motion-blur ghost trails
-            st.trailHistory.unshift({ pos: st.die.position.clone(), quat: st.die.quaternion.clone() });
-            if (st.trailHistory.length > 4) st.trailHistory.pop();
-            const showTrail = t < 0.74;
+            // Motion-blur ghost trails (skipped in Lite Mode for max low-spec FPS)
+            const showTrail = !this.liteMode && t < 0.74;
+            if (showTrail) {
+              st.trailHistory.unshift({ pos: st.die.position.clone(), quat: st.die.quaternion.clone() });
+              if (st.trailHistory.length > 4) st.trailHistory.pop();
+            }
             st.trails.forEach((ghost, idx) => {
-              const snap = st.trailHistory[idx + 1];
+              const snap = showTrail ? st.trailHistory[idx + 1] : undefined;
               if (showTrail && snap) {
                 ghost.visible = true;
                 ghost.scale.setScalar(baseScale * 0.98);
@@ -4385,7 +4487,7 @@ export class LudoScene3D {
   }
 
   private spawnShockwave(pos: THREE.Vector3, hex: string) {
-    const geo = new THREE.RingGeometry(0.18, 0.34, 28);
+    if (this.liteMode && this.activeShockwaveCount >= 3) return;
     const mat = new THREE.MeshBasicMaterial({
       color: hex,
       side: THREE.DoubleSide,
@@ -4396,18 +4498,19 @@ export class LudoScene3D {
       polygonOffsetFactor: -4,
       polygonOffsetUnits: -4,
     });
-    const mesh = new THREE.Mesh(geo, mat);
+    const mesh = new THREE.Mesh(this.shockwaveGeo, mat);
     mesh.rotation.x = -Math.PI / 2;
     mesh.position.copy(pos);
     mesh.renderOrder = 3;
     this.scene.add(mesh);
+    this.activeShockwaveCount += 1;
 
     let cleaned = false;
     const cleanup = () => {
       if (cleaned) return;
       cleaned = true;
+      this.activeShockwaveCount = Math.max(0, this.activeShockwaveCount - 1);
       this.scene.remove(mesh);
-      geo.dispose();
       mat.dispose();
     };
 
@@ -4429,8 +4532,9 @@ export class LudoScene3D {
   }
 
   private spawnBurst(origin: THREE.Vector3, _hex: string, count: number) {
-    // Reuse pre-allocated geometries & materials for zero frame-time stutter!
-    for (let i = 0; i < count; i++) {
+    // Reuse pre-allocated geometries & materials for zero frame-time stutter (trimmed in Lite Mode)
+    const actualCount = this.liteMode ? Math.max(2, Math.round(count * 0.45)) : count;
+    for (let i = 0; i < actualCount; i++) {
       const geo = i % 2 === 0 ? this.burstGeoOct : this.burstGeoSph;
       const mat = this.burstMats[i % this.burstMats.length];
       const mesh = new THREE.Mesh(geo, mat);
@@ -5307,36 +5411,43 @@ export class LudoScene3D {
       this.isHoldingDie ||
       this.dieRimHops.some((h) => h.active) ||
       this.dieKickAnimating.some(Boolean);
+    let anyPinMoving = false;
+    for (const tv of this.tokenVisuals.values()) {
+      if (tv.isAnimating || tv.dodgeJumpY > 0.002 || Math.abs(tv.dodgeJumpVel) > 0.01 || tv.hitWobble > 0.01) {
+        anyPinMoving = true;
+        break;
+      }
+    }
     const isHighActivity =
       diceMoving ||
+      anyPinMoving ||
       this.anims.length > 0 ||
       this.particles.length > 0 ||
       this.isDraggingBoard ||
+      this.isAdjustingTilt ||
       this.activePointers.size > 0 ||
       this.boardShakeTime > 0 ||
       this.pendingRimPinImpulses.length > 0 ||
       nowMs < this.activeMotionUntilMs;
 
     // Adaptive FPS throttling:
-    // - Full 60fps during active animations/swipes (capped at 60fps even on 120Hz displays!)
+    // - Use 12ms threshold during active animations so 60Hz frames (14.5..16.7ms) NEVER drop a frame to 30fps,
+    //   while 120Hz displays still cap smoothly around ~60fps!
     // - In Power Save Mode: drops smoothly to ~15fps while idle/waiting & ~12fps in lobby!
     const minFrameMs = this.powerSaveMode
       ? this.lobbyOrbit
         ? 80
         : isHighActivity
-        ? 16
+        ? 12
         : 64
-      : 16;
-    if (this.lastFrameMs && nowMs - this.lastFrameMs < minFrameMs - 1) {
+      : 12;
+    if (this.lastFrameMs && nowMs - this.lastFrameMs < minFrameMs) {
       return;
     }
 
-    const dt = this.lastFrameMs ? Math.min((nowMs - this.lastFrameMs) / 1000, 0.08) : 0.016;
+    const dt = this.lastFrameMs ? Math.min((nowMs - this.lastFrameMs) / 1000, 0.05) : 0.016;
     this.lastFrameMs = nowMs;
     this.elapsed += dt;
-    if (diceMoving) {
-      this.shadowDirty = true;
-    }
 
     if (this.lobbyOrbit) {
       // Main background board is hidden in Lobby (selected miniature board spins inside the menu card instead!)
@@ -5659,13 +5770,27 @@ export class LudoScene3D {
       }
     }
 
+    // Sync ultra-light height-aware directional contact shadows directly beneath every visible die!
+    const dieShadowY = this.boardType === 'square_classic' ? BOARD_TOP_Y + 0.068 : BOARD_TOP_Y + 0.034;
+    for (let i = 0; i < this.dieShadowMeshes.length; i++) {
+      const sh = this.dieShadowMeshes[i];
+      const die = this.dieObjs[i];
+      if (!die || !die.visible) {
+        sh.visible = false;
+        continue;
+      }
+      sh.visible = true;
+      const hAbove = Math.max(0, die.position.y - (BOARD_TOP_Y + 0.58));
+      sh.position.set(die.position.x - hAbove * 0.16, dieShadowY, die.position.z - hAbove * 0.05);
+      const shScale = Math.max(0.65, die.scale.x * (1.0 + hAbove * 0.14));
+      sh.scale.setScalar(shScale);
+      (sh.material as THREE.MeshBasicMaterial).opacity = Math.max(0.14, 0.62 - hAbove * 0.09);
+    }
+
     // Keep every living group's rings & train connectors smoothly tracking live pin positions!
     this.updateLiveGroupLinks();
 
-    if (this.shadowDirty) {
-      this.renderer.shadowMap.needsUpdate = true;
-      this.shadowDirty = false;
-    }
+    this.shadowDirty = false;
     this.renderer.render(this.scene, this.camera);
   };
 

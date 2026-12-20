@@ -109,14 +109,18 @@ function traceRoundedPoly(ctx: CanvasRenderingContext2D, pts: [number, number][]
  * - 16 vivid solid colored goal circles (Red left, Yellow top, Green right, Light-Blue bottom)
  * - 4 recessed rounded-triangular corner storage pockets painted in team colors
  */
-export function createOctagonLudoBoardTexture(teamColors?: TeamColorDef[]): THREE.CanvasTexture {
+export function createOctagonLudoBoardTexture(teamColors?: TeamColorDef[], lite = false): THREE.CanvasTexture {
   const S = 2048;
+  const outSize = lite ? 1024 : S;
   const spec = BOARD_SPECS.octagon;
   const colors = teamColors ?? spec.teamColors;
   const canvas = document.createElement('canvas');
-  canvas.width = S;
-  canvas.height = S;
+  canvas.width = outSize;
+  canvas.height = outSize;
   const ctx = canvas.getContext('2d')!;
+  if (outSize !== S) {
+    ctx.scale(outSize / S, outSize / S);
+  }
 
   const rcToPx = (r: number, c: number): [number, number] => {
     const wx = (c - spec.gridCenter) * spec.cellSize;
@@ -286,14 +290,18 @@ export function createOctagonLudoBoardTexture(teamColors?: TeamColorDef[]): THRE
  * - Same 32 crisp circular track rings + Start arrows & 16 vivid goal circles
  * - 4 corner waiting areas are physically carved 3D recessed octagons (punched through the top deck!)
  */
-export function createRoundWoodBoardTexture(teamColors?: TeamColorDef[]): THREE.CanvasTexture {
+export function createRoundWoodBoardTexture(teamColors?: TeamColorDef[], lite = false): THREE.CanvasTexture {
   const S = 2048;
+  const outSize = lite ? 1024 : S;
   const spec = BOARD_SPECS.round_wood;
   const colors = teamColors ?? spec.teamColors;
   const canvas = document.createElement('canvas');
-  canvas.width = S;
-  canvas.height = S;
+  canvas.width = outSize;
+  canvas.height = outSize;
   const ctx = canvas.getContext('2d')!;
+  if (outSize !== S) {
+    ctx.scale(outSize / S, outSize / S);
+  }
 
   const rcToPx = (r: number, c: number): [number, number] => {
     const wx = (c - spec.gridCenter) * spec.cellSize;
@@ -476,14 +484,18 @@ export function createRecessedOctagonFloorTexture(tc: TeamColorDef): THREE.Canva
 /**
  * 2. CLASSIC BOX BOARD: 11x11 Teak Wood Box Ludo Texture (2048x2048)
  */
-export function createClassicLudoBoardTexture(teamColors?: TeamColorDef[]): THREE.CanvasTexture {
+export function createClassicLudoBoardTexture(teamColors?: TeamColorDef[], lite = false): THREE.CanvasTexture {
   const S = 2048;
+  const outSize = lite ? 1024 : S;
   const spec = BOARD_SPECS.classic_box;
   const colors = teamColors ?? spec.teamColors;
   const canvas = document.createElement('canvas');
-  canvas.width = S;
-  canvas.height = S;
+  canvas.width = outSize;
+  canvas.height = outSize;
   const ctx = canvas.getContext('2d')!;
+  if (outSize !== S) {
+    ctx.scale(outSize / S, outSize / S);
+  }
 
   const rcToPx = (r: number, c: number): [number, number] => {
     const wx = (c - spec.gridCenter) * spec.cellSize;

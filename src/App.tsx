@@ -57,6 +57,7 @@ type TurnPhase = 'waiting_roll' | 'rolling' | 'choosing_move' | 'animating';
 type SpeedMode = 'normal' | 'fast' | 'turbo';
 
 const TILT_STORAGE_KEY = 'animaludo_tilt_deg';
+const LITE_MODE_STORAGE_KEY = 'animaludo_lite_mode';
 const RANK_STAR_REWARDS = [3, 2, 1, 0] as const;
 const ROUND_PRESETS = [1, 3, 5, 7, 10] as const;
 const DICE_COUNT_OPTIONS = [1, 2, 3, 4] as const;
@@ -80,6 +81,21 @@ function loadSavedTiltDeg(): number {
     // ignore storage errors
   }
   return 34;
+}
+
+function loadSavedLiteMode(): boolean {
+  try {
+    const raw = window.localStorage.getItem(LITE_MODE_STORAGE_KEY);
+    if (raw === '1' || raw === 'true') return true;
+    if (raw === '0' || raw === 'false') return false;
+    const nav = window.navigator as Navigator & { deviceMemory?: number };
+    const isTouch = 'ontouchstart' in window || (nav.maxTouchPoints ?? 0) > 0;
+    const lowCores = typeof nav.hardwareConcurrency === 'number' && nav.hardwareConcurrency <= 4;
+    const lowMem = typeof nav.deviceMemory === 'number' && nav.deviceMemory <= 3;
+    return isTouch && (lowCores || lowMem);
+  } catch {
+    return false;
+  }
 }
 
 const ORIENTATION_OPTIONS: { deg: SeatOrientation; label: string; short: string }[] = [
@@ -229,6 +245,7 @@ export default function App() {
   const [seatSpeeches, setSeatSpeeches] = useState<Record<number, string>>({});
 
   const [autoMoveSingle, setAutoMoveSingle] = useState(false);
+  const [liteMode, setLiteMode] = useState<boolean>(() => loadSavedLiteMode());
   const [speedMode, setSpeedMode] = useState<SpeedMode>('fast');
   const [muted, setMuted] = useState(false);
   const fullscreenSupported = useMemo(() => {
@@ -554,6 +571,7 @@ export default function App() {
     const sc = new LudoScene3D(mountRef.current);
     sceneRef.current = sc;
     sc.setPowerSaveMode(true);
+    sc.setLiteMode(liteMode);
     sc.setOnBoardRotateChange((deg) => setBoardRotationDeg(deg));
     sc.setOnCameraTiltChange((deg, active, side) => {
       setCameraTiltDeg(deg);
@@ -613,7 +631,17 @@ export default function App() {
     setTimeout(() => setSplashDismissed(true), 180);
   }, [assetsLoaded, loadError, splashDismissed]);
 
-  // Update 3D board & preview whenever boardType, colorShift, or player setup changes in lobby!
+  // Sync Low-Spec Lightweight Mode to 3D scene & persist user preference
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(LITE_MODE_STORAGE_KEY, liteMode ? '1' : '0');
+    } catch {
+      // ignore storage errors
+    }
+    sceneRef.current?.setLiteMode(liteMode);
+  }, [liteMode]);
+
+  // Update 3D board & preview whenever boardType, colorShift, liteMode, or player setup changes in lobby!
   useEffect(() => {
     if (!assetsLoaded || screen !== 'lobby') return;
     const sc = sceneRef.current;
@@ -624,10 +652,10 @@ export default function App() {
       const previewTokens = createInitialTokens(players, tokensPerPlayer);
       sc.syncTokens(players, previewTokens);
     } else {
-      // Keep paused board positions while live-updating character models & team colors!
+      // Keep paused board positions while live-updating character models, shaders & team colors!
       sc.syncTokens(players, tokensRef.current);
     }
-  }, [players, boardType, colorShift, tokensPerPlayer, assetsLoaded, screen, hasActiveGame, activeGameBoardType]);
+  }, [players, boardType, colorShift, tokensPerPlayer, liteMode, assetsLoaded, screen, hasActiveGame, activeGameBoardType]);
 
   // Defensive guard: whenever we are not in the lobby menu, ensure the main 3D canvas is visible and rendering
   useEffect(() => {
@@ -2554,6 +2582,14 @@ export default function App() {
                     title="動かせるコマが1つだけのときに自動で移動します"
                   >
                     1択自動: {autoMoveSingle ? 'ON' : 'OFF'}
+                  </button>
+                  <button
+                    onClick={() => setLiteMode((v) => !v)}
+                    className={`pill-btn ${liteMode ? 'active' : ''}`}
+                    style={{ padding: '4px 9px', borderRadius: 9, fontSize: 11, fontWeight: 800 }}
+                    title="低スペック機向けに描画解像度・シェーダ・演出を軽くして滑らかに動かします"
+                  >
+                    🪶 軽量モード: {liteMode ? 'ON' : 'OFF'}
                   </button>
                   {fullscreenSupported && (
                     <button
