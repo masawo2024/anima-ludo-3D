@@ -298,6 +298,7 @@ export class LudoScene3D {
   private lastRimPinClackMs = 0;
   private onBoardRotateChange: ((deg: number) => void) | null = null;
   private onCameraTiltChange: ((deg: number, active: boolean, side: 'left' | 'right' | null) => void) | null = null;
+  private onBoardPanModeChange: ((active: boolean, edge: 'top' | 'bottom' | null) => void) | null = null;
   private diceClickable = false;
   private isDiceAnimating = false;
 
@@ -412,7 +413,10 @@ export class LudoScene3D {
   private dragStartX = 0;
   private dragStartY = 0;
   private isDraggingBoard = false;
-  private dragStartedOutsideBoard = false;
+  private panHoldEdgeCandidate: 'top' | 'bottom' | null = null;
+  private panHoldPointerId: number | null = null;
+  private panHoldReady = false;
+  private panHoldTimer: number | null = null;
   private sideEdgeTiltCandidate: 'left' | 'right' | null = null;
   private isAdjustingTilt = false;
   private tiltDragStartDeg = 34;
@@ -619,6 +623,24 @@ export class LudoScene3D {
 
   public setOnCameraTiltChange(cb: (deg: number, active: boolean, side: 'left' | 'right' | null) => void) {
     this.onCameraTiltChange = cb;
+  }
+
+  public setOnBoardPanModeChange(cb: (active: boolean, edge: 'top' | 'bottom' | null) => void) {
+    this.onBoardPanModeChange = cb;
+  }
+
+  private clearPanHoldState(notifyEnd = false) {
+    if (this.panHoldTimer !== null) {
+      window.clearTimeout(this.panHoldTimer);
+      this.panHoldTimer = null;
+    }
+    const wasReady = this.panHoldReady;
+    this.panHoldReady = false;
+    this.panHoldEdgeCandidate = null;
+    this.panHoldPointerId = null;
+    if (notifyEnd && wasReady) {
+      this.onBoardPanModeChange?.(false, null);
+    }
   }
 
   private hideAllDieReadyRings() {
@@ -904,7 +926,7 @@ export class LudoScene3D {
       this.dieSwipeGuideGroup.visible = false;
       this.isAdjustingTilt = false;
       this.sideEdgeTiltCandidate = null;
-      this.dragStartedOutsideBoard = false;
+      this.clearPanHoldState(true);
       this.isDiceAnimating = false;
       this.dieKickAnimating.fill(false);
       this.boardShakeTime = 0;
@@ -4767,10 +4789,34 @@ export class LudoScene3D {
           const totalDy = ev.clientY - this.dragStartY;
           const moved = Math.hypot(totalDx, totalDy);
 
-          // Lock gesture mode once movement passes threshold:
+          // If the user moves before the top/bottom long-press hold completes, cancel the hold timer
+          // so accidental quick swipes NEVER move the board!
+          if (this.panHoldTimer !== null && !this.panHoldReady && moved > 14) {
+            this.clearPanHoldState(false);
+          }
+
+          // Once top/bottom edge long-press has unlocked pan mode, swipe moves the board 1:1!
+          if (this.panHoldReady && ev.pointerId === this.panHoldPointerId) {
+            this.isDraggingBoard = true;
+            const rect = this.renderer.domElement.getBoundingClientRect();
+            const dxPx = nextPos.x - prev.x;
+            const dyPx = nextPos.y - prev.y;
+            const boardScale =
+              this.boardType === 'octagon' || this.boardType === 'round_wood' ? 1 / 1.2 : 1.0;
+            const s = boardScale * this.getAspectDistScale() * this.userZoomScale;
+            const worldPerPx = (17.0 * s) / Math.max(300, rect.height);
+            this.userPanUp = THREE.MathUtils.clamp(this.userPanUp + dyPx * worldPerPx, -5.8, 5.8);
+            this.userPanRight = THREE.MathUtils.clamp(this.userPanRight - dxPx * worldPerPx, -4.5, 4.5);
+            this.markActiveMotion(500);
+            this.activePointers.set(ev.pointerId, nextPos);
+            this.renderer.domElement.style.cursor = 'grabbing';
+            return;
+          }
+
           // Vertical swipe along LEFT or RIGHT edge of the board fine-tunes overhead camera tilt (0°..55°)!
-          if (!this.isDraggingBoard && !this.isAdjustingTilt && moved > 8) {
+          if (!this.isAdjustingTilt && moved > 8) {
             if (this.sideEdgeTiltCandidate !== null && Math.abs(totalDy) >= Math.abs(totalDx) * 1.1) {
+              this.clearPanHoldState(false);
               this.isAdjustingTilt = true;
               this.tiltDragStartDeg = this.cameraTiltDeg;
               try {
@@ -4778,9 +4824,6 @@ export class LudoScene3D {
               } catch {
                 // ignore
               }
-            } else if (this.dragStartedOutsideBoard) {
-              // Only swipes starting OUTSIDE the wooden board can move/pan the board (never on-board swipes!)
-              this.isDraggingBoard = true;
             }
           }
 
@@ -4795,42 +4838,6 @@ export class LudoScene3D {
             this.activePointers.set(ev.pointerId, nextPos);
             this.renderer.domElement.style.cursor = 'ns-resize';
             return;
-          }
-
-          if (this.isDraggingBoard) {
-            const rect = this.renderer.domElement.getBoundingClientRect();
-            const isMobileOrTouch = ev.pointerType === 'touch' || window.innerWidth <= 1020;
-
-            if (isMobileOrTouch) {
-              // Smartphone / Tablet: 1-finger swipe PANS the board smoothly 1:1 with your finger!
-              const dxPx = nextPos.x - prev.x;
-              const dyPx = nextPos.y - prev.y;
-              const boardScale =
-                this.boardType === 'octagon' || this.boardType === 'round_wood' ? 1 / 1.2 : 1.0;
-              const s = boardScale * this.getAspectDistScale() * this.userZoomScale;
-              const worldPerPx = (17.0 * s) / Math.max(300, rect.height);
-              this.userPanUp = THREE.MathUtils.clamp(this.userPanUp + dyPx * worldPerPx, -5.8, 5.8);
-              this.userPanRight = THREE.MathUtils.clamp(this.userPanRight - dxPx * worldPerPx, -4.5, 4.5);
-            } else {
-              // Desktop mouse: 1-finger drag rotates the board around center
-              const cx = rect.left + rect.width * 0.5;
-              const cy = rect.top + rect.height * 0.5;
-              const rPrev = Math.hypot(prev.x - cx, prev.y - cy);
-              const rCurr = Math.hypot(nextPos.x - cx, nextPos.y - cy);
-              let delta = 0;
-              if (rPrev > 36 && rCurr > 36) {
-                delta = Math.atan2(nextPos.y - cy, nextPos.x - cx) - Math.atan2(prev.y - cy, prev.x - cx);
-                while (delta > Math.PI) delta -= Math.PI * 2;
-                while (delta < -Math.PI) delta += Math.PI * 2;
-              } else {
-                delta = (nextPos.x - prev.x) * 0.0065;
-              }
-              this.targetBoardAzRad += delta;
-              if (this.onBoardRotateChange) {
-                const deg = ((Math.round(THREE.MathUtils.radToDeg(this.targetBoardAzRad)) % 360) + 360) % 360;
-                this.onBoardRotateChange(deg);
-              }
-            }
           }
         } else if (this.activePointers.size === 2) {
           this.activePointers.set(ev.pointerId, nextPos);
@@ -4923,12 +4930,20 @@ export class LudoScene3D {
       return;
     }
 
-    // Whenever dice are swipe-rollable, touching ANYWHERE on the wooden board grabs & magnetically pulls the dice
-    // right to the touched board coordinates so the player can swipe-roll smoothly without mis-panning the board!
+    // Whenever dice are swipe-rollable, touching the wooden board surface grabs & magnetically pulls the dice
+    // right to the touched board coordinates (leaving the outermost top/bottom edge rim free for long-press board pan!).
     const canGrabDice = !this.lobbyOrbit && !this.isHoldingDie && this.diceClickable && !this.isDiceAnimating && Boolean(this.onDiceClick);
     const hitDie = canGrabDice ? this.pickDie(ev) : false;
     const boardTouchPt = canGrabDice && !hitDie ? this.raycastBoardPlane(ev, BOARD_TOP_Y + 0.12) : null;
-    const hitBoardForDice = Boolean(boardTouchPt && !this.isPointOutsideBoard(boardTouchPt.x, boardTouchPt.z));
+    const topBottomEdge = !this.lobbyOrbit ? this.detectBoardTopBottomEdge(ev) : null;
+    const isOuterTopBottomRim =
+      topBottomEdge !== null &&
+      (!boardTouchPt ||
+        this.isPointOutsideBoard(boardTouchPt.x, boardTouchPt.z) ||
+        this.isPointNearOuterBoardBorder(boardTouchPt.x, boardTouchPt.z));
+    const hitBoardForDice = Boolean(
+      boardTouchPt && !this.isPointOutsideBoard(boardTouchPt.x, boardTouchPt.z) && !isOuterTopBottomRim
+    );
 
     if (canGrabDice && (hitDie || hitBoardForDice)) {
       // Grab the 3D wooden die(s) and smoothly magnet-pull them to the touched board coordinates!
@@ -4984,16 +4999,50 @@ export class LudoScene3D {
       this.isDraggingBoard = false;
       this.isAdjustingTilt = false;
       this.tiltDragStartDeg = this.cameraTiltDeg;
-      const downPt = !this.lobbyOrbit ? this.raycastBoardPlane(ev, BOARD_TOP_Y + 0.12) : null;
-      this.dragStartedOutsideBoard = !downPt || this.isPointOutsideBoard(downPt.x, downPt.z);
+      this.clearPanHoldState(false);
       this.sideEdgeTiltCandidate = !this.lobbyOrbit ? this.detectBoardSideEdge(ev) : null;
       this.suppressDragUntilRelease = false;
+
+      // Board panning requires a deliberate LONG-PRESS (~320ms) on the TOP or BOTTOM edge of the board, then swipe!
+      if (!this.lobbyOrbit && topBottomEdge !== null) {
+        this.panHoldEdgeCandidate = topBottomEdge;
+        this.panHoldPointerId = ev.pointerId;
+        const holdPtrId = ev.pointerId;
+        const holdEdge = topBottomEdge;
+        this.panHoldTimer = window.setTimeout(() => {
+          this.panHoldTimer = null;
+          if (
+            this.disposed ||
+            this.lobbyOrbit ||
+            this.activePointers.size !== 1 ||
+            this.panHoldPointerId !== holdPtrId ||
+            this.isAdjustingTilt ||
+            this.isHoldingDie
+          ) {
+            return;
+          }
+          this.panHoldReady = true;
+          this.sideEdgeTiltCandidate = null;
+          this.renderer.domElement.style.cursor = 'grabbing';
+          try {
+            this.renderer.domElement.setPointerCapture(holdPtrId);
+          } catch {
+            // ignore
+          }
+          try {
+            navigator.vibrate?.(18);
+          } catch {
+            // ignore
+          }
+          this.onBoardPanModeChange?.(true, holdEdge);
+        }, 320);
+      }
     } else if (this.activePointers.size === 2) {
       if (this.isAdjustingTilt) {
         this.onCameraTiltChange?.(Math.round(this.cameraTiltDeg), false, this.sideEdgeTiltCandidate);
       }
+      this.clearPanHoldState(true);
       this.isDraggingBoard = false;
-      this.dragStartedOutsideBoard = false;
       this.isAdjustingTilt = false;
       this.sideEdgeTiltCandidate = null;
       this.suppressDragUntilRelease = true;
@@ -5089,11 +5138,13 @@ export class LudoScene3D {
 
     const wasAdjustingTilt = this.isAdjustingTilt;
     const tiltSide = this.sideEdgeTiltCandidate;
+    const wasPanHoldReady = this.panHoldReady;
 
     const wasCleanTap =
       ev.type === 'pointerup' &&
       !this.lobbyOrbit &&
       !this.isDraggingBoard &&
+      !wasPanHoldReady &&
       !this.isAdjustingTilt &&
       !this.suppressDragUntilRelease &&
       this.activePointers.size === 1 &&
@@ -5101,6 +5152,18 @@ export class LudoScene3D {
       performance.now() - this.pointerDownTimeMs < 380;
 
     this.activePointers.delete(ev.pointerId);
+    if (this.panHoldPointerId === ev.pointerId || this.activePointers.size === 0) {
+      if (wasPanHoldReady) {
+        try {
+          if (this.renderer.domElement.hasPointerCapture(ev.pointerId)) {
+            this.renderer.domElement.releasePointerCapture(ev.pointerId);
+          }
+        } catch {
+          // ignore
+        }
+      }
+      this.clearPanHoldState(true);
+    }
     if (wasAdjustingTilt) {
       try {
         if (this.renderer.domElement.hasPointerCapture(ev.pointerId)) {
@@ -5120,7 +5183,7 @@ export class LudoScene3D {
     }
     if (this.activePointers.size === 0) {
       this.isDraggingBoard = false;
-      this.dragStartedOutsideBoard = false;
+      this.clearPanHoldState(true);
       this.isAdjustingTilt = false;
       this.sideEdgeTiltCandidate = null;
       this.suppressDragUntilRelease = false;
@@ -5141,11 +5204,14 @@ export class LudoScene3D {
     }
   };
 
-  /**
-   * Detect whether a pointer-down starts along the LEFT or RIGHT edge of the 3D wooden board
-   * so vertical swiping there smoothly fine-tunes the overhead camera tilt angle (0°..55°).
-   */
-  private detectBoardSideEdge(ev: PointerEvent): 'left' | 'right' | null {
+  /** Project the active 3D wooden board's perimeter into screen-space pixel bounds */
+  private getBoardScreenBounds(): {
+    minX: number;
+    maxX: number;
+    minY: number;
+    maxY: number;
+    rect: DOMRect;
+  } | null {
     const rect = this.renderer.domElement.getBoundingClientRect();
     if (rect.width < 10 || rect.height < 10) return null;
 
@@ -5183,6 +5249,62 @@ export class LudoScene3D {
       if (sy < minY) minY = sy;
       if (sy > maxY) maxY = sy;
     }
+    return { minX, maxX, minY, maxY, rect };
+  }
+
+  /**
+   * Detect whether a pointer-down starts along the TOP or BOTTOM edge of the 3D wooden board
+   * so long-pressing (~320ms) and swiping there smoothly pans/moves the board!
+   */
+  private detectBoardTopBottomEdge(ev: PointerEvent): 'top' | 'bottom' | null {
+    const b = this.getBoardScreenBounds();
+    if (!b) return null;
+    const { minX, maxX, minY, maxY, rect } = b;
+
+    const horizMargin = Math.max(36, rect.width * 0.06);
+    if (ev.clientX < minX - horizMargin || ev.clientX > maxX + horizMargin) {
+      return null;
+    }
+
+    const boardPxH = Math.max(160, maxY - minY);
+    const innerBand = Math.max(38, Math.min(72, boardPxH * 0.14));
+    const outerBand = Math.max(54, Math.min(92, rect.height * 0.11));
+
+    if (ev.clientY >= minY - outerBand && ev.clientY <= minY + innerBand) {
+      return 'top';
+    }
+    if (ev.clientY >= maxY - innerBand && ev.clientY <= maxY + outerBand) {
+      return 'bottom';
+    }
+    return null;
+  }
+
+  /** Check whether a board-plane point lies on the outermost wooden border lip (outside inner track cells) */
+  private isPointNearOuterBoardBorder(x: number, z: number): boolean {
+    const ax = Math.abs(x);
+    const az = Math.abs(z);
+    const cheb = Math.max(ax, az);
+    if (this.boardType === 'octagon') {
+      const octNorm = Math.max(cheb / 6.45, (ax + az) / 9.16);
+      return octNorm >= 0.86;
+    }
+    if (this.boardType === 'round_wood') {
+      return Math.hypot(x, z) >= 5.75;
+    }
+    if (this.boardType === 'classic_box') {
+      return cheb >= 6.45;
+    }
+    return cheb >= 7.05;
+  }
+
+  /**
+   * Detect whether a pointer-down starts along the LEFT or RIGHT edge of the 3D wooden board
+   * so vertical swiping there smoothly fine-tunes the overhead camera tilt angle (0°..55°).
+   */
+  private detectBoardSideEdge(ev: PointerEvent): 'left' | 'right' | null {
+    const b = this.getBoardScreenBounds();
+    if (!b) return null;
+    const { minX, maxX, minY, maxY, rect } = b;
 
     const vertMargin = Math.max(44, rect.height * 0.08);
     if (ev.clientY < minY - vertMargin || ev.clientY > maxY + vertMargin) {
@@ -5797,6 +5919,7 @@ export class LudoScene3D {
   public dispose() {
     this.disposed = true;
     cancelAnimationFrame(this.rafId);
+    this.clearPanHoldState(false);
     this.clearActiveAnims();
     window.removeEventListener('resize', this.handleResize);
     document.removeEventListener('visibilitychange', this.handleVisibilityChange);

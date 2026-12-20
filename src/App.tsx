@@ -260,6 +260,7 @@ export default function App() {
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [cameraTiltDeg, setCameraTiltDeg] = useState<number>(() => loadSavedTiltDeg());
   const [edgeTiltHud, setEdgeTiltHud] = useState<{ deg: number; side: 'left' | 'right'; active: boolean } | null>(null);
+  const [boardPanHud, setBoardPanHud] = useState<'top' | 'bottom' | null>(null);
   const edgeTiltHideTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [splashMinDone, setSplashMinDone] = useState(false);
   const [splashFading, setSplashFading] = useState(false);
@@ -585,6 +586,14 @@ export default function App() {
           edgeTiltHideTimerRef.current = null;
           setEdgeTiltHud(null);
         }, 750);
+      }
+    });
+    sc.setOnBoardPanModeChange((active, edge) => {
+      if (active) {
+        voiceEngine.playStepHop(1);
+        setBoardPanHud(edge ?? 'bottom');
+      } else {
+        setBoardPanHud(null);
       }
     });
 
@@ -3407,7 +3416,38 @@ export default function App() {
                 盤面の位置・ズームをリセット
               </button>
               <div style={{ fontSize: 10, color: '#7D6046', textAlign: 'center', marginTop: 5, fontWeight: 700 }}>
-                💡 盤面外スワイプで盤面移動 / 左右辺スワイプで角度調整 / 2本指で回転＆ズーム
+                💡 盤面の上端・下端を長押しスワイプで移動 / 左右辺スワイプで角度調整 / 2本指で回転＆ズーム
+              </div>
+            </div>
+          )}
+
+          {/* Live Floating Feedback Pill when Top/Bottom Edge Long-Press Unlocks Board Panning */}
+          {boardPanHud && (
+            <div
+              style={{
+                position: 'absolute',
+                left: '50%',
+                ...(boardPanHud === 'top' ? { top: 76 } : { bottom: 26 }),
+                transform: 'translateX(-50%)',
+                zIndex: 28,
+                pointerEvents: 'none',
+              }}
+            >
+              <div
+                className="wood-panel animate-pop-in"
+                style={{
+                  padding: '7px 16px',
+                  borderRadius: 999,
+                  fontSize: 12.5,
+                  fontWeight: 900,
+                  color: '#7A4310',
+                  background: 'rgba(255, 248, 232, 0.96)',
+                  border: '2px solid #DF7E22',
+                  boxShadow: '0 8px 20px rgba(72, 42, 12, 0.24)',
+                  whiteSpace: 'nowrap',
+                }}
+              >
+                ✋ 盤面移動モード（そのままスワイプ）
               </div>
             </div>
           )}
