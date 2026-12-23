@@ -1894,7 +1894,6 @@ export default function App() {
 
   const rotateBoard = (deltaDeg: number) => {
     sceneRef.current?.rotateBoardBy(deltaDeg);
-    setBoardRotationDeg((prev) => (prev + deltaDeg + 360) % 360);
   };
 
   const applyTabletopPreset = (preset: 'same' | 'face_to_face') => {
