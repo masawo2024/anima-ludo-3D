@@ -430,7 +430,6 @@ export class LudoScene3D {
     this.container = container;
     this.scene = new THREE.Scene();
     this.scene.background = new THREE.Color('#EFE3D0');
-    this.scene.fog = new THREE.Fog('#EFE3D0', 34, 64);
 
     this.softShadowMat = new THREE.MeshBasicMaterial({
       map: createSoftShadowTexture(),
@@ -444,7 +443,7 @@ export class LudoScene3D {
     const w = container.clientWidth || window.innerWidth;
     const h = container.clientHeight || window.innerHeight;
     // near = 1.5 (instead of 0.1) boosts depth-buffer precision 15x to eliminate z-fighting flicker on Android mobile GPUs!
-    this.camera = new THREE.PerspectiveCamera(44, w / h, 1.5, 95);
+    this.camera = new THREE.PerspectiveCamera(44, w / h, 1.5, 140);
     this.camera.position.set(0, 13.4, 12.4);
 
     this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'default' });
