@@ -387,6 +387,7 @@ export class LudoScene3D {
   private lastThrowStyle = '';
   private powerSaveMode = true;
   private liteMode = false;
+  private faceToFaceMode = false;
   private activeMotionUntilMs = 0;
   private shadowDirty = true;
   // Reusable scratch vectors for computeTargetCameraPose (zero per-frame allocations!)
@@ -1009,9 +1010,42 @@ export class LudoScene3D {
     return clone;
   }
 
+  public setFaceToFaceMode(enabled: boolean) {
+    if (this.faceToFaceMode === enabled) return;
+    this.faceToFaceMode = enabled;
+    this.markActiveMotion(700);
+  }
+
+  /**
+   * Compute a seat's effective facing orientation.
+   * When `faceToFaceMode` (対面上下) is active, whichever players are currently in the UPPER half
+   * of the screen (after manual/pinch board rotation) always face 180° (upside-down), while players
+   * in the LOWER half always face 0° (right-side-up).
+   */
+  private getEffectiveSeatFacingDeg(
+    seatIndex: number,
+    fallbackDeg: SeatOrientation,
+    azRad = this.boardAzRad
+  ): SeatOrientation {
+    if (!this.faceToFaceMode) return fallbackDeg;
+    const localDirs: readonly [number, number][] = [
+      [-1, -1], // seat 0: top-left at 0°
+      [1, -1],  // seat 1: top-right at 0°
+      [1, 1],   // seat 2: bottom-right at 0°
+      [-1, 1],  // seat 3: bottom-left at 0°
+    ];
+    const [lx, lz] = localDirs[seatIndex] ?? [0, 1];
+    const dotUp = lx * -Math.sin(azRad) + lz * -Math.cos(azRad);
+    return dotUp > 0.001 ? 180 : 0;
+  }
+
   /** Manually rotate the wooden board by `deltaDeg` (e.g. +90 or -90 degrees) */
   public rotateBoardBy(deltaDeg: number) {
     this.targetBoardAzRad += THREE.MathUtils.degToRad(deltaDeg);
+    if (this.onBoardRotateChange) {
+      const deg = ((Math.round(THREE.MathUtils.radToDeg(this.targetBoardAzRad)) % 360) + 360) % 360;
+      this.onBoardRotateChange(deg);
+    }
     this.markActiveMotion(900);
   }
 
@@ -2071,7 +2105,8 @@ export class LudoScene3D {
       this.scene.add(root);
 
       const seatFacingDeg: SeatOrientation = pCfg.facingDeg ?? 0;
-      const facingYaw = this.boardAzRad - THREE.MathUtils.degToRad(seatFacingDeg);
+      const effFacingDeg = this.getEffectiveSeatFacingDeg(tok.seatIndex, seatFacingDeg, this.targetBoardAzRad);
+      const facingYaw = this.boardAzRad - THREE.MathUtils.degToRad(effFacingDeg);
       const tv: TokenVisual = {
         tokenId: tok.id,
         seatIndex: tok.seatIndex,
@@ -5774,7 +5809,8 @@ export class LudoScene3D {
         tv.root.position.y = tv.basePos.y + extraBob + tv.dodgeJumpY;
 
         // Keep stationary pins facing their own player's physical seat edge even when the board is manually rotated!
-        tv.facingYaw = this.boardAzRad - THREE.MathUtils.degToRad(tv.seatFacingDeg);
+        const effFacingDeg = this.getEffectiveSeatFacingDeg(tv.seatIndex, tv.seatFacingDeg);
+        tv.facingYaw = this.boardAzRad - THREE.MathUtils.degToRad(effFacingDeg);
         let yawDiff = tv.facingYaw - tv.model.rotation.y;
         while (yawDiff > Math.PI) yawDiff -= Math.PI * 2;
         while (yawDiff < -Math.PI) yawDiff += Math.PI * 2;

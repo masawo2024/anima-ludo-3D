@@ -56,6 +56,19 @@ type ScreenMode = 'lobby' | 'playing' | 'finished';
 type TurnPhase = 'waiting_roll' | 'rolling' | 'choosing_move' | 'animating';
 type SpeedMode = 'normal' | 'fast' | 'turbo';
 
+function getFaceToFaceFacingDeg(seatIndex: number, boardDeg: number): SeatOrientation {
+  const localDirs: readonly [number, number][] = [
+    [-1, -1], // seat 0: top-left at 0°
+    [1, -1],  // seat 1: top-right at 0°
+    [1, 1],   // seat 2: bottom-right at 0°
+    [-1, 1],  // seat 3: bottom-left at 0°
+  ];
+  const [lx, lz] = localDirs[seatIndex] ?? [0, 1];
+  const azRad = (boardDeg * Math.PI) / 180;
+  const dotUp = lx * -Math.sin(azRad) + lz * -Math.cos(azRad);
+  return dotUp > 0.001 ? 180 : 0;
+}
+
 const TILT_STORAGE_KEY = 'animaludo_tilt_deg';
 const LITE_MODE_STORAGE_KEY = 'animaludo_lite_mode';
 const RANK_STAR_REWARDS = [3, 2, 1, 0] as const;
@@ -281,6 +294,7 @@ export default function App() {
     bannerTitle?: string;
   } | null>(null);
   const [followPlayerView, setFollowPlayerView] = useState(true);
+  const [tabletopPreset, setTabletopPreset] = useState<'same' | 'face_to_face' | 'custom'>('same');
   const [boardRotationDeg, setBoardRotationDeg] = useState(0);
   const [showExitConfirm, setShowExitConfirm] = useState(false);
   const [exitFallbackHint, setExitFallbackHint] = useState(false);
@@ -758,18 +772,27 @@ export default function App() {
     }
   }, []);
 
+  // Sync Face-to-Face (対面上下) dynamic orientation mode to 3D scene
+  useEffect(() => {
+    sceneRef.current?.setFaceToFaceMode(tabletopPreset === 'face_to_face');
+  }, [tabletopPreset]);
+
   // Shift the 3D overhead perspective lean toward the active player's side AND glide board away from spotlight card!
   useEffect(() => {
     if (!assetsLoaded || screen !== 'playing') {
       sceneRef.current?.setSpotlightAvoidance(null, false);
       return;
     }
-    const leanDeg: SeatOrientation = followPlayerView && currentPlayer ? currentPlayer.facingDeg : 0;
+    const effFacing =
+      currentPlayer && tabletopPreset === 'face_to_face'
+        ? getFaceToFaceFacingDeg(currentPlayer.seatIndex, boardRotationDeg)
+        : currentPlayer?.facingDeg ?? 0;
+    const leanDeg: SeatOrientation = followPlayerView && currentPlayer ? effFacing : 0;
     sceneRef.current?.setCameraTilt(cameraTiltDeg, leanDeg);
     const rotSteps = Math.round(((boardRotationDeg % 360) + 360) % 360 / 90) % 4;
     const visualSeatSlot = (currentSeat + rotSteps) % 4;
     sceneRef.current?.setSpotlightAvoidance(visualSeatSlot, phase === 'rolling');
-  }, [assetsLoaded, screen, currentSeat, currentPlayer, cameraTiltDeg, followPlayerView, boardRotationDeg, phase]);
+  }, [assetsLoaded, screen, currentSeat, currentPlayer, cameraTiltDeg, followPlayerView, tabletopPreset, boardRotationDeg, phase]);
 
   const sayLine = useCallback((seatIndex: number, text: string) => {
     const p = playersRef.current.find((pl) => pl.seatIndex === seatIndex);
@@ -1530,8 +1553,12 @@ export default function App() {
       seatIndex: firstSeat,
     }).count;
 
+    const starterEffFacing =
+      tabletopPreset === 'face_to_face'
+        ? getFaceToFaceFacingDeg(starter.seatIndex, boardRotationDeg)
+        : starter.facingDeg;
     sceneRef.current?.setBoardType(boardType);
-    sceneRef.current?.setCameraTilt(cameraTiltDeg, followPlayerView ? starter.facingDeg : 0);
+    sceneRef.current?.setCameraTilt(cameraTiltDeg, followPlayerView ? starterEffFacing : 0);
     sceneRef.current?.setLobbyMode(false);
     sceneRef.current?.setDiceCount(initDice, true);
     sceneRef.current?.syncTokens(players, freshTokens);
@@ -1753,8 +1780,13 @@ export default function App() {
           : getCharacter(resumeP.characterId).lines.roll;
       setSeatSpeeches((prev) => ({ ...prev, [resumeSeat]: resumeLine }));
     }
+    const resumeEffFacing = resumeP
+      ? tabletopPreset === 'face_to_face'
+        ? getFaceToFaceFacingDeg(resumeP.seatIndex, boardRotationDeg)
+        : resumeP.facingDeg
+      : 0;
     sceneRef.current?.setBoardType(boardType);
-    sceneRef.current?.setCameraTilt(cameraTiltDeg, followPlayerView && resumeP ? resumeP.facingDeg : 0);
+    sceneRef.current?.setCameraTilt(cameraTiltDeg, followPlayerView && resumeP ? resumeEffFacing : 0);
     sceneRef.current?.setLobbyMode(false);
     sceneRef.current?.setDiceCount(resumeDice, false);
     sceneRef.current?.syncTokens(players, finalReconciled);
@@ -1851,7 +1883,12 @@ export default function App() {
   const updateCameraTilt = (nextDeg: number) => {
     const clamped = Math.max(0, Math.min(55, Math.round(nextDeg)));
     setCameraTiltDeg(clamped);
-    const leanDeg: SeatOrientation = followPlayerView && currentPlayer ? currentPlayer.facingDeg : 0;
+    const effFacing = currentPlayer
+      ? tabletopPreset === 'face_to_face'
+        ? getFaceToFaceFacingDeg(currentPlayer.seatIndex, boardRotationDeg)
+        : currentPlayer.facingDeg
+      : 0;
+    const leanDeg: SeatOrientation = followPlayerView && currentPlayer ? effFacing : 0;
     sceneRef.current?.setCameraTilt(clamped, leanDeg);
   };
 
@@ -1861,13 +1898,19 @@ export default function App() {
   };
 
   const applyTabletopPreset = (preset: 'same' | 'face_to_face') => {
+    setTabletopPreset(preset);
     if (preset === 'same') {
       setPlayers((prev) => prev.map((p) => ({ ...p, facingDeg: 0 })));
       setFollowPlayerView(true);
     } else {
-      // Top two seats face Top (180°), bottom two seats face Bottom (0°); board never auto-rotates!
-      const dirs: SeatOrientation[] = [180, 180, 0, 0];
-      setPlayers((prev) => prev.map((p) => ({ ...p, facingDeg: dirs[p.seatIndex] })));
+      // Dynamic face-to-face mode: whichever seats sit in the TOP half of screen face 180° (upside-down),
+      // and whichever seats sit in the BOTTOM half face 0° (right-side-up) — even when the board is rotated!
+      setPlayers((prev) =>
+        prev.map((p) => ({
+          ...p,
+          facingDeg: getFaceToFaceFacingDeg(p.seatIndex, boardRotationDeg),
+        }))
+      );
       setFollowPlayerView(true);
     }
   };
@@ -2509,11 +2552,18 @@ export default function App() {
                             <span style={{ fontSize: 10, fontWeight: 800, color: '#7D6046' }}>座る向き:</span>
                             <div style={{ display: 'flex', gap: 3 }}>
                               {ORIENTATION_OPTIONS.map((opt) => {
-                                const on = p.facingDeg === opt.deg;
+                                const effFacing =
+                                  tabletopPreset === 'face_to_face'
+                                    ? getFaceToFaceFacingDeg(p.seatIndex, boardRotationDeg)
+                                    : p.facingDeg;
+                                const on = effFacing === opt.deg;
                                 return (
                                   <button
                                     key={opt.deg}
-                                    onClick={() => updatePlayer(p.seatIndex, { facingDeg: opt.deg })}
+                                    onClick={() => {
+                                      setTabletopPreset('custom');
+                                      updatePlayer(p.seatIndex, { facingDeg: opt.deg });
+                                    }}
                                     className={`pill-btn ${on ? 'active' : ''}`}
                                     style={{ padding: '3px 7px', borderRadius: 8, fontSize: 10, fontWeight: 800 }}
                                   >
@@ -2550,14 +2600,14 @@ export default function App() {
                   <span>向きプリセット:</span>
                   <button
                     onClick={() => applyTabletopPreset('same')}
-                    className="pill-btn"
+                    className={`pill-btn ${tabletopPreset === 'same' ? 'active' : ''}`}
                     style={{ padding: '4px 9px', borderRadius: 9, fontSize: 11, fontWeight: 800 }}
                   >
                     📱 みんな同じ向き
                   </button>
                   <button
                     onClick={() => applyTabletopPreset('face_to_face')}
-                    className="pill-btn"
+                    className={`pill-btn ${tabletopPreset === 'face_to_face' ? 'active' : ''}`}
                     style={{ padding: '4px 9px', borderRadius: 9, fontSize: 11, fontWeight: 800 }}
                   >
                     👥 対面 (上下)
@@ -3094,7 +3144,11 @@ export default function App() {
               const stars = seatStars[p.seatIndex] ?? 0;
               const bigStars = Math.floor(stars / 5);
               const smallStars = stars % 5;
-              const isFlipped = p.facingDeg === 180;
+              const effFacing =
+                tabletopPreset === 'face_to_face'
+                  ? getFaceToFaceFacingDeg(p.seatIndex, boardRotationDeg)
+                  : p.facingDeg;
+              const isFlipped = effFacing === 180;
 
               return (
                 <div
@@ -3563,8 +3617,11 @@ export default function App() {
             const isRolling = phase === 'rolling';
             const isHumanTurn = currentPlayer.type === 'human';
             const seatTc = teamColors[currentSeat];
-            // ALWAYS rotate character graphic & speech bubble to face the player's chosen edge!
-            const cardRotateDeg = currentPlayer.facingDeg;
+            // In face-to-face mode (対面上下), upper-half players always face 180° (upside-down) & lower-half players always face 0°!
+            const cardRotateDeg =
+              tabletopPreset === 'face_to_face'
+                ? getFaceToFaceFacingDeg(currentPlayer.seatIndex, boardRotationDeg)
+                : currentPlayer.facingDeg;
             // Keep character portrait on the RIGHT side for right-edge cards (seat-1 / seat-2) and LEFT for left-edge cards!
             const portraitOnRight =
               cardRotateDeg === 0 ? !isLeftSlot : cardRotateDeg === 180 ? isLeftSlot : false;
